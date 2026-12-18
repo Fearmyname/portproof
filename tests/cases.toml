@@ -1,0 +1,289 @@
+# 迁证 PortProof 测试工程清单
+#
+# 测试数据不进本仓库。每个用例固定上游仓库的一个 commit，逐个列出要下载的文件：
+#   path  上游仓库内的路径
+#   size  字节数
+#   blob  git blob SHA-1，与 GitHub 上该 commit 的 git ls-tree 对象 ID 相同
+#   to    保存到 cases/<用例编号>/ 下的相对路径
+# portproof fetch 下载后重算 git blob SHA-1，不一致就丢弃，所以也可以通过镜像下载。
+#
+# [case.expect] 是用例测试（tests/test_cases.py）核对的预期值。数字由两套独立实现得出：
+# 开发时的探针脚本和本仓库的读取器；条数另与文件里每个存储区的 Header 声明值核对。
+#
+# role：core 为计入验收的核心用例，stretch 为扩展目标用例（portproof fetch --all 才下载）。
+
+schema = 1
+
+[[case]]
+id = "C1"
+title = "qfsae/pcb · Debugger"
+repo = "qfsae/pcb"
+commit = "5ab9b30c747ebd20fe6e3dd880ba6c6d596ce8dd"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "最小端到端闭环"
+note = "原厂 Gerber 生成于 2020-08-03，PcbDoc 在之后的提交里可能有改动，需源一致性预检确认"
+pcbdoc = "Debugger.PcbDoc"
+files = [
+  { path = "Debugger/Debugger.PcbDoc", size = 3427328, blob = "d4cc6bded10f052cac80eabccb88986d1e600253", to = "Debugger.PcbDoc" },
+  { path = "Debugger/gerbers/2020-08-03-macro.APR_LIB", size = 3186, blob = "3b28db974abea6f2853d5b4d578e9a00f47c297b", to = "gerber/2020-08-03-macro.APR_LIB" },
+  { path = "Debugger/gerbers/2020-08-03.1", size = 284, blob = "22e924b5b26a5f8aba50f7b3b97eb1ad80ab7d09", to = "gerber/2020-08-03.1" },
+  { path = "Debugger/gerbers/2020-08-03.DRR", size = 1431, blob = "23678c819b69a53f14223b49af5ec89c4a76cb9e", to = "gerber/2020-08-03.DRR" },
+  { path = "Debugger/gerbers/2020-08-03.EXTREP", size = 2088, blob = "81644ca04b0a6f353fbc64d645bd2e96e8d1bfff", to = "gerber/2020-08-03.EXTREP" },
+  { path = "Debugger/gerbers/2020-08-03.GBL", size = 9627, blob = "0e9efa54386c38a1063c709c46967a7ce033e99e", to = "gerber/2020-08-03.GBL" },
+  { path = "Debugger/gerbers/2020-08-03.GBO", size = 286, blob = "a85fff0fccc30ec2560dcc483cea190665ad73c2", to = "gerber/2020-08-03.GBO" },
+  { path = "Debugger/gerbers/2020-08-03.GBP", size = 284, blob = "78ea5e8ba3c33ae680451729efdcaf0fd1d6e736", to = "gerber/2020-08-03.GBP" },
+  { path = "Debugger/gerbers/2020-08-03.GBS", size = 1674, blob = "53393fd0adf5bff604f58213c4baed7aff7e358f", to = "gerber/2020-08-03.GBS" },
+  { path = "Debugger/gerbers/2020-08-03.GKO", size = 289, blob = "cf62e39b55e57366c81f441bac43db3c8d351662", to = "gerber/2020-08-03.GKO" },
+  { path = "Debugger/gerbers/2020-08-03.GM1", size = 407, blob = "b0df07b6ceb7692c641f2e8a7823cb40a6516966", to = "gerber/2020-08-03.GM1" },
+  { path = "Debugger/gerbers/2020-08-03.GM13", size = 2005, blob = "dd193a3b3aa234d8d9072b4c2f70acbf9667e362", to = "gerber/2020-08-03.GM13" },
+  { path = "Debugger/gerbers/2020-08-03.GM15", size = 1140, blob = "c6934cfbfef85802a2864f2ec6108c6006b08e0b", to = "gerber/2020-08-03.GM15" },
+  { path = "Debugger/gerbers/2020-08-03.GM16", size = 492, blob = "7ca1470ceb046a9cf91a2fe21bae45d6f2331e6e", to = "gerber/2020-08-03.GM16" },
+  { path = "Debugger/gerbers/2020-08-03.GM2", size = 600, blob = "912f76abe64a3bebf7a2ccb3a018a55391fb5fd5", to = "gerber/2020-08-03.GM2" },
+  { path = "Debugger/gerbers/2020-08-03.GM20", size = 286, blob = "a85fff0fccc30ec2560dcc483cea190665ad73c2", to = "gerber/2020-08-03.GM20" },
+  { path = "Debugger/gerbers/2020-08-03.GM21", size = 289, blob = "cf62e39b55e57366c81f441bac43db3c8d351662", to = "gerber/2020-08-03.GM21" },
+  { path = "Debugger/gerbers/2020-08-03.GM23", size = 286, blob = "cffc55689573f5aee56f30c59ca332c65a435ed1", to = "gerber/2020-08-03.GM23" },
+  { path = "Debugger/gerbers/2020-08-03.GM24", size = 286, blob = "a85fff0fccc30ec2560dcc483cea190665ad73c2", to = "gerber/2020-08-03.GM24" },
+  { path = "Debugger/gerbers/2020-08-03.GM3", size = 598, blob = "a0196a444e2ae30d76ed4b6ff61ac835eb3ccc5b", to = "gerber/2020-08-03.GM3" },
+  { path = "Debugger/gerbers/2020-08-03.GM5", size = 16812, blob = "a40e2e7258c68c4af69ce11ba1f3608b45035229", to = "gerber/2020-08-03.GM5" },
+  { path = "Debugger/gerbers/2020-08-03.GML", size = 960, blob = "4510a401a9d5e2037dace2d66f52b1b5946ad815", to = "gerber/2020-08-03.GML" },
+  { path = "Debugger/gerbers/2020-08-03.GPB", size = 955, blob = "353135cd6ba0755a4e6377acbbe183ff879449f0", to = "gerber/2020-08-03.GPB" },
+  { path = "Debugger/gerbers/2020-08-03.GPT", size = 5602, blob = "a5d3723150fe76e7f2891ba7ea2eb2e299e63c8d", to = "gerber/2020-08-03.GPT" },
+  { path = "Debugger/gerbers/2020-08-03.GTL", size = 15800, blob = "9941dfcf72e938e24d824b34dbfd70d64e8ceb41", to = "gerber/2020-08-03.GTL" },
+  { path = "Debugger/gerbers/2020-08-03.GTO", size = 18473, blob = "f6e46159becef96d593c1291be8fc1f28a317aee", to = "gerber/2020-08-03.GTO" },
+  { path = "Debugger/gerbers/2020-08-03.GTP", size = 4935, blob = "ec00ef176718297c75736dc4d6dcf536a86200c1", to = "gerber/2020-08-03.GTP" },
+  { path = "Debugger/gerbers/2020-08-03.GTS", size = 6320, blob = "d23d0b9e9900e7925ba898fe7a7b608eeb066f80", to = "gerber/2020-08-03.GTS" },
+  { path = "Debugger/gerbers/2020-08-03.LDP", size = 176, blob = "fd1a6fe98bd932380af4e92d8d5f06d145c1ec3d", to = "gerber/2020-08-03.LDP" },
+  { path = "Debugger/gerbers/2020-08-03.REP", size = 7917, blob = "6b5aa439906e1a784cbc226b9830554c04ab819d", to = "gerber/2020-08-03.REP" },
+  { path = "Debugger/gerbers/2020-08-03.RUL", size = 448, blob = "a4a94125310c4864fded59766c1e19d9b1503fc7", to = "gerber/2020-08-03.RUL" },
+  { path = "Debugger/gerbers/2020-08-03.TXT", size = 731, blob = "21247efea03eead1501a50691c072905dc3b614e", to = "gerber/2020-08-03.TXT" },
+  { path = "Debugger/gerbers/2020-08-03.apr", size = 4350, blob = "690ebf21c36fc8060101d4a4a985d7aeb706ef5d", to = "gerber/2020-08-03.apr" },
+  { path = "Debugger/gerbers/Status Report.Txt", size = 295, blob = "e3f47dbccfc5dc35a02a22fdd2276696dff0a344", to = "gerber/Status Report.Txt" },
+]
+
+[case.expect]
+format_version = "Release 20.0"
+copper_ids = [1, 32]
+copper_names = ["Top Layer", "Bottom Layer"]
+codepage = "cp1252"
+strings = ["100Ω ±1%"]
+
+[case.expect.counts]
+nets = 27
+components = 39
+pads = 139
+through_hole_pads = 12
+pins = 138
+vias = 35
+tracks = 626
+arcs = 49
+texts = 85
+fills = 4
+regions = 18
+polygons = 6
+rules = 39
+classes = 17
+differential_pairs = 1
+
+[[case]]
+id = "C2"
+title = "MarsRoverHardware · 24V Multiphase Buck Rev 2"
+repo = "uwrobotics/MarsRoverHardware"
+commit = "602b52c1fb2bbb91b9ad74089614d83a8d2abd92"
+license = "CC-BY-SA-4.0"
+role = "core"
+layers = 4
+focus = "负片内电层，大电流铺铜"
+note = "PcbDoc 叠层是 TOP/PWR(中间信号层)/GND(内电层 2)/BOT，Gerber 却是 GP1/GP2 两个内电层，预检不通过就换同仓库的其他 4 层板"
+pcbdoc = "24V Multiphase Buck.PcbDoc"
+files = [
+  { path = "Projects/24V Multiphase Buck/Rev 2/24V Multiphase Buck.PcbDoc", size = 5978624, blob = "2319a230e3d36e4325ad2b1caa669ba6f15a920b", to = "24V Multiphase Buck.PcbDoc" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck-macro.APR_LIB", size = 0, blob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", to = "gerber/24V Multiphase Buck-macro.APR_LIB" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.EXTREP", size = 1576, blob = "c0c3e9b3bac887f4de3025a925b4039707a0ea62", to = "gerber/24V Multiphase Buck.EXTREP" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GBL", size = 111768, blob = "77788c2ac6e9c739b00f57b7e47f64500c15344c", to = "gerber/24V Multiphase Buck.GBL" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GBO", size = 268, blob = "0c4370c727f3f521564c9da37c287d59748dc494", to = "gerber/24V Multiphase Buck.GBO" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GBP", size = 266, blob = "ee7268f539d7996688d2cb5bfa79f73edcb3ccc1", to = "gerber/24V Multiphase Buck.GBP" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GBS", size = 661, blob = "debb2fd48cef05fa91f8c9c869d0fa8229b7e6a2", to = "gerber/24V Multiphase Buck.GBS" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GKO", size = 271, blob = "e079ab3801749a57032babbd50769267c42c6921", to = "gerber/24V Multiphase Buck.GKO" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GM1", size = 271, blob = "e079ab3801749a57032babbd50769267c42c6921", to = "gerber/24V Multiphase Buck.GM1" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GM13", size = 7530, blob = "3062cd4a24231c15aa0a18472e75fa494ea55f3c", to = "gerber/24V Multiphase Buck.GM13" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GM15", size = 16746, blob = "58e1f887e394942810b8e497bc51d3ede4166d7b", to = "gerber/24V Multiphase Buck.GM15" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GP1", size = 6024, blob = "5caed02f9419ef66b611db3c8066181926cebebf", to = "gerber/24V Multiphase Buck.GP1" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GP2", size = 6325, blob = "a7183c4cd1f687d4a28c83f0f0810d8398e884d1", to = "gerber/24V Multiphase Buck.GP2" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GPB", size = 656, blob = "02ebbf2a8c2bb25935dea0b5339a7a0fb0fe6d2d", to = "gerber/24V Multiphase Buck.GPB" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GPT", size = 4709, blob = "a388212dc4b47bfdb85dfc0d8e1590febdabd6af", to = "gerber/24V Multiphase Buck.GPT" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GTL", size = 113905, blob = "85d312d530ca0279f2f8b9cbddf335782c990642", to = "gerber/24V Multiphase Buck.GTL" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GTO", size = 1382780, blob = "7f3d32016aa8340bf0ef3702ec73d89e061c7a97", to = "gerber/24V Multiphase Buck.GTO" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GTP", size = 4323, blob = "d17b86f7a59af56506a26da93594c367dabb60af", to = "gerber/24V Multiphase Buck.GTP" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GTS", size = 4713, blob = "938b7b547280bb4a6920a367033e75f62856f346", to = "gerber/24V Multiphase Buck.GTS" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.RUL", size = 461, blob = "f1267cda896673178870d850343e6c8a10e68cb1", to = "gerber/24V Multiphase Buck.RUL" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.apr", size = 5180, blob = "cf0c7bd37690fab38fdaa930df5d308f617f8c2f", to = "gerber/24V Multiphase Buck.apr" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/NC Drill Output/24V Multiphase Buck.DRR", size = 1556, blob = "961f1973e55f50199b8e56d945cbe8b2332ecb1d", to = "gerber/24V Multiphase Buck.DRR" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/NC Drill Output/24V Multiphase Buck.LDP", size = 216, blob = "65af5fc2857d1a55c13ab0a487feb5cd81685807", to = "gerber/24V Multiphase Buck.LDP" },
+  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/NC Drill Output/24V Multiphase Buck.TXT", size = 3496, blob = "f73e99dcf66dc76af4a1ef9f6097d59df2980919", to = "gerber/24V Multiphase Buck.TXT" },
+]
+
+[case.expect]
+format_version = "Release 20.0"
+copper_ids = [1, 2, 40, 32]
+copper_names = ["TOP", "PWR", "GND", "BOT"]
+codepage = "cp1252"
+strings = ["RES_2.2kΩ_0805_5%"]
+
+[case.expect.counts]
+nets = 31
+components = 82
+pads = 185
+through_hole_pads = 17
+pins = 179
+vias = 154
+tracks = 744
+arcs = 20
+texts = 164
+fills = 0
+regions = 551
+polygons = 22
+rules = 42
+classes = 15
+differential_pairs = 0
+
+[[case]]
+id = "C3"
+title = "USB3.2-Hub-4Port v1.0"
+repo = "Alberto0235/USB3.2-Hub-4Port"
+commit = "d1abb037c688321e6b22450e6164d02fa21b6257"
+license = "MIT"
+role = "core"
+layers = 6
+focus = "差分对，阻抗规则，3 层负片内电层"
+pcbdoc = "USB3.2_Hub_4Port.PcbDoc"
+files = [
+  { path = "Hardware/Altium/USB3.2_Hub_4Port.PcbDoc", size = 10099200, blob = "a0232e39ea10e41bb17db2079be32b68a13e8882", to = "USB3.2_Hub_4Port.PcbDoc" },
+  { path = "Manufacturing/Gerbers/Gerber_USB3.2_Hub_4Port_v1.0.zip", size = 216339, blob = "ebdee148af4d56224e9a3344adbc11dc6c26d1f3", to = "gerber/Gerber_USB3.2_Hub_4Port_v1.0.zip" },
+]
+
+[case.expect]
+format_version = "Release 24.4"
+copper_ids = [1, 39, 2, 41, 40, 32]
+copper_names = ["Top Layer", "Int1 (GND)", "Int2 (Sign)", "Int3 (PWR)", "Int4 (GND)", "Bottom Layer"]
+codepage = "cp1252"
+strings = ["RES 499kΩ ±1% 0.063W 0402"]
+
+[case.expect.counts]
+nets = 122
+components = 182
+pads = 691
+through_hole_pads = 28
+pins = 686
+vias = 1354
+tracks = 4762
+arcs = 1113
+texts = 517
+fills = 199
+regions = 119
+polygons = 63
+rules = 98
+classes = 24
+differential_pairs = 30
+
+[[case]]
+id = "C4"
+title = "RBCM S32K344 · RBCM_Core"
+repo = "Caler10/RBCM_S32K344_AUTOSAR_MBD"
+commit = "1e08eea65743345d4d93d5d038e72f04ca6b3287"
+license = "Apache-2.0"
+role = "core"
+layers = 6
+focus = "中文丝印，GBK 编码的中文器件描述"
+note = "仓库没有 Gerber，但带 ODB++ 输出（Project Outputs for RBCM_Core/odb），W2 评估能否作真值 B"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "Hardware/RBCM_MultiBoard/RBCM_Core/PCB1.PcbDoc", size = 11180032, blob = "4494c0e0bc45893df84a27f11a7f4157a164aeba", to = "PCB1.PcbDoc" },
+]
+
+[case.expect]
+format_version = "Release 23.6"
+copper_ids = [1, 2, 3, 4, 5, 32]
+copper_names = ["SIG1", "GND1", "SIG2", "PWR", "GND2", "SIG3"]
+codepage = "gbk"
+strings = ["排针_P2_2.54", "拆开干嘛？", "0.8单槽板对板公母座合高5.0，母座，60PIN"]
+
+[case.expect.counts]
+nets = 203
+components = 134
+pads = 720
+through_hole_pads = 20
+pins = 711
+vias = 397
+tracks = 4801
+arcs = 46
+texts = 271
+fills = 1
+regions = 650
+polygons = 10
+rules = 66
+classes = 15
+differential_pairs = 0
+
+[[case]]
+id = "S1"
+title = "Precursor 主板 pvt2b"
+repo = "betrusted-io/betrusted-hardware"
+commit = "fecea1061a07330163fad5ab834a63d52f23e575"
+license = "CERN-OHL-1.2"
+role = "stretch"
+layers = 8
+focus = "HDI，L2–L7 埋孔（扩展目标 E4）"
+pcbdoc = "precursor_pvt2b.PcbDoc"
+files = [
+  { path = "mainboard-pvt2/precursor_pvt2b.PcbDoc", size = 11253760, blob = "4eb8ff79a7fe4f6a008f91247465aed02b4aae28", to = "precursor_pvt2b.PcbDoc" },
+  { path = "mainboard-pvt2/precursor_pvt2b-gerbers.zip", size = 1022879, blob = "28921835afaef07b0ab13e3833a5ba30e4427e3f", to = "gerber/precursor_pvt2b-gerbers.zip" },
+]
+
+[[case]]
+id = "S2"
+title = "LimeSDR-USB 1v4"
+repo = "myriadrf/LimeSDR-USB"
+commit = "c6ea7cea27b90e94625b8e49b71ee2a10a5345bb"
+license = "CC-BY-3.0"
+role = "stretch"
+layers = 12
+focus = "与官方导入器对比（扩展目标 E3），附同版 ASCII 导出"
+pcbdoc = "LimeSDR-USB_1v4.PcbDoc"
+files = [
+  { path = "hardware/plug/1v4/PCB/LimeSDR-USB_1v4.PcbDoc", size = 24659456, blob = "ac9aed6ee483422b233cb4b8154eee674aeb0cbc", to = "LimeSDR-USB_1v4.PcbDoc" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4-macro.APR_LIB", size = 28106, blob = "864033a81a153e212a61d3b8c7cbe21eca78e4bf", to = "gerber/LimeSDR-USB_1v4-macro.APR_LIB" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.EXTREP", size = 1997, blob = "556a5c90150d6dc285e143273b16cf2444d0962a", to = "gerber/LimeSDR-USB_1v4.EXTREP" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.G1", size = 439374, blob = "aad9369f8dca4bc6cbad7d6ddb0624a9f87cc45e", to = "gerber/LimeSDR-USB_1v4.G1" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.G10", size = 430837, blob = "075fddd3857223b02d59001ed98724e05691b52e", to = "gerber/LimeSDR-USB_1v4.G10" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.G2", size = 432435, blob = "a16209883bd1c590360096604651a77631ed21ab", to = "gerber/LimeSDR-USB_1v4.G2" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.G3", size = 411783, blob = "55cb7ee06f04d164edcf0b55504a9a31c64f291f", to = "gerber/LimeSDR-USB_1v4.G3" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.G4", size = 461170, blob = "4a6b9c62055f54d5478b2c12b280c21e7d999d1a", to = "gerber/LimeSDR-USB_1v4.G4" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.G5", size = 449492, blob = "d6a1f0b533384138bbffac35f9721762fdf1973f", to = "gerber/LimeSDR-USB_1v4.G5" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.G6", size = 433835, blob = "c33619bf8e2254a4b7efb419679ce7d5e6f92fe3", to = "gerber/LimeSDR-USB_1v4.G6" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.G7", size = 399749, blob = "ac852ce9f43fee6a040583319aa483b92fa96a26", to = "gerber/LimeSDR-USB_1v4.G7" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.G8", size = 410894, blob = "e95b3a5d1f37226875172be0e46b1451f00c030b", to = "gerber/LimeSDR-USB_1v4.G8" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.G9", size = 454647, blob = "dbeb6cab32774e095a4b38a5d13f61eeff804ee7", to = "gerber/LimeSDR-USB_1v4.G9" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GBL", size = 567046, blob = "c854f1f1d1543abd3d599a0d1ddcff2381112bab", to = "gerber/LimeSDR-USB_1v4.GBL" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GBO", size = 311341, blob = "8ebf825db52e6c651fd30972ae9365450c4e1280", to = "gerber/LimeSDR-USB_1v4.GBO" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GBP", size = 38239, blob = "f218a1ebd5b01d1f3a0279c66e2e1f5cef9b9719", to = "gerber/LimeSDR-USB_1v4.GBP" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GBS", size = 70811, blob = "f0ef57a0e0172f6fdebdf0df63904a27be0a0755", to = "gerber/LimeSDR-USB_1v4.GBS" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GM1", size = 474162, blob = "ea5ac4930860d971b1b6fcf61922e74c7c15a4b4", to = "gerber/LimeSDR-USB_1v4.GM1" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GM14", size = 379561, blob = "e639068da2c2c6f96748d87e6c572fcce7f1e7fb", to = "gerber/LimeSDR-USB_1v4.GM14" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GM15", size = 215113, blob = "98d10d33648e060dd8abfde8e2d274573a8ea133", to = "gerber/LimeSDR-USB_1v4.GM15" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GPB", size = 40747, blob = "dfeb147829a397ac7bfee63fa92aa9551a3e91fb", to = "gerber/LimeSDR-USB_1v4.GPB" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GPT", size = 52116, blob = "1c96623a5f2068d63473c87a5333b6ded0bbb5d3", to = "gerber/LimeSDR-USB_1v4.GPT" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GTL", size = 486391, blob = "99ef4e68262ea67219c33bd1e321e21fad04a7d2", to = "gerber/LimeSDR-USB_1v4.GTL" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GTO", size = 303107, blob = "65d4f887a85ff74e8f72acd9b9fc385b3994bb3c", to = "gerber/LimeSDR-USB_1v4.GTO" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GTP", size = 68471, blob = "d3ee7c6a353fce7296444743e8a34fc0135e1ab4", to = "gerber/LimeSDR-USB_1v4.GTP" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.GTS", size = 72865, blob = "43084e4324a315acda182f6c36ba88309a30710b", to = "gerber/LimeSDR-USB_1v4.GTS" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.REP", size = 13647, blob = "351cbaa94144f557f6d60905c2150b2ede37a5a6", to = "gerber/LimeSDR-USB_1v4.REP" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.RUL", size = 473, blob = "9891489e1809f0205cd97857fe4a0c2d5cc0a4a2", to = "gerber/LimeSDR-USB_1v4.RUL" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/Gerber/LimeSDR-USB_1v4.apr", size = 15910, blob = "6ea8810e6df9bb358cbb373debd973b125861ecc", to = "gerber/LimeSDR-USB_1v4.apr" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/NC Drill/LimeSDR-USB_1v4-RoundHoles.TXT", size = 26836, blob = "0ab5981304313d1b1fbb7e5b018329837e3ce0dc", to = "gerber/LimeSDR-USB_1v4-RoundHoles.TXT" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/NC Drill/LimeSDR-USB_1v4-SlotHoles.TXT", size = 225, blob = "5e786868ec0670ab9b5f63cadb8ed753bc8ada2f", to = "gerber/LimeSDR-USB_1v4-SlotHoles.TXT" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/NC Drill/LimeSDR-USB_1v4.DRR", size = 2107, blob = "7a575d6040df6e210b3d91d5051e204d41c8f64e", to = "gerber/LimeSDR-USB_1v4.DRR" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/NC Drill/LimeSDR-USB_1v4.LDP", size = 385, blob = "a8a54a2bb3b53b699059bf8f3b82ca43fc8b65a8", to = "gerber/LimeSDR-USB_1v4.LDP" },
+  { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/ASCII/PCB/ASCII_LimeSDR-USB_1v4.PcbDoc", size = 39344412, blob = "77dbf392d6921ec2eea4cf33164d9f9d46213a19", to = "ascii/ASCII_LimeSDR-USB_1v4.PcbDoc" },
+]

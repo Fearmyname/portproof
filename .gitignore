@@ -1,0 +1,13 @@
+# 测试工程数据：由 portproof fetch 按 tests/cases.toml 下载，不进仓库
+/cases/
+# 转换与校验的输出
+/out/
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.venv/
+.DS_Store

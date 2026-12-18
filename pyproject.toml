@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "portproof"
+dynamic = ["version"]
+description = "迁证 PortProof：把 Altium Designer 二进制工程迁移为嘉立创EDA 专业版工程，并出具等价证书"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "PortProof contributors" }]
+keywords = ["altium", "pcbdoc", "eda", "lceda", "easyeda", "pcb"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Manufacturing",
+  "Natural Language :: Chinese (Simplified)",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+]
+dependencies = []
+
+[project.scripts]
+portproof = "portproof.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "portproof.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -1,0 +1,328 @@
+"""测试用的合成数据：最小的 CFB 文件，以及按读取器字段偏移构造的 PcbDoc 记录。
+
+合成数据检查分帧、索引校验、编码选择等逻辑；字段偏移本身对不对，
+由 tests/test_cases.py 在真实工程上核对。
+"""
+
+from __future__ import annotations
+
+import struct
+
+ENDOFCHAIN, FREESECT, FATSECT, NOSTREAM = 0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFD, 0xFFFFFFFF
+SIGNATURE = bytes.fromhex("D0CF11E0A1B11AE1")
+MIL = 10_000  # 内部单位
+
+
+# ---- CFB ----
+
+
+def _dirent(entry: dict) -> bytes:
+    name = entry["name"].encode("utf-16-le") + b"\0\0"
+    raw = bytearray(128)
+    raw[: len(name)] = name
+    struct.pack_into("<HBB3I", raw, 0x40, len(name), entry["type"], 1, entry["left"], entry["right"], entry["child"])
+    struct.pack_into("<IQ", raw, 0x74, entry["start"], entry["size"])
+    return bytes(raw)
+
+
+def _empty_dirent() -> bytes:
+    raw = bytearray(128)
+    struct.pack_into("<3I", raw, 0x44, NOSTREAM, NOSTREAM, NOSTREAM)
+    return bytes(raw)
+
+
+def build_cfb(streams: dict[str, bytes], version: int = 3) -> bytes:
+    """生成 CFB 文件。小于 4096 字节的流写进迷你流；兄弟节点用单链表串起来（读取器不要求红黑树）。
+
+    普通扇区的顺序是：大流、迷你流容器、迷你 FAT、目录、FAT。
+    """
+    ss = 512 if version == 3 else 4096
+    tree: dict = {}
+    for path, data in streams.items():
+        node = tree
+        *dirs, leaf = path.split("/")
+        for d in dirs:
+            node = node.setdefault(d, {})
+        node[leaf] = data
+    entries = [dict(name="Root Entry", type=5, left=NOSTREAM, right=NOSTREAM, child=NOSTREAM, start=ENDOFCHAIN, size=0)]
+
+    def add(node: dict) -> int:
+        first, prev = NOSTREAM, None
+        for name, value in node.items():
+            index = len(entries)
+            entry = dict(name=name, left=NOSTREAM, right=NOSTREAM, child=NOSTREAM, start=0, size=0)
+            entries.append(entry)
+            if isinstance(value, dict):
+                entry["type"] = 1
+                entry["child"] = add(value)
+            else:
+                entry["type"] = 2
+                entry["data"] = value
+            if prev is None:
+                first = index
+            else:
+                entries[prev]["right"] = index
+            prev = index
+        return first
+
+    entries[0]["child"] = add(tree)
+
+    sectors: list[bytes] = []
+    fat: list[int] = []
+
+    def alloc(blob: bytes) -> int:
+        if not blob:
+            return ENDOFCHAIN
+        n = -(-len(blob) // ss)
+        start = len(sectors)
+        for i in range(n):
+            sectors.append(blob[i * ss : (i + 1) * ss].ljust(ss, b"\0"))
+            fat.append(start + i + 1 if i < n - 1 else ENDOFCHAIN)
+        return start
+
+    mini, minifat = bytearray(), []
+    for entry in entries:
+        if entry["type"] != 2:
+            continue
+        data = entry["data"]
+        entry["size"] = len(data)
+        if not data:
+            entry["start"] = ENDOFCHAIN
+        elif len(data) >= 4096:
+            entry["start"] = alloc(data)
+        else:
+            n, first = -(-len(data) // 64), len(mini) // 64
+            entry["start"] = first
+            minifat += [first + i + 1 for i in range(n - 1)] + [ENDOFCHAIN]
+            mini += data.ljust(n * 64, b"\0")
+    entries[0]["start"] = alloc(bytes(mini))
+    entries[0]["size"] = len(mini)
+    minifat_start = alloc(struct.pack(f"<{len(minifat)}I", *minifat)) if minifat else ENDOFCHAIN
+    n_minifat = -(-len(minifat) * 4 // ss)
+    dir_blob = b"".join(_dirent(e) for e in entries) + _empty_dirent() * ((-len(entries)) % (ss // 128))
+    dir_start = alloc(dir_blob)
+
+    per_fat = ss // 4
+    n_fat = 1
+    while n_fat * per_fat < len(sectors) + n_fat:
+        n_fat += 1
+    assert n_fat <= 109
+    fat_start = len(sectors)
+    fat += [FATSECT] * n_fat
+    fat += [FREESECT] * (n_fat * per_fat - len(fat))
+    fat_raw = struct.pack(f"<{len(fat)}I", *fat)
+    sectors += [fat_raw[i * ss : (i + 1) * ss] for i in range(n_fat)]
+
+    header = bytearray(512)
+    header[:8] = SIGNATURE
+    struct.pack_into("<5H", header, 0x18, 0x3E, version, 0xFFFE, 9 if version == 3 else 12, 6)
+    struct.pack_into(
+        "<9I",
+        header,
+        0x28,
+        len(dir_blob) // ss if version == 4 else 0,
+        n_fat,
+        dir_start,
+        0,
+        4096,
+        minifat_start,
+        n_minifat,
+        ENDOFCHAIN,
+        0,
+    )
+    struct.pack_into("<109I", header, 0x4C, *(list(range(fat_start, fat_start + n_fat)) + [FREESECT] * (109 - n_fat)))
+    return bytes(header).ljust(ss, b"\0") + b"".join(sectors)
+
+
+def directory_offset(data: bytes, index: int) -> int:
+    """第 index 个目录项在文件里的偏移（目录只占一个扇区时）。"""
+    sector_size = 1 << struct.unpack_from("<H", data, 0x1E)[0]
+    first_dir = struct.unpack_from("<I", data, 0x30)[0]
+    return (first_dir + 1) * sector_size + index * 128
+
+
+def fat_offset(data: bytes, sector: int) -> int:
+    """普通扇区 sector 在 FAT 里的表项偏移（FAT 只占一个扇区时）。"""
+    sector_size = 1 << struct.unpack_from("<H", data, 0x1E)[0]
+    fat_sector = struct.unpack_from("<I", data, 0x4C)[0]
+    return (fat_sector + 1) * sector_size + sector * 4
+
+
+# ---- PcbDoc 记录 ----
+
+
+def u32(value: int) -> bytes:
+    return struct.pack("<I", value)
+
+
+def codepoints(text: str) -> str:
+    """UNICODE__ 字段的写法：逗号分隔的 UTF-16 码元。"""
+    raw = text.encode("utf-16-le")
+    return ",".join(str(u) for u in struct.unpack(f"<{len(raw) // 2}H", raw))
+
+
+def prop_record(pairs: dict[str, str | bytes], prefix: bytes = b"") -> bytes:
+    body = b"".join(
+        b"|" + key.encode("latin-1") + b"=" + (value if isinstance(value, bytes) else value.encode("latin-1"))
+        for key, value in pairs.items()
+    )
+    body += b"\0"
+    return prefix + u32(len(body)) + body
+
+
+def binary_record(record_type: int, *subs: bytes) -> bytes:
+    return bytes([record_type]) + b"".join(u32(len(s)) + s for s in subs)
+
+
+def pad_record(name: str, *, net: int, component: int, x: int, y: int, hole: int = 0, layer: int = 1) -> bytes:
+    s5 = bytearray(120)
+    s5[0] = layer
+    struct.pack_into("<H", s5, 3, net)
+    struct.pack_into("<H", s5, 7, component)
+    struct.pack_into("<2i", s5, 13, x, y)
+    for offset in (21, 29, 37):  # 顶层、中间层、底层尺寸
+        struct.pack_into("<2i", s5, offset, 20 * MIL, 24 * MIL)
+    struct.pack_into("<i", s5, 45, hole)
+    s5[49] = s5[50] = s5[51] = 2  # 矩形
+    struct.pack_into("<d", s5, 52, 90.0)
+    s5[60] = 1  # 金属化
+    name_bytes = name.encode("latin-1")
+    return binary_record(0x02, bytes([len(name_bytes)]) + name_bytes, b"", b"", b"", bytes(s5), b"")
+
+
+def via_record(*, net: int, x: int, y: int, diameter: int, hole: int) -> bytes:
+    s = bytearray(74)
+    struct.pack_into("<H", s, 3, net)
+    struct.pack_into("<4i", s, 13, x, y, diameter, hole)
+    s[29], s[30] = 1, 32
+    return binary_record(0x03, bytes(s))
+
+
+def track_record(*, net: int, layer: int, start: tuple[int, int], end: tuple[int, int], width: int, polygon: int = 0xFFFF) -> bytes:
+    s = bytearray(49)
+    s[0] = layer
+    struct.pack_into("<3H", s, 3, net, polygon, 0xFFFF)
+    struct.pack_into("<5i", s, 13, *start, *end, width)
+    return binary_record(0x04, bytes(s))
+
+
+def arc_record(*, net: int, layer: int, center: tuple[int, int], radius: int, angles: tuple[float, float], width: int) -> bytes:
+    s = bytearray(60)
+    s[0] = layer
+    struct.pack_into("<3H", s, 3, net, 0xFFFF, 0xFFFF)
+    struct.pack_into("<3i", s, 13, *center, radius)
+    struct.pack_into("<2d", s, 25, *angles)
+    struct.pack_into("<i", s, 41, width)
+    return binary_record(0x01, bytes(s))
+
+
+def text_record(legacy: bytes, *, wide_index: int | None, component: int = 0xFFFF, designator: bool = False) -> bytes:
+    s = bytearray(252 if wide_index is not None else 40)
+    s[0] = 33  # 顶层丝印
+    struct.pack_into("<H", s, 7, component)
+    struct.pack_into("<3i", s, 13, 100 * MIL, 200 * MIL, 60 * MIL)
+    struct.pack_into("<d", s, 27, 0.0)
+    if wide_index is not None:
+        s[41] = int(designator)
+        struct.pack_into("<I", s, 115, wide_index)
+    return binary_record(0x05, bytes(s), bytes([len(legacy)]) + legacy)
+
+
+def wide_strings(entries: list[tuple[int, str]]) -> bytes:
+    out = b""
+    for index, text in entries:
+        data = text.encode("utf-16-le") + b"\0\0"
+        out += struct.pack("<II", index, len(data)) + data
+    return out
+
+
+def storage(name: str, records: list[bytes]) -> dict[str, bytes]:
+    return {f"{name}/Header": u32(len(records)), f"{name}/Data": b"".join(records)}
+
+
+RESISTOR_DESCRIPTION = "电阻 10kΩ"
+
+
+def sample_pcbdoc(**replace: bytes) -> dict[str, bytes]:
+    """一块合成板：顶层、内电层 1（GND Plane）、底层；器件 R1；网络 GND、VCC；
+    一个不属于器件的安装孔焊盘、一个过孔、一条走线、一条内电层边界线、一段圆弧、两段文字。
+    关键字参数按流路径替换内容，例如 sample_pcbdoc(**{"Vias6/Header": u32(5)})。
+    """
+    board = prop_record(
+        {
+            "LAYER1NAME": "Top",
+            "LAYER1NEXT": "39",
+            "LAYER1COPTHICK": "1.4mil",
+            "LAYER39NAME": "GND Plane",
+            "LAYER39NEXT": "32",
+            "LAYER39COPTHICK": "0.7mil",
+            "LAYER32NAME": "Bottom",
+            "LAYER32NEXT": "0",
+            "LAYER32COPTHICK": "1.4mil",
+            "VX0": "0mil",
+            "VY0": "0mil",
+            "VX1": "2000mil",
+            "VY1": "0mil",
+            "VX2": "2000mil",
+            "VY2": "25.4mm",
+            "VX3": "0mil",
+            "VY3": "1000mil",
+        }
+    )
+    component = prop_record(
+        {
+            "SOURCEDESIGNATOR": "R1",
+            "PATTERN": "R0402",
+            "LAYER": "TOP",
+            "X": "1000mil",
+            "Y": "500mil",
+            "ROTATION": "90.000",
+            "SOURCEDESCRIPTION": RESISTOR_DESCRIPTION.encode("gbk"),
+            "UNICODE": "EXISTS",
+            "UNICODE__SOURCEDESCRIPTION": codepoints(RESISTOR_DESCRIPTION),
+        }
+    )
+    streams: dict[str, bytes] = {"FileHeader": u32(19) + "PCB 5.0 Bi".encode("utf-16-le")}
+    streams.update(storage("Board6", [board]))
+    streams.update(storage("Nets6", [prop_record({"NAME": "GND"}), prop_record({"NAME": "VCC"})]))
+    streams.update(storage("Components6", [component]))
+    streams.update(
+        storage(
+            "Pads6",
+            [
+                pad_record("1", net=0, component=0, x=980 * MIL, y=500 * MIL),
+                pad_record("2", net=1, component=0, x=1020 * MIL, y=500 * MIL),
+                pad_record("MH", net=0xFFFF, component=0xFFFF, x=100 * MIL, y=100 * MIL, hole=100 * MIL, layer=74),
+            ],
+        )
+    )
+    streams.update(storage("Vias6", [via_record(net=0, x=1500 * MIL, y=500 * MIL, diameter=24 * MIL, hole=12 * MIL)]))
+    streams.update(
+        storage(
+            "Tracks6",
+            [
+                track_record(net=1, layer=1, start=(1020 * MIL, 500 * MIL), end=(1500 * MIL, 800 * MIL), width=10 * MIL),
+                track_record(net=0xFFFF, layer=39, start=(20 * MIL, 20 * MIL), end=(1980 * MIL, 20 * MIL), width=20 * MIL, polygon=0xFFFE),
+            ],
+        )
+    )
+    streams.update(
+        storage("Arcs6", [arc_record(net=0, layer=32, center=(1500 * MIL, 500 * MIL), radius=50 * MIL, angles=(0.0, 180.0), width=8 * MIL)])
+    )
+    streams.update(
+        storage(
+            "Texts6",
+            [
+                text_record(b"R1", wide_index=0, component=0, designator=True),
+                text_record("排针".encode("gbk"), wide_index=1),
+            ],
+        )
+    )
+    streams["WideStrings6/Header"] = u32(2)
+    streams["WideStrings6/Data"] = wide_strings([(0, "R1"), (1, "排针")])
+    streams.update(storage("Rules6", [prop_record({"NAME": "Width", "RULEKIND": "Width"}, prefix=b"\x06\x00")]))
+    streams.update(
+        storage("FileVersionInfo", [prop_record({"COUNT": "2", "VER0": codepoints("Release 17.1"), "VER1": codepoints("Release 20.0")})])
+    )
+    streams.update(replace)
+    return streams

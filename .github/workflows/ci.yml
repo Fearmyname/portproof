@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} · Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.13"]
+    env:
+      PYTHONUTF8: "1"               # Windows 控制台也按 UTF-8 输出中文
+      PORTPROOF_REQUIRE_CASES: "1"  # 测试工程缺失算失败，不跳过
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: 缓存测试工程
+        uses: actions/cache@v4
+        with:
+          path: cases
+          key: cases-${{ runner.os }}-${{ hashFiles('tests/cases.toml') }}
+      - name: 安装
+        run: python -m pip install -e . pytest
+      - name: 下载并校验测试工程 C1–C4
+        run: portproof fetch C1 C2 C3 C4
+      - name: 测试
+        run: python -m pytest -q
+      - name: 读取 C1–C4
+        run: |
+          portproof inspect C1
+          portproof inspect C2
+          portproof inspect C3
+          portproof inspect C4

@@ -1,0 +1,61 @@
+"""在真实工程 C1–C4 上核对读取器。数据按 tests/cases.toml 下载：portproof fetch；未下载的用例跳过。"""
+
+import functools
+import os
+
+import pytest
+
+from portproof.cases import check_expectations, default_data_dir, load_cases
+from portproof.cli import main
+from portproof.ir import BOTTOM_LAYER, TOP_LAYER
+from portproof.pcbdoc import FRAMING, read_pcbdoc
+
+CASES = load_cases()
+CORE = [c.id for c in CASES.values() if c.role == "core"]
+
+
+@functools.cache
+def _read(case_id):
+    return read_pcbdoc(CASES[case_id].pcbdoc_path(default_data_dir()))
+
+
+@pytest.fixture(params=CORE)
+def case_board(request):
+    case = CASES[request.param]
+    if not case.pcbdoc_path(default_data_dir()).is_file():
+        message = f"{case.id} 未下载，先运行 portproof fetch {case.id}"
+        if os.environ.get("PORTPROOF_REQUIRE_CASES"):  # CI 里设置：缺数据算失败，不能悄悄跳过
+            pytest.fail(message)
+        pytest.skip(message)
+    return case, _read(case.id)
+
+
+def test_matches_manifest_expectations(case_board):
+    case, board = case_board
+    assert check_expectations(board, case.expect) == []
+
+
+def test_record_counts_match_headers(case_board):
+    _, board = case_board
+    framed = [s for s in board.storages if s.name in FRAMING]
+    mismatched = [(s.name, s.declared, s.parsed) for s in framed if s.parsed != s.declared]
+    assert framed and mismatched == []
+    assert board.warnings == []
+
+
+def test_netlist_is_self_consistent(case_board):
+    _, board = case_board
+    assert board.pin_conflicts() == {}
+    assert {p.net for p in board.pads if p.net is not None} == set(range(len(board.nets)))  # 每个网络都连着焊盘
+    assert all((v.layer_start, v.layer_end) == (TOP_LAYER, BOTTOM_LAYER) for v in board.vias)  # 核心用例只有通孔
+
+
+def test_texts_come_from_utf16_copy(case_board):
+    _, board = case_board
+    assert board.texts and all(t.source == "unicode" for t in board.texts)
+
+
+def test_inspect_command(case_board, capsys):
+    case, _ = case_board
+    assert main(["inspect", case.id]) == 0
+    assert f"与 tests/cases.toml 中 {case.id} 的预期全部一致" in capsys.readouterr().out

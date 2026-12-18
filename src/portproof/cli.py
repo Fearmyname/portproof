@@ -1,0 +1,247 @@
+"""命令行入口：portproof cases | fetch | inspect。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import __version__
+from .cases import Case, CaseError, FetchError, check_expectations, default_data_dir, fetch_case, load_cases
+from .cfb import CFBError
+from .ir import Board
+from .pcbdoc import PcbDocError, read_pcbdoc
+
+_LABEL_WIDTH = 4  # 标签按 4 个汉字宽度对齐，不足处补全角空格
+
+
+def _row(label: str, value: str) -> str:
+    return f"{label}{'　' * (_LABEL_WIDTH - len(label))}  {value}"
+
+
+def _display(path: Path) -> str:
+    """在当前目录之下的路径显示为相对路径。"""
+    try:
+        return str(Path(path).resolve().relative_to(Path.cwd().resolve()))
+    except (OSError, ValueError):
+        return str(path)
+
+
+def _size(n: int) -> str:
+    if n >= 1 << 20:
+        return f"{n / (1 << 20):.1f} MB"
+    if n >= 1 << 10:
+        return f"{n / (1 << 10):.1f} KB"
+    return f"{n} B"
+
+
+# ---- cases ----
+
+
+def cmd_cases(args: argparse.Namespace) -> int:
+    cases = load_cases(args.cases_file)
+    print(f"数据目录：{_display(args.dir)}")
+    for case in cases.values():
+        role = "核心" if case.role == "core" else "扩展"
+        local = "已下载" if case.pcbdoc_path(args.dir).is_file() else "未下载"
+        print(f"{case.id}  {role}  {local}  {case.layers:>2} 层  {_size(case.total_size):>8}  {case.license:<13} {case.title}")
+    return 0
+
+
+# ---- fetch ----
+
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    cases = load_cases(args.cases_file)
+    if args.all:
+        ids = list(cases)
+    elif args.ids:
+        ids = [i.upper() for i in args.ids]
+    else:
+        ids = [c.id for c in cases.values() if c.role == "core"]
+    unknown = [i for i in ids if i not in cases]
+    if unknown:
+        raise CaseError(f"没有这些用例：{', '.join(unknown)}；用 portproof cases 查看全部用例")
+    for cid in ids:
+        case = cases[cid]
+        print(f"{case.id}  {case.repo}@{case.commit[:7]}  {len(case.files)} 个文件，共 {_size(case.total_size)}", flush=True)
+
+        def progress(f, status):
+            if args.verbose or status.startswith("重试"):
+                print(f"    {status}  {f.to}", flush=True)
+
+        result = fetch_case(case, args.dir, force=args.force, progress=progress)
+        print(f"    新下载 {result.downloaded} 个（{_size(result.bytes_downloaded)}），已存在且校验一致 {result.kept} 个")
+    print(f"全部文件与上游 commit 的 git blob SHA-1 一致，保存在 {_display(args.dir)}")
+    return 0
+
+
+# ---- inspect ----
+
+
+def _resolve_target(args: argparse.Namespace) -> tuple[Path, Case | None]:
+    path = Path(args.target)
+    if path.exists():
+        return path, None
+    case = load_cases(args.cases_file).get(args.target.upper())
+    if case is None:
+        raise CaseError(f"{args.target} 既不是已存在的文件，也不是用例编号")
+    path = case.pcbdoc_path(args.dir)
+    if not path.is_file():
+        raise CaseError(f"用例 {case.id} 还没有下载，请先运行：portproof fetch {case.id}")
+    return path, case
+
+
+def render_summary(board: Board, path: Path, case: Case | None, problems: list[str] | None) -> str:
+    s = board.summary()
+    c, enc, pins, st = s["counts"], s["text_encoding"], s["pins"], s["storages"]
+    title = f"{case.id} · {case.title}" if case else path.name
+    lines = [f"迁证 PortProof {__version__} · inspect · {title}"]
+    lines.append(_row("文件", f"{_display(path)}（{_size(path.stat().st_size)}）"))
+    lines.append(_row("格式版本", s["format_version"] or "未知"))
+    stack = " → ".join(layer["name"] + ("*" if layer["plane"] else "") for layer in s["copper_layers"])
+    planes = sum(1 for layer in s["copper_layers"] if layer["plane"])
+    plane_note = f"（* 为负片内电层，共 {planes} 层）" if planes else ""
+    lines.append(_row("铜层", f"{len(s['copper_layers'])} 层：{stack}{plane_note}"))
+    if s["outline"]["bbox_mm"]:
+        width, height = s["outline"]["bbox_mm"]
+        lines.append(_row("板框", f"{s['outline']['vertices']} 个顶点，外接矩形 {width:.2f} × {height:.2f} mm"))
+    lines.append(
+        _row(
+            "规模",
+            f"网络 {c['nets']} · 器件 {c['components']} · 焊盘 {c['pads']}（通孔 {c['through_hole_pads']}）"
+            f" · 过孔 {c['vias']} · 走线 {c['tracks']} · 圆弧 {c['arcs']}",
+        )
+    )
+    lines.append(
+        _row(
+            "",
+            f"文字 {c['texts']} · 填充 {c['fills']} · 区域 {c['regions']} · 铺铜 {c['polygons']}"
+            f" · 规则 {c['rules']} · 网络类 {c['classes']} · 差分对 {c['differential_pairs']}",
+        )
+    )
+    lines.append(
+        _row("网表", f"{pins['total']} 个引脚（位号.焊盘号），未连网络 {pins['unconnected']}，网络冲突 {pins['conflicts']}")
+    )
+    lines.append(
+        _row(
+            "文本编码",
+            f"文字 {enc['texts_from_unicode']}/{c['texts']} 条取自 UTF-16 副本，"
+            f"器件与网络属性 {enc['props_from_unicode']} 处取自 Unicode 副本",
+        )
+    )
+    source = {
+        "given": "命令行指定",
+        "detected": "由 Unicode 副本与 8 位副本对照判定",
+        "default": "没有可对照的样本，取默认值",
+    }[enc["codepage_source"]]
+    lines.append(_row("", f"8 位副本的代码页：{enc['codepage']}（{source}）"))
+    if enc["texts_lossy_legacy_copy"] or enc["props_lossy_legacy_copy"]:
+        lines.append(
+            _row(
+                "",
+                f"8 位副本有损：文字 {enc['texts_lossy_legacy_copy']} 条、属性 {enc['props_lossy_legacy_copy']} 处，"
+                "已以 Unicode 副本为准",
+            )
+        )
+    lines.append(
+        _row(
+            "记录核对",
+            f"{st['checked']} 个存储区的解析条数与 Header 声明值核对，一致 {st['consistent']} 个；"
+            f"另有 {st['not_parsed']} 个存储区暂不解析",
+        )
+    )
+    lines += [_row("警告", w) for w in s["warnings"]]
+    if case is not None:
+        if not case.expect:
+            lines.append(_row("预期", f"tests/cases.toml 里 {case.id} 还没有预期值"))
+        elif problems:
+            lines.append(_row("预期", f"与 {case.id} 的预期有 {len(problems)} 处不一致："))
+            lines += [_row("", f"· {p}") for p in problems]
+        else:
+            lines.append(_row("预期", f"与 tests/cases.toml 中 {case.id} 的预期全部一致"))
+    return "\n".join(lines)
+
+
+def _print_netlist(board: Board, as_json: bool) -> None:
+    netlist = board.pad_netlist()
+    if as_json:
+        rows = [{"designator": d, "pad": p, "net": n} for (d, p), n in netlist.items()]
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+    else:
+        print("位号\t焊盘\t网络")
+        for (designator, pad), net in netlist.items():
+            print(f"{designator}\t{pad}\t{net or ''}")
+    for (designator, pad), nets in board.pin_conflicts().items():
+        names = "、".join(n or "（未连接）" for n in nets)
+        print(f"警告：{designator}.{pad} 同时连到 {names}", file=sys.stderr)
+
+
+def cmd_inspect(args: argparse.Namespace) -> int:
+    path, case = _resolve_target(args)
+    board = read_pcbdoc(path, codepage=args.codepage)
+    if args.netlist:
+        _print_netlist(board, args.json)
+        return 0
+    problems = check_expectations(board, case.expect) if case and case.expect else None
+    if args.json:
+        summary = board.summary()
+        if case is not None:
+            summary["case"] = {"id": case.id, "expectation_checked": bool(case.expect), "problems": problems or []}
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+    else:
+        print(render_summary(board, path, case, problems))
+    return 1 if problems else 0
+
+
+# ---- 入口 ----
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="portproof",
+        description="迁证 PortProof：读取 Altium Designer 二进制 PcbDoc，迁移到嘉立创EDA 专业版，并出具等价证书。"
+        "当前版本提供读取器和测试工程管理。",
+    )
+    parser.add_argument("--version", action="version", version=f"portproof {__version__}")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--cases-file", type=Path, default=None, help="测试工程清单，默认 tests/cases.toml")
+    common.add_argument("--dir", type=Path, default=None, help="测试数据目录，默认 cases/，也可设环境变量 PORTPROOF_DATA")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="命令")
+
+    p = sub.add_parser("cases", parents=[common], help="列出测试工程")
+    p.set_defaults(func=cmd_cases)
+
+    p = sub.add_parser("fetch", parents=[common], help="按固定 commit 下载测试工程，并校验 git blob SHA-1")
+    p.add_argument("ids", nargs="*", metavar="用例", help="用例编号；不写则下载核心用例 C1–C4")
+    p.add_argument("--all", action="store_true", help="同时下载扩展用例 S1、S2（另需约 80 MB）")
+    p.add_argument("--force", action="store_true", help="已存在的文件也重新下载")
+    p.add_argument("-v", "--verbose", action="store_true", help="逐个文件显示进度")
+    p.set_defaults(func=cmd_fetch)
+
+    p = sub.add_parser("inspect", parents=[common], help="读取 PcbDoc，报告叠层、规模、网表与文本编码")
+    p.add_argument("target", metavar="文件或用例", help="PcbDoc 路径，或用例编号（如 C1）")
+    p.add_argument("--json", action="store_true", help="输出 JSON")
+    p.add_argument("--netlist", action="store_true", help="输出焊盘级网表：位号、焊盘号、网络")
+    p.add_argument("--codepage", default=None, help="8 位文本的代码页，例如 gbk；默认自动判定")
+    p.set_defaults(func=cmd_inspect)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(errors="replace")  # Windows 西文代码页的控制台也不会因中文报错
+    args = build_parser().parse_args(argv)
+    if args.dir is None:
+        args.dir = default_data_dir()
+    try:
+        return args.func(args)
+    except (CFBError, PcbDocError, CaseError, FetchError, OSError) as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+    except LookupError as exc:
+        print(f"错误：不认识的代码页（{exc}）", file=sys.stderr)
+        return 2

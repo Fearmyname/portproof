@@ -1,0 +1,257 @@
+import json
+import math
+
+import pytest
+
+from portproof import eprj3, readback, writer
+from portproof.ir import Arc, Board, Component, Fill, Layer, Net, Pad, Region, Text, Track, Vertex, Via
+
+MIL = 10_000
+MS = 1_700_000_000_000
+
+
+def mils(*values):
+    return tuple(round(v * MIL) for v in values)
+
+
+def pad(index, name, comp, net, x, y, *, layer=1, size=(20, 24), shape="rect", rotation=0.0, hole=0.0, **kw):
+    return Pad(index=index, name=name, component=comp, net=net, layer=layer, x=round(x * MIL), y=round(y * MIL),
+               size_top=mils(*size), shape_top=shape, hole=round(hole * MIL), plated=kw.pop("plated", True), rotation=rotation, **kw)
+
+
+def track(index, net, layer, start, end, width=8.0, comp=None, **kw):
+    return Track(index=index, net=net, layer=layer, component=comp, polygon=None, x1=round(start[0] * MIL), y1=round(start[1] * MIL),
+                 x2=round(end[0] * MIL), y2=round(end[1] * MIL), width=round(width * MIL), **kw)
+
+
+def arc(index, net, layer, center, radius, angles, width=6.0, comp=None):
+    return Arc(index=index, net=net, layer=layer, component=comp, polygon=None, cx=round(center[0] * MIL), cy=round(center[1] * MIL),
+               radius=round(radius * MIL), start_angle=angles[0], end_angle=angles[1], width=round(width * MIL))
+
+
+def text(index, value, x, y, *, comp=None, layer=33, designator=False):
+    return Text(index=index, layer=layer, component=comp, x=round(x * MIL), y=round(y * MIL), height=60 * MIL, rotation=0.0, text=value,
+                is_designator=designator, is_comment=False, source="unicode", legacy_lossy=False, stroke_width=10 * MIL)
+
+
+def resistor(index, designator, x, y, angle, bottom, first_pad, nets):
+    """0402 电阻：封装坐标里焊盘在 (-20, 0)、(20, 0)，丝印一条线在 y=15。按放置方式算出板上坐标。"""
+    place = writer.Placement(x, y, angle, bottom)
+    side = 32 if bottom else 1
+    silk = 34 if bottom else 33
+    pads = []
+    for k, (name, lx) in enumerate((("1", -20), ("2", 20))):
+        bx, by = place.to_board(lx, 0)
+        pads.append(pad(first_pad + k, name, index, nets[k], bx, by, layer=side, rotation=angle))
+    tracks = [track(100 + index, None, silk, place.to_board(-25, 15), place.to_board(25, 15), 5, comp=index)]
+    comp = Component(index=index, designator=designator, footprint="R0402", layer="BOTTOM" if bottom else "TOP",
+                     x=round(x * MIL), y=round(y * MIL), rotation=angle, library_reference="RES 10k")
+    return comp, pads, tracks
+
+
+def make_board(**kw):
+    r1, r1_pads, r1_silk = resistor(0, "R1", 500, 500, 0, False, 0, (0, 1))
+    r2, r2_pads, r2_silk = resistor(1, "R2", 800, 500, 90, False, 2, (1, 2))
+    r3, r3_pads, r3_silk = resistor(2, "R3", 1200, 500, 0, True, 4, (2, 0))
+    j1 = Component(index=3, designator="J1", footprint="CONN", layer="TOP", x=1500 * MIL, y=800 * MIL, rotation=0.0)
+    pads = r1_pads + r2_pads + r3_pads + [
+        pad(6, "1", 3, 0, 1500, 800, layer=74, size=(60, 60), shape="round", hole=35, hole_shape="round"),
+        pad(7, "2", 3, 1, 1600, 800, layer=74, size=(80, 40), shape="round", hole=20, hole_shape="slot",
+            slot_length=50 * MIL, slot_rotation=90.0),
+        pad(8, "3", 3, 2, 1700, 800, size=(40, 20), shape="rounded_rect", corner_radius=(50, 50)),
+        pad(9, "4", 3, None, 1800, 800, layer=74, size=(60, 60), shape="octagon", hole=30, hole_shape="square"),
+        pad(10, "MH", None, None, 100, 100, layer=74, size=(100, 100), shape="round", hole=100, hole_shape="round", plated=False),
+    ]
+    region = Region(index=0, layer=1, net=0, polygon=None, component=None, keepout=False, kind=0,
+                    outline=tuple(Vertex(*mils(x, y)) for x, y in ((100, 300), (400, 300), (400, 600), (100, 600))),
+                    holes=(tuple(mils(x, y) for x, y in ((200, 400), (300, 400), (300, 500), (200, 500))),))
+    base = dict(
+        path="/tmp/样板 A.PcbDoc", format_version="", codepage="gbk", codepage_source="given",
+        layers=[Layer(1, "Top", False, 14000), Layer(39, "GND", True, 7000), Layer(32, "Bottom", False, 14000)],
+        outline=[Vertex(0, 0), Vertex(*mils(2000, 0)), Vertex(*mils(2000, 1000)), Vertex(*mils(0, 1000))],
+        nets=[Net(0, "GND"), Net(1, "VCC"), Net(2, "SIG")],
+        components=[r1, r2, r3, j1],
+        pads=pads,
+        vias=[Via(index=0, net=0, x=900 * MIL, y=900 * MIL, diameter=24 * MIL, hole=12 * MIL, layer_start=1, layer_end=32)],
+        tracks=r1_silk + r2_silk + r3_silk + [
+            track(0, 1, 1, (520, 500), (800, 480), 10),
+            track(1, 0, 1, (900, 900), (900, 900), 12),  # 零长度
+            track(2, None, 56, (0, 950), (2000, 950), 10),  # Keep-Out 层上的线
+            track(3, None, 39, (20, 20), (1980, 20), 20, plane_border=True),
+        ],
+        arcs=[arc(0, 2, 32, (1000, 200), 50, (30.0, 30.0)), arc(1, 2, 1, (1000, 400), 400, (10.0, 10.05))],
+        texts=[text(0, "R1", 480, 540, comp=0, designator=True), text(1, "迁证", 50, 950)],
+        storages=[], unicode_props=0, lossy_props=0,
+        fills=[Fill(index=0, layer=1, net=1, component=None, x1=1300 * MIL, y1=100 * MIL, x2=1400 * MIL, y2=150 * MIL, rotation=45.0)],
+        regions=[region],
+        origin=(100 * MIL, 50 * MIL),
+    )
+    base.update(kw)
+    return Board(**base)
+
+
+def converted(board=None, **kw):
+    board = board or make_board()
+    conv = writer.convert(board, ms=MS, **kw)
+    docs = eprj3.loads(conv.files[f"pcb/{conv.pcb_title}.epcb2"])
+    return board, conv, docs
+
+
+def records(docs, doc_type, type_):
+    return [r for d in docs if d.doc_type == doc_type for r in d.records if r.type == type_]
+
+
+@pytest.mark.parametrize("angle", [0, 90, 135, 270])
+@pytest.mark.parametrize("bottom", [False, True])
+def test_placement_round_trip(angle, bottom):
+    place = writer.Placement(100.0, 50.0, angle, bottom)
+    for x, y in [(130.0, 50.0), (100.0, 80.0), (-20.5, 7.25)]:
+        assert place.to_board(*place.local(x, y)) == pytest.approx((x, y))
+    if angle == 0:
+        assert place.local(130, 50) == pytest.approx((-30 if bottom else 30, 0))  # 底层：封装坐标里左右镜像
+        assert place.direction(10) == pytest.approx(170 if bottom else 10)
+
+
+def test_keyhole_square_with_square_hole():
+    outer = [(0, 0, 0, 0, 0), (100, 0, 0, 0, 0), (100, 100, 0, 0, 0), (0, 100, 0, 0, 0)]
+    ring = writer.keyhole(outer, [[(40, 40), (60, 40), (60, 60), (40, 60)]])
+    assert writer._signed_area(writer._flat(ring)) == pytest.approx(-(100 * 100 - 20 * 20))  # 外轮廓顺时针，孔被挖掉
+    assert {(40, 40), (60, 40), (60, 60), (40, 60)} <= {(round(p[0], 6), round(p[1], 6)) for p in ring}
+
+
+def test_keyhole_ray_can_split_an_arc():
+    # D 形：左边直线，右边是圆心 (50, 50)、半径 50 的半圆；孔的射线打在半圆上
+    outer = [(0, 0, 0, 0, 0), (50, 0, 180, 50, 50), (50, 100, 0, 0, 0), (0, 100, 0, 0, 0)]
+    ring = writer.keyhole(outer, [[(60, 45), (70, 45), (70, 55), (60, 55)]])
+    area = abs(writer._signed_area(writer._flat(ring, step=0.25)))
+    assert area == pytest.approx(50 * 100 + math.pi * 50 * 50 / 2 - 100, abs=1)
+    arcs = [p for p in ring if p[2]]
+    assert len(arcs) == 2 and sum(abs(p[2]) for p in arcs) == pytest.approx(180)  # 半圆在射线落点处分成两段
+    assert all((p[3], p[4]) == (50, 50) for p in arcs)
+
+
+def test_converts_synthetic_board_with_exact_readback():
+    board, conv, docs = converted()
+    assert eprj3.check(docs) == []
+    assert readback.compare(board, docs).ok
+    # R1、R2（转 90°）、R3（底层）是同一个封装
+    assert conv.footprints == 2 and conv.devices == 2
+    comps = {r.id: r.body for r in records(docs, "PCB", "COMPONENT")}
+    assert sorted(c["layerId"] for c in comps.values()) == [1, 1, 1, 2]
+    assert conv.name == "a" and conv.pcb_title == "样板 A"
+    assert set(conv.files) == {"a.eprj3", "pcb/样板 A.epcb2"}
+    index = json.loads(conv.files["a.eprj3"])
+    pcb = next(d for d in docs if d.doc_type == "PCB")
+    assert index["format"] == "folder" and pcb.uuid in index["profile"]["pcbs"]
+    assert next(r.body for r in pcb.records if r.type == "CANVAS")[ "originX"] == 100  # 显示坐标的零点 = Altium 用户原点
+
+
+def test_pad_shapes_and_holes():
+    _, _, docs = converted()
+    pads = {(r.body["num"], r.body["layerId"]): r.body for r in records(docs, "FOOTPRINT", "PAD")}
+    assert pads[("1", 12)]["defaultPad"] == {"padType": "ELLIPSE", "width": 60, "height": 60}
+    assert pads[("1", 12)]["hole"] == {"holeType": "ROUND", "width": 35, "height": 35}
+    slot = pads[("2", 12)]
+    assert slot["defaultPad"] == {"padType": "OVAL", "width": 80, "height": 40}
+    assert slot["hole"] == {"holeType": "SLOT", "width": 50, "height": 20} and slot["relativeAngle"] == 90
+    assert pads[("3", 1)]["defaultPad"] == {"padType": "RECT", "width": 40, "height": 20, "radius": 5}  # 50% × 短边的一半
+    octagon = pads[("4", 12)]
+    assert octagon["defaultPad"]["padType"] == "POLYGON" and octagon["hole"]["holeType"] == "RECT"
+    assert len(eprj3.path_points(octagon["defaultPad"]["path"])) == 9
+    free = records(docs, "PCB", "PAD")
+    assert [(p.body["num"], p.body["plated"], p.body["layerId"]) for p in free] == [("MH", False, 12)]
+
+
+def test_degenerate_primitives_are_rewritten():
+    _, conv, docs = converted()
+    arcs = records(docs, "PCB", "ARC")
+    assert [a.body["angle"] for a in arcs] == [180, 180]  # 整圆拆成两段
+    fills = [r.body for r in records(docs, "PCB", "FILL")]
+    dots = [f for f in fills if f["path"][0][0] == "CIRCLE"]
+    assert dots == [{**dots[0], "path": [["CIRCLE", 900, 900, 6]], "netName": "GND"}]  # 零长度走线 → 圆形填充
+    lines = [r.body for r in records(docs, "PCB", "LINE")]
+    assert any(l["netName"] == "SIG" and l["layerId"] == 1 for l in lines)  # 扫过角 0.05° 的圆弧 → 直线
+    keepouts = records(docs, "PCB", "REGION")
+    assert len(keepouts) == 1 and keepouts[0].body["regionType"] == "PROHIBIT" and keepouts[0].body["layerId"] == 12
+    notes = dict(conv.notes)
+    assert notes["零长度走线写成圆形填充"] == 1 and notes["整圆拆成两段半圆弧"] == 1
+    assert notes["内电层分割线未写出（内电层留到 W5）"] == 1
+    assert notes["带孔的铜皮用零宽的缝把孔并进外轮廓"] == 1
+
+
+def test_region_with_hole_becomes_one_ring():
+    _, _, docs = converted()
+    region = next(r.body for r in records(docs, "PCB", "FILL") if r.body["path"][0][0] != "CIRCLE" and r.body["netName"] == "GND")
+    assert len(region["path"]) == 1  # 一个环，不靠填充规则挖孔
+    points = eprj3.path_points(region["path"][0])
+    assert (300, 500) in points and (100, 300) in points
+    rotated = next(r.body for r in records(docs, "PCB", "FILL") if r.body["netName"] == "VCC")
+    xs = [p[0] for p in eprj3.path_points(rotated["path"][0])]
+    assert max(xs) - min(xs) == pytest.approx(75 * math.sqrt(2), abs=1e-3)  # 100×50 的填充转 45°
+
+
+def test_designator_and_nets():
+    _, _, docs = converted()
+    attrs = {(r.body["parentId"], r.body["key"]): r.body for r in records(docs, "PCB", "ATTR")}
+    designators = {b["value"]: b for (_, key), b in attrs.items() if key == "Designator"}
+    assert designators["R1"]["valueVisible"] and (designators["R1"]["x"], designators["R1"]["y"]) == (480, 540)
+    assert designators["R1"]["fontSize"] == 60 and designators["R1"]["strokeWidth"] == 10
+    assert not designators["R2"]["valueVisible"]  # 没有位号文字
+    pad_nets = {tuple(json.loads(r.id)[2:3]) + (r.body["padNet"],) for r in records(docs, "PCB", "PAD_NET")}
+    assert ("1", "GND") in pad_nets and ("2", "VCC") in pad_nets
+    nets = [json.loads(r.id)[1] for r in records(docs, "PCB", "NET")]
+    assert nets == ["GND", "VCC", "SIG"]
+    strings = [r.body for r in records(docs, "PCB", "STRING")]
+    assert [(s["text"], s["layerId"]) for s in strings] == [("迁证", 3)]
+
+
+def test_conversion_is_deterministic():
+    _, a, _ = converted()
+    _, b, _ = converted()
+    assert a.files == b.files
+
+
+def test_template_records_are_kept_and_inner_layers_enabled():
+    tpl = eprj3.new_document("PCB", "0123456789abcdef", "fedcba9876543210", 1)
+    tpl.add("META", "META", {"title": "PCB1", "parent": "", "source": "", "board": "ffffffffffffffff", "zIndex": None})
+    tpl.add("CANVAS", "CANVAS", {"originX": 0, "originY": 0, "unit": "mil"})
+    tpl.add("LAYER", '["LAYER",1]', {"layerId": 1, "layerType": "TOP", "layerName": "Top Layer", "use": True})
+    tpl.add("LAYER", '["LAYER",15]', {"layerId": 15, "layerType": "SIGNAL", "layerName": "Inner1", "use": False})
+    tpl.add("RULE", '["RULE","TRACK","copperThickness1oz"]', {"ruleState": "DEFAULT"})
+    tpl.add("NET", '["NET","OLD"]', {"netType": None})
+    tpl.add("LINE", "aaaaaaaaaaaaaaaa", {"netName": "OLD"})
+    _, _, docs = converted(template=eprj3.dumps([tpl]))
+    pcb = next(d for d in docs if d.doc_type == "PCB")
+    types = {r.type for r in pcb.records}
+    assert "RULE" in types
+    assert '["NET","OLD"]' not in {r.id for r in pcb.records}
+    inner = next(r.body for r in pcb.records if r.id == '["LAYER",15]')
+    assert (inner["layerType"], inner["layerName"], inner["use"]) == ("PLANE", "GND", True)
+    canvas = next(r.body for r in pcb.records if r.type == "CANVAS")
+    assert (canvas["originX"], canvas["originY"], canvas["unit"]) == (100, 50, "mil")
+    assert eprj3.check(docs) == []
+
+
+def test_template_without_pcb_is_an_error():
+    sch = eprj3.new_document("SCH_PAGE", "0123456789abcdef", "fedcba9876543210", 1)
+    with pytest.raises(eprj3.Eprj3Error, match="没有 PCB 文档"):
+        converted(template=eprj3.dumps([sch]))
+
+
+def test_same_named_footprints_that_differ_are_kept_apart():
+    board = make_board()
+    moved = [p if p.index != 5 else pad(5, "2", 2, 0, 1200 - 25, 500, layer=32) for p in board.pads]  # R3 的焊盘 2 挪了 5 mil
+    _, conv, docs = converted(make_board(pads=moved))
+    assert conv.shared_footprints == {"R0402": 2}
+    assert {r.body["title"] for r in records(docs, "FOOTPRINT", "META")} == {"R0402", "R0402_2", "CONN"}
+    assert eprj3.check(docs) == []
+
+
+def test_template_missing_inner_layer_gets_one():
+    tpl = eprj3.new_document("PCB", "0123456789abcdef", "fedcba9876543210", 1)
+    tpl.add("LAYER", '["LAYER",1]', {"layerId": 1, "layerType": "TOP", "layerName": "Top Layer", "use": True})
+    _, _, docs = converted(template=eprj3.dumps([tpl]))
+    pcb = next(d for d in docs if d.doc_type == "PCB")
+    inner = next(r.body for r in pcb.records if r.id == '["LAYER",15]')
+    assert (inner["layerType"], inner["use"]) == ("PLANE", True)
+    assert eprj3.check(docs) == []

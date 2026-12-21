@@ -71,8 +71,9 @@
 
 ## 与立项书初稿的出入
 
-W1 实现时调整了三处，以本仓库为准：
+W1–W3 实现时调整了以下几处，以本仓库为准：
 
 - 读取器不依赖 olefile，CFB 容器解析改为自己实现，只用标准库，对损坏的文件做越界和成环检查。
 - tests/cases.toml 记录的是 git blob SHA-1 而不是 SHA-256。它与 GitHub 上 `git ls-tree` 显示的对象 ID 相同，可以直接对照上游仓库核验。
 - 测试工程按源一致性预检的结果锁定：C1 固定在 2020-08-08 添加 Gerber 的提交，因为最新提交的 PcbDoc 在出 Gerber 后又改过；C2 由 24V Multiphase Buck Rev 2 换成同仓库的 48V-5V Buck Rev1，因为原定的板子找不到与 Gerber 完全一致的已提交版本。详见 README 的“源一致性预检”一节。
+- 写入器（W3 草稿）自己生成工程索引，没有用 API 创建工程骨架；官方的 easyeda-eprj3-skill 也是这样做的。如果客户端不认自己写的索引，就改为写进客户端新建的工程。PCB 模板记录（层、规则等）可以用 `--template` 从客户端新建的空工程里取。铺铜默认按保真模式写成 Altium 灌好的铜皮，可编辑模式留到 W5。详见 [eprj3-format.md](eprj3-format.md)。

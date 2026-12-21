@@ -1,4 +1,4 @@
-"""命令行入口：portproof cases | fetch | inspect。"""
+"""命令行入口：portproof cases | fetch | inspect | precheck | convert。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from . import __version__
+from . import __version__, eprj3, readback
 from .cases import (
     Case,
     CaseError,
@@ -23,6 +23,7 @@ from .cfb import CFBError
 from .ir import Board, mm
 from .pcbdoc import PcbDocError, read_pcbdoc
 from .precheck import PrecheckError, PrecheckReport, load_sources, precheck, same_offset
+from .writer import Conversion, convert
 
 _LABEL_WIDTH = 4  # 标签按 4 个汉字宽度对齐，不足处补全角空格
 
@@ -316,6 +317,82 @@ def cmd_precheck(args: argparse.Namespace) -> int:
     return 1 if report.verdict == "fail" else 0
 
 
+# ---- convert ----
+
+
+def _conversion_report(conv: Conversion, root: Path, problems: list[str], cmp: readback.Comparison, template: Path | None) -> dict:
+    pcb_file = root / "pcb" / f"{conv.pcb_title}.epcb2"
+    return {
+        "project": str(root),
+        "index": str(root / f"{conv.name}.eprj3"),
+        "pcb": str(pcb_file),
+        "template": str(template) if template else None,
+        "documents": {"footprints": conv.footprints, "devices": conv.devices, "pcb": 1},
+        "records": dict(conv.counts.most_common()),
+        "footprint_variants": conv.shared_footprints,
+        "notes": [{"note": n, "count": c} for n, c in conv.notes.most_common()],
+        "self_check": problems,
+        "readback": {
+            "ok": cmp.ok,
+            "pins": cmp.pins,
+            "pins_read": cmp.pins_read,
+            "net_diffs": [{"pin": list(k), "source": a, "read": b} for k, a, b in cmp.net_diffs],
+            "pads": cmp.pads,
+            "pads_read": cmp.pads_read,
+            "pads_missing": cmp.pads_missing,
+            "worst_offset_mil": round(cmp.worst_offset, 6),
+        },
+    }
+
+
+def render_conversion(report: dict) -> str:
+    docs = report["documents"]
+    rb = report["readback"]
+    records = "、".join(f"{k} {v}" for k, v in report["records"].items())
+    lines = [
+        _row("工程", _display(Path(report["project"]))),
+        _row("文件", _display(Path(report["pcb"]))),
+        _row("模板", _display(Path(report["template"])) if report["template"] else "内置最小模板（只有层和画布）；建议用客户端新建空工程的 PCB 文件作模板"),
+        _row("文档", f"封装 {docs['footprints']}、器件 {docs['devices']}、PCB 1"),
+        _row("记录", records),
+    ]
+    if report["footprint_variants"]:
+        variants = "、".join(f"{k} {v} 种" for k, v in report["footprint_variants"].items())
+        lines.append(_row("封装变体", f"同名封装几何不同，分别写出：{variants}"))
+    if rb["ok"]:
+        lines.append(_row("回读", f"焊盘级网表 {rb['pins']} 个引脚与源文件一致；焊盘 {rb['pads']} 个，位置最大偏差 {rb['worst_offset_mil']:.4f} mil"))
+    else:
+        lines.append(_row("回读", f"不一致：引脚 {rb['pins']}→{rb['pins_read']}，网络不同 {len(rb['net_diffs'])} 个，"
+                                  f"焊盘 {rb['pads']}→{rb['pads_read']}，缺 {rb['pads_missing']} 个，位置最大偏差 {rb['worst_offset_mil']:.4f} mil"))
+        for d in rb["net_diffs"][:10]:
+            lines.append(f"      {d['pin'][0]}.{d['pin'][1]}：源文件 {d['source']}，回读 {d['read']}")
+    problems = report["self_check"]
+    lines.append(_row("自查", "0 个问题" if not problems else f"{len(problems)} 个问题"))
+    lines += [f"      {p}" for p in problems[:20]]
+    if report["notes"]:
+        lines.append(_row("说明", "以下对象做了近似处理或暂未迁移"))
+        lines += [f"      {n['note']}：{n['count']}" for n in report["notes"]]
+    lines.append(_row("下一步", f"在装有嘉立创EDA 专业版（4.1.70 及以上）的电脑上运行 lceda-pro format validate --file \"{report['pcb']}\""))
+    return "\n".join(lines)
+
+
+def cmd_convert(args: argparse.Namespace) -> int:
+    path, case = _resolve_target(args)
+    board = read_pcbdoc(path, codepage=args.codepage)
+    template = args.template.read_text(encoding="utf-8") if args.template else None
+    conv = convert(board, name=args.name, template=template)
+    root = conv.write(args.out)
+    documents = conv.documents
+    problems = eprj3.check(eprj3.loads(conv.files[f"pcb/{conv.pcb_title}.epcb2"]))
+    cmp = readback.compare(board, documents)
+    report = _conversion_report(conv, root, problems, cmp, args.template)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(render_conversion(report))
+    return 0 if not problems and cmp.ok else 1
+
+
 # ---- 入口 ----
 
 
@@ -323,7 +400,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="portproof",
         description="迁证 PortProof：读取 Altium Designer 二进制 PcbDoc，迁移到嘉立创EDA 专业版，并出具等价证书。"
-        "当前版本提供读取器、测试工程管理和源一致性预检。",
+        "当前版本提供读取器、测试工程管理、源一致性预检和 .eprj3 写入器草稿。",
     )
     parser.add_argument("--version", action="version", version=f"portproof {__version__}")
     common = argparse.ArgumentParser(add_help=False)
@@ -354,6 +431,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="输出 JSON")
     p.add_argument("--codepage", default=None, help="8 位文本的代码页，例如 gbk；默认自动判定")
     p.set_defaults(func=cmd_precheck)
+
+    p = sub.add_parser("convert", parents=[common], help="转换为嘉立创EDA 专业版 .eprj3 工程（草稿：待客户端 format validate 核对）")
+    p.add_argument("target", metavar="文件或用例", help="PcbDoc 路径，或用例编号（如 C1）")
+    p.add_argument("-o", "--out", type=Path, default=Path("out/eprj3"), help="输出目录，工程写在其下的 <工程名>/ 里；默认 out/eprj3")
+    p.add_argument("--template", type=Path, default=None, help="客户端新建空工程里的 PCB 文件（.epcb2），沿用其中的层、规则等模板记录")
+    p.add_argument("--name", default=None, help="工程名（小写字母、数字、连字符）；默认取 PcbDoc 文件名")
+    p.add_argument("--json", action="store_true", help="输出 JSON")
+    p.add_argument("--codepage", default=None, help="8 位文本的代码页，例如 gbk；默认自动判定")
+    p.set_defaults(func=cmd_convert)
     return parser
 
 
@@ -367,7 +453,7 @@ def main(argv: list[str] | None = None) -> int:
         args.dir = default_data_dir()
     try:
         return args.func(args)
-    except (CFBError, PcbDocError, CaseError, FetchError, PrecheckError, OSError) as exc:
+    except (CFBError, PcbDocError, CaseError, FetchError, PrecheckError, eprj3.Eprj3Error, OSError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     except LookupError as exc:

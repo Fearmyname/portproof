@@ -1,15 +1,17 @@
-"""在真实工程 C1–C4 上核对读取器。数据按 tests/cases.toml 下载：portproof fetch；未下载的用例跳过。"""
+"""在真实工程 C1–C4 上核对读取器和写入器。数据按 tests/cases.toml 下载：portproof fetch；未下载的用例跳过。"""
 
 import functools
 import os
 
 import pytest
 
+from portproof import eprj3, readback
 from portproof.cases import check_expectations, default_data_dir, load_cases
 from portproof.cli import main
 from portproof.ir import BOTTOM_LAYER, TOP_LAYER
 from portproof.pcbdoc import FRAMING, read_pcbdoc
 from portproof.precheck import load_sources, precheck
+from portproof.writer import convert
 
 CASES = load_cases()
 CORE = [c.id for c in CASES.values() if c.role == "core"]
@@ -77,3 +79,13 @@ def test_source_precheck(case_board):
     gerber = case.local_path(default_data_dir(), "gerber")
     report = precheck(board, load_sources(gerber) if gerber.exists() else None)
     assert report.verdict == case.expect["precheck"], [f"{c.title}：{c.summary}" for c in report.checks]
+
+
+def test_converts_to_eprj3_with_exact_readback(case_board):
+    """写出的 .epcb2 自查无问题；按写入器的放置约定回读，焊盘级网表与源文件逐个一致，焊盘位置偏差不到 0.001 mil。"""
+    _, board = case_board
+    conv = convert(board, ms=1_700_000_000_000)
+    docs = eprj3.loads(conv.files[f"pcb/{conv.pcb_title}.epcb2"])
+    assert eprj3.check(docs) == []
+    cmp = readback.compare(board, docs)
+    assert cmp.ok, (cmp.net_diffs[:5], cmp.pads_missing, cmp.worst_offset)

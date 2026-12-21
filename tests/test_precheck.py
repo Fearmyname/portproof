@@ -21,7 +21,7 @@ from synthetic import (
 from portproof.cfb import CompoundFile
 from portproof.ir import Vertex
 from portproof.pcbdoc import read_compound
-from portproof.precheck import load_sources, outline_bbox, precheck
+from portproof.precheck import align_points, load_sources, outline_bbox, precheck
 
 OFFSET = (-300 * MIL, 250 * MIL)  # 制造文件的坐标原点与 PcbDoc 不同
 BOARD = read_compound(CompoundFile(build_cfb(sample_pcbdoc())), "synthetic.PcbDoc")
@@ -173,6 +173,13 @@ def test_touching_regions_merged_by_altium(tmp_path):
              (1200 * MIL, 500 * MIL), (1000 * MIL, 500 * MIL)]
     result = copper_check(tmp_path, board, [(union, True)])
     assert result.status == "pass" and "2 块被 Altium 合并成 1 个轮廓" in result.summary
+
+
+def test_align_points_finds_the_shift():
+    ref = [(0, 0), (1000, 0), (0, 2500), (777, 333)]
+    moved = [(x - 40, y + 70) for x, y in ref[::-1]]  # 顺序打乱，整体平移
+    assert align_points(ref, moved, 10) == (40, -70)
+    assert align_points([], moved) is None
 
 
 def test_outline_bbox_includes_arc_extremes():

@@ -199,6 +199,12 @@ def _best_offset(groups, candidates, tol: int = POSITION_TOLERANCE) -> tuple[int
     return round(sum(dx) / len(dx)), round(sum(dy) / len(dy))
 
 
+def align_points(ref, moved, tol: int = POSITION_TOLERANCE) -> tuple[int, int] | None:
+    """求让 moved 平移后与 ref 对上最多的平移量（ref ≈ moved + 平移量），点集为空时返回 None。"""
+    group = (list(ref), list(moved))
+    return _best_offset([group], _candidates(*group, tol=tol), tol=tol)
+
+
 # ---- 报告 ----
 
 

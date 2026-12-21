@@ -27,13 +27,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 import pcbnew
 
 from portproof.cases import default_data_dir, load_cases
 from portproof.ir import UNION_TUNING, Board, is_copper
+from portproof.precheck import align_points
+
+NM_PER_UNIT = 2.54  # Altium 内部单位（1/10000 mil）合 2.54 nm；KiCad 用 nm
+TOLERANCE_NM = 10_000  # 逐条配对的位置容差 0.01 mm
 from portproof.pcbdoc import read_pcbdoc
 
 REQUIRED = ("nets", "pads", "vias", "netlist")
@@ -213,11 +219,103 @@ def kicad_free(theirs: dict, key: str):
     return theirs[key] - inside if inside is not None else theirs[key]
 
 
+def _arc_ends(a) -> tuple[tuple[float, float], tuple[float, float]]:
+    def at(angle):
+        return (a.cx + a.radius * math.cos(math.radians(angle)), a.cy + a.radius * math.sin(math.radians(angle)))
+
+    return at(a.start_angle), at(a.end_angle)
+
+
+def _pair_segments(ours: list, theirs: list) -> tuple[list[int], list[int]]:
+    """按两个端点（不分先后）配对，返回双方配不上的序号。坐标都已换算到 KiCad 的 nm 坐标系。
+    容差内有几个候选时取偏差最小的，避免端点相近的线段互相配错。
+    """
+    def key(pt):
+        return round(pt[0] / TOLERANCE_NM), round(pt[1] / TOLERANCE_NM)
+
+    index = defaultdict(list)
+    for j, (p0, p1) in enumerate(theirs):
+        index[key(p0)].append(j)
+        index[key(p1)].append(j)
+    used: set[int] = set()
+    unmatched = []
+    for i, (a0, a1) in enumerate(ours):
+        best = None
+        kx, ky = key(a0)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for j in index.get((kx + dx, ky + dy), ()):
+                    if j in used:
+                        continue
+                    b0, b1 = theirs[j]
+                    error = min(
+                        max(abs(b0[0] - a0[0]), abs(b0[1] - a0[1]), abs(b1[0] - a1[0]), abs(b1[1] - a1[1])),
+                        max(abs(b1[0] - a0[0]), abs(b1[1] - a0[1]), abs(b0[0] - a1[0]), abs(b0[1] - a1[1])),
+                    )
+                    if error <= TOLERANCE_NM and (best is None or error < best[0]):
+                        best = (error, j)
+        if best is None:
+            unmatched.append(i)
+        else:
+            used.add(best[1])
+    return unmatched, [j for j in range(len(theirs)) if j not in used]
+
+
+def segment_diff(board: Board, kboard) -> dict:
+    """逐条配对铜层走线和圆弧，列出 KiCad 那边找不到的（以及 KiCad 多出的）。"""
+    ref = [(v.x * NM_PER_UNIT, -v.y * NM_PER_UNIT) for v in board.vias]
+    kvias = [item for item in kboard.GetTracks() if item.Type() == pcbnew.PCB_VIA_T]
+    moved = [(float(v.GetPosition().x), float(v.GetPosition().y)) for v in kvias]
+    offset = align_points(ref, moved, TOLERANCE_NM) if ref and moved else None
+    if offset is None:
+        return {"error": "没有过孔可用来求坐标换算"}
+    dx, dy = offset
+
+    def to_kicad(pt):
+        return pt[0] * NM_PER_UNIT - dx, -pt[1] * NM_PER_UNIT - dy
+
+    def free(item) -> bool:
+        return (is_copper(item.layer) and item.component is None and item.polygon is None
+                and not item.plane_border and not item.keepout)
+
+    our_tracks = [t for t in board.tracks if free(t)]
+    our_arcs = [a for a in board.arcs if free(a)]
+    k_tracks = [t for t in kboard.GetTracks() if t.Type() == pcbnew.PCB_TRACE_T]
+    k_arcs = [a for a in kboard.GetTracks() if a.Type() == pcbnew.PCB_ARC_T]
+
+    def k_ends(item):
+        start, end = item.GetStart(), item.GetEnd()
+        return (float(start.x), float(start.y)), (float(end.x), float(end.y))
+
+    result = {}
+    for name, ours, theirs, ends in (
+        ("tracks", our_tracks, k_tracks, lambda t: ((t.x1, t.y1), (t.x2, t.y2))),
+        ("arcs", our_arcs, k_arcs, _arc_ends),
+    ):
+        mine = [tuple(to_kicad(pt) for pt in ends(item)) for item in ours]
+        unmatched, extra = _pair_segments(mine, [k_ends(item) for item in theirs])
+        examples = []
+        for i in unmatched[:30]:
+            item = ours[i]
+            text = f"层 {item.layer}，网络 {board.net_name(item.net)}，线宽 {item.width * NM_PER_UNIT / 1e6:.3f} mm"
+            if name == "arcs":
+                sweep = (item.end_angle - item.start_angle) % 360
+                chord = 2 * item.radius * NM_PER_UNIT * math.sin(math.radians(sweep) / 2) / 1000
+                text += f"，半径 {item.radius * NM_PER_UNIT / 1e6:.4f} mm，张角 {sweep:.4f}°，弦长 {chord:.3f} µm"
+            if item.union is not None:
+                text += f"，联合体 {item.union}"
+            examples.append(text)
+        result[name] = {"missing_in_kicad": len(unmatched), "extra_in_kicad": len(extra), "examples": examples}
+    return result
+
+
 def check_case(case_id: str, path: Path) -> dict:
     board = read_pcbdoc(path)
     ours = our_side(board)
     NOTES.clear()
-    theirs, pins = kicad_side(load_with_kicad(path))
+    kboard = load_with_kicad(path)
+    theirs, pins = kicad_side(kboard)
+    diff = segment_diff(board, kboard)
     netlist = compare_netlist(board, pins)
     converted = ours["vias_to_pads"] + ours["regions_to_pads"]
     pads_label = "焊盘" + (f"（含 KiCad 由 {ours['vias_to_pads']} 个器件过孔、{ours['regions_to_pads']} 块器件铜皮转成的焊盘）" if converted else "")
@@ -234,7 +332,7 @@ def check_case(case_id: str, path: Path) -> dict:
         ("zones", "铺铜区域（含 KiCad 由铜皮区域转成的，不含空铺铜）",
          ours["polygons"] + ours["free_copper_regions"] - ours["unpoured_polygons"], theirs["zones"]),
     ]
-    result = {"case": case_id, "file": str(path), "ours": ours, "kicad": theirs, "netlist": netlist, "rows": []}
+    result = {"case": case_id, "file": str(path), "ours": ours, "kicad": theirs, "netlist": netlist, "segments": diff, "rows": []}
     for key, label, a, b in rows:
         same = a == b and (key != "netlist" or netlist["differences"] == 0)
         result["rows"].append({"key": key, "label": label, "portproof": a, "kicad": b, "same": same, "required": key in REQUIRED})
@@ -247,6 +345,13 @@ def render(result: dict) -> str:
         mark = "一致" if row["same"] else ("不一致" if row["required"] else "有出入，待解释")
         lines.append(f"    {row['label']}：迁证 {row['portproof']}，KiCad {row['kicad']}  {mark}")
     lines += [f"    读取 KiCad 时的提示：{note}" for note in result["kicad"].get("notes", [])]
+    for name, label in (("tracks", "走线"), ("arcs", "圆弧")):
+        info = result["segments"].get(name)
+        if info and (info["missing_in_kicad"] or info["extra_in_kicad"]):
+            lines.append(f"    逐条配对铜层{label}：KiCad 里找不到 {info['missing_in_kicad']} 条，KiCad 多出 {info['extra_in_kicad']} 条")
+            lines += [f"      · {e}" for e in info["examples"]]
+    if "error" in result["segments"]:
+        lines.append(f"    逐条配对没有进行：{result['segments']['error']}")
     netlist = result["netlist"]
     if netlist["renamed_by_kicad"]:
         lines.append(f"    KiCad 有 {netlist['renamed_by_kicad']} 个引脚用的是原理图位号，已换算成板上的位号再比")

@@ -18,8 +18,10 @@ KiCad 导入时有几种已知的转换，比对前先按迁证读出的数据�
   · 属于器件的顶层、底层铜皮区域，变成封装里的异形焊盘（C3 有 16 块）
   · 非金属化孔的焊盘号被清空，变成封装里不编号的孔，所以不参与网表比对；
     本来就没有编号的焊盘（例如基准点）同样不参与
-  · 等长调节图案（SmartUnions 类型 4）里的走线和圆弧由 KiCad 重新生成，段数不同，
-    两边都扣掉再比（C3 有 14 个图案，含 136 条走线、118 段圆弧）
+  · 内电层上没有网络的走线是分割线，KiCad 用它们切分铺铜，不导入为走线（C3 有 81 条）
+  · 张角小于 0.1° 的极小圆弧被当作退化圆弧丢掉（C3 有 22 段，张角 0.0003°–0.066°）
+  · 等长调节图案（SmartUnions 类型 4）收进 KiCad 自己的调节图案，个数单列比较；
+    C3 的 14 个里 KiCad 认出 13 个，没认出的那个，成员按普通走线导入
   · 不属于铺铜和器件的铜皮区域变成铺铜区域（C4 有 518 块）；没有网络、也没灌出铜皮的铺铜不导入（C1 有 1 个）
 """
 
@@ -35,10 +37,11 @@ from pathlib import Path
 import pcbnew
 
 from portproof.cases import default_data_dir, load_cases
-from portproof.ir import UNION_TUNING, Board, is_copper
+from portproof.ir import UNION_TUNING, Board, is_copper, is_plane
 from portproof.precheck import align_points
 
 NM_PER_UNIT = 2.54  # Altium 内部单位（1/10000 mil）合 2.54 nm；KiCad 用 nm
+MIN_ARC_SWEEP = 0.1  # KiCad 丢弃张角小于 0.1° 的圆弧（C3 实测：丢掉的最大 0.066°，保留的最小 0.108°）
 TOLERANCE_NM = 10_000  # 逐条配对的位置容差 0.01 mm
 from portproof.pcbdoc import read_pcbdoc
 
@@ -139,15 +142,25 @@ def kicad_side(board) -> tuple[dict, dict]:
     return counts, pins
 
 
+def free_copper(item) -> bool:
+    """不属于器件、不属于铺铜、不是内电层边界线、不是禁止布线用的铜层走线或圆弧。"""
+    return (is_copper(item.layer) and item.component is None and item.polygon is None
+            and not item.plane_border and not item.keepout)
+
+
+def plane_split(track) -> bool:
+    return is_plane(track.layer) and track.net is None
+
+
+def tiny_arc(arc) -> bool:
+    return (arc.end_angle - arc.start_angle) % 360 < MIN_ARC_SWEEP
+
+
 def our_side(board: Board) -> dict:
     tuning = {u.index for u in board.unions if u.kind == UNION_TUNING}
 
-    def free_copper(item) -> bool:
-        return (is_copper(item.layer) and item.component is None and item.polygon is None
-                and not item.plane_border and not item.keepout and item.union not in tuning)
-
     def in_tuning(item) -> bool:
-        return item.union in tuning and is_copper(item.layer)
+        return item.union in tuning and free_copper(item)
 
     vias_to_pads = sum(1 for v in board.vias if v.component is not None and v.net is not None)
     regions_to_pads = sum(
@@ -161,12 +174,19 @@ def our_side(board: Board) -> dict:
         "vias": len(board.vias),
         "vias_to_pads": vias_to_pads,
         "regions_to_pads": regions_to_pads,
-        "tracks": sum(1 for t in board.tracks if free_copper(t)),
-        "arcs": sum(1 for a in board.arcs if free_copper(a)),
+        "tracks": sum(1 for t in board.tracks if free_copper(t) and not plane_split(t)),
+        "arcs": sum(1 for a in board.arcs if free_copper(a) and not tiny_arc(a)),
+        "plane_splits": sum(1 for t in board.tracks if free_copper(t) and plane_split(t)),
+        "tiny_arcs": sum(1 for a in board.arcs if free_copper(a) and tiny_arc(a)),
+        "tuning_by_union": {
+            u: (sum(1 for t in board.tracks if t.union == u and free_copper(t)),
+                sum(1 for a in board.arcs if a.union == u and free_copper(a) and not tiny_arc(a)))
+            for u in sorted(tuning)
+        },
         "keepout_tracks": sum(1 for t in board.tracks if t.keepout) + sum(1 for a in board.arcs if a.keepout),
         "tuning_patterns": len({i.union for i in (*board.tracks, *board.arcs) if in_tuning(i)}),
         "tuning_tracks": sum(1 for t in board.tracks if in_tuning(t)),
-        "tuning_arcs": sum(1 for a in board.arcs if in_tuning(a)),
+        "tuning_arcs": sum(1 for a in board.arcs if in_tuning(a) and not tiny_arc(a)),
         "polygons": len(board.polygons),
         "free_copper_regions": sum(
             1 for r in board.regions
@@ -213,10 +233,14 @@ def compare_netlist(board: Board, kicad_pins: dict) -> dict:
     }
 
 
-def kicad_free(theirs: dict, key: str):
-    """KiCad 的走线或圆弧数，扣掉等长调节图案里重新生成的；读不到调节图案时原样返回。"""
-    inside = theirs.get(f"tuning_{key}")
-    return theirs[key] - inside if inside is not None else theirs[key]
+def unrecognised_tuning(ours: dict, theirs: dict) -> list[int]:
+    """KiCad 没认出的等长调节图案：成员数正好等于两边差额的那个联合体。"""
+    if theirs.get("tuning_tracks") is None:
+        return []
+    missing = (ours["tuning_tracks"] - theirs["tuning_tracks"], ours["tuning_arcs"] - theirs["tuning_arcs"])
+    if missing == (0, 0):
+        return []
+    return [u for u, counts in ours["tuning_by_union"].items() if counts == missing]
 
 
 def _arc_ends(a) -> tuple[tuple[float, float], tuple[float, float]]:
@@ -274,12 +298,9 @@ def segment_diff(board: Board, kboard) -> dict:
     def to_kicad(pt):
         return pt[0] * NM_PER_UNIT - dx, -pt[1] * NM_PER_UNIT - dy
 
-    def free(item) -> bool:
-        return (is_copper(item.layer) and item.component is None and item.polygon is None
-                and not item.plane_border and not item.keepout)
-
-    our_tracks = [t for t in board.tracks if free(t)]
-    our_arcs = [a for a in board.arcs if free(a)]
+    free = free_copper
+    our_tracks = [t for t in board.tracks if free(t) and not plane_split(t)]
+    our_arcs = [a for a in board.arcs if free(a) and not tiny_arc(a)]
     k_tracks = [t for t in kboard.GetTracks() if t.Type() == pcbnew.PCB_TRACE_T]
     k_arcs = [a for a in kboard.GetTracks() if a.Type() == pcbnew.PCB_ARC_T]
 
@@ -326,13 +347,14 @@ def check_case(case_id: str, path: Path) -> dict:
         ("vias", vias_label, ours["vias"] - ours["vias_to_pads"], theirs["vias"]),
         ("netlist", "焊盘级网表的引脚（不含非金属化孔）", netlist["pins"], netlist["kicad_pins"]),
         ("footprints", "器件（含自由焊盘）", ours["components"] + ours["free_pads"], theirs["footprints"]),
-        ("tracks", "铜层走线（不含器件、铺铜、等长调节图案里的）", ours["tracks"], kicad_free(theirs, "tracks")),
-        ("arcs", "铜层圆弧（同上）", ours["arcs"], kicad_free(theirs, "arcs")),
+        ("tracks", f"铜层走线（不含器件、铺铜里的，不含 {ours['plane_splits']} 条内电层分割线）", ours["tracks"], theirs["tracks"]),
+        ("arcs", f"铜层圆弧（同上，不含 {ours['tiny_arcs']} 段张角小于 0.1° 的）", ours["arcs"], theirs["arcs"]),
         ("tuning", "等长调节图案", ours["tuning_patterns"], theirs["tuning_patterns"]),
         ("zones", "铺铜区域（含 KiCad 由铜皮区域转成的，不含空铺铜）",
          ours["polygons"] + ours["free_copper_regions"] - ours["unpoured_polygons"], theirs["zones"]),
     ]
-    result = {"case": case_id, "file": str(path), "ours": ours, "kicad": theirs, "netlist": netlist, "segments": diff, "rows": []}
+    result = {"case": case_id, "file": str(path), "ours": ours, "kicad": theirs, "netlist": netlist, "segments": diff,
+              "unrecognised_tuning": unrecognised_tuning(ours, theirs), "rows": []}
     for key, label, a, b in rows:
         same = a == b and (key != "netlist" or netlist["differences"] == 0)
         result["rows"].append({"key": key, "label": label, "portproof": a, "kicad": b, "same": same, "required": key in REQUIRED})
@@ -345,6 +367,9 @@ def render(result: dict) -> str:
         mark = "一致" if row["same"] else ("不一致" if row["required"] else "有出入，待解释")
         lines.append(f"    {row['label']}：迁证 {row['portproof']}，KiCad {row['kicad']}  {mark}")
     lines += [f"    读取 KiCad 时的提示：{note}" for note in result["kicad"].get("notes", [])]
+    for union in result["unrecognised_tuning"]:
+        tracks, arcs = result["ours"]["tuning_by_union"][union]
+        lines.append(f"    KiCad 没有把联合体 {union} 认作等长调节图案，它的 {tracks} 条走线、{arcs} 段圆弧按普通走线导入，已计入上面的走线和圆弧")
     for name, label in (("tracks", "走线"), ("arcs", "圆弧")):
         info = result["segments"].get(name)
         if info and (info["missing_in_kicad"] or info["extra_in_kicad"]):

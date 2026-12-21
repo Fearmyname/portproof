@@ -59,10 +59,22 @@ def load_with_kicad(path: Path):
     return board
 
 
+NOTES: list[str] = []  # 读 KiCad 时遇到的接口问题，写进结果，便于排查
+
+
 def generator_items(board) -> tuple[int, int, int] | None:
-    """KiCad 等长调节图案（PCB_GENERATOR）的个数，以及其中的走线、圆弧段数；读不到时返回 None。"""
+    """KiCad 等长调节图案（PCB_GENERATOR）的个数，以及其中的走线、圆弧段数；读不到时返回 None。
+
+    不同版本的接口不一：先试遍历图案的成员，不行再逐条看走线所属的组。
+    """
     try:
         generators = list(board.Generators())
+    except Exception as exc:  # noqa: BLE001
+        NOTES.append(f"Generators() 不可用：{exc!r}")
+        return None
+    if not generators:
+        return 0, 0, 0
+    try:
         tracks = arcs = 0
         for generator in generators:
             for item in generator.GetItems():
@@ -70,8 +82,20 @@ def generator_items(board) -> tuple[int, int, int] | None:
                 tracks += kind == pcbnew.PCB_TRACE_T
                 arcs += kind == pcbnew.PCB_ARC_T
         return len(generators), tracks, arcs
-    except Exception:  # noqa: BLE001 —— 不同版本的 KiCad 接口不一，读不到就只报原始数
-        return None
+    except Exception as exc:  # noqa: BLE001
+        NOTES.append(f"遍历 GetItems() 失败，改用 GetParentGroup()：{exc!r}")
+    try:
+        tracks = arcs = 0
+        for item in board.GetTracks():
+            if item.GetParentGroup() is None:
+                continue
+            kind = item.Type()
+            tracks += kind == pcbnew.PCB_TRACE_T
+            arcs += kind == pcbnew.PCB_ARC_T
+        return len(generators), tracks, arcs
+    except Exception as exc:  # noqa: BLE001
+        NOTES.append(f"GetParentGroup() 也不可用：{exc!r}")
+        return len(generators), None, None
 
 
 def kicad_side(board) -> tuple[dict, dict]:
@@ -96,6 +120,7 @@ def kicad_side(board) -> tuple[dict, dict]:
         "tuning_patterns": generators[0] if generators else None,
         "tuning_tracks": generators[1] if generators else None,
         "tuning_arcs": generators[2] if generators else None,
+        "notes": list(NOTES),
         "nets": board.GetNetCount() - 1,  # 0 号网络是“无网络”
         "footprints": len(footprints),
         "pads": sum(len(fp.Pads()) for fp in footprints),
@@ -191,6 +216,7 @@ def kicad_free(theirs: dict, key: str):
 def check_case(case_id: str, path: Path) -> dict:
     board = read_pcbdoc(path)
     ours = our_side(board)
+    NOTES.clear()
     theirs, pins = kicad_side(load_with_kicad(path))
     netlist = compare_netlist(board, pins)
     converted = ours["vias_to_pads"] + ours["regions_to_pads"]
@@ -220,6 +246,7 @@ def render(result: dict) -> str:
     for row in result["rows"]:
         mark = "一致" if row["same"] else ("不一致" if row["required"] else "有出入，待解释")
         lines.append(f"    {row['label']}：迁证 {row['portproof']}，KiCad {row['kicad']}  {mark}")
+    lines += [f"    读取 KiCad 时的提示：{note}" for note in result["kicad"].get("notes", [])]
     netlist = result["netlist"]
     if netlist["renamed_by_kicad"]:
         lines.append(f"    KiCad 有 {netlist['renamed_by_kicad']} 个引脚用的是原理图位号，已换算成板上的位号再比")

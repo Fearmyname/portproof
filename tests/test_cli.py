@@ -1,6 +1,6 @@
 import json
 
-from synthetic import build_cfb, sample_pcbdoc
+from synthetic import SAMPLE_BOTTOM, SAMPLE_HOLES, SAMPLE_TOP, build_cfb, excellon_text, gerber_text, sample_pcbdoc
 
 from portproof.cli import main
 
@@ -47,3 +47,25 @@ def test_cases_lists_manifest(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "C4  核心  未下载   6 层" in out
     assert "S2  扩展  未下载  12 层" in out
+
+
+def test_precheck_exit_codes(tmp_path, capsys):
+    pcbdoc = write_sample(tmp_path)
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "board.TXT").write_text(excellon_text(SAMPLE_HOLES))
+    (good / "board.GTL").write_text(gerber_text(SAMPLE_TOP))
+    (good / "board.GBL").write_text(gerber_text(SAMPLE_BOTTOM))
+    assert main(["precheck", str(pcbdoc), "--gerber", str(good)]) == 0
+    out = capsys.readouterr().out
+    assert "钻孔　　  一致：2 个孔全部对上" in out and "结论　　  一致" in out
+
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "board.TXT").write_text(excellon_text(SAMPLE_HOLES[:1]))
+    assert main(["precheck", str(pcbdoc), "--gerber", str(bad), "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["verdict"] == "fail" and report["checks"][0]["details"]["missing"] == 1
+
+    assert main(["precheck", str(pcbdoc)]) == 2
+    assert "--gerber" in capsys.readouterr().err

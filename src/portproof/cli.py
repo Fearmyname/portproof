@@ -8,10 +8,20 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .cases import Case, CaseError, FetchError, check_expectations, default_data_dir, fetch_case, load_cases
+from .cases import (
+    Case,
+    CaseError,
+    FetchError,
+    check_expectations,
+    default_data_dir,
+    fetch_case,
+    load_cases,
+    stale_files,
+)
 from .cfb import CFBError
-from .ir import Board
+from .ir import Board, mm
 from .pcbdoc import PcbDocError, read_pcbdoc
+from .precheck import PrecheckError, PrecheckReport, load_sources, precheck, same_offset
 
 _LABEL_WIDTH = 4  # 标签按 4 个汉字宽度对齐，不足处补全角空格
 
@@ -73,6 +83,11 @@ def cmd_fetch(args: argparse.Namespace) -> int:
 
         result = fetch_case(case, args.dir, force=args.force, progress=progress)
         print(f"    新下载 {result.downloaded} 个（{_size(result.bytes_downloaded)}），已存在且校验一致 {result.kept} 个")
+        stale = stale_files(case, args.dir)
+        if stale:
+            print(f"    注意：{_display(args.dir / case.id)} 里另有 {len(stale)} 个不在清单上的文件，多半是旧版本留下的；"
+                  "预检会读到它们，建议删除：")
+            print("\n".join(f"      {_display(path)}" for path in stale[:5]) + ("\n      …" if len(stale) > 5 else ""))
     print(f"全部文件与上游 commit 的 git blob SHA-1 一致，保存在 {_display(args.dir)}")
     return 0
 
@@ -195,6 +210,58 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+# ---- precheck ----
+
+_STATUS = {"pass": "一致", "fail": "不一致", "skip": "跳过"}
+_VERDICT = {
+    "pass": "一致：原厂制造文件与 PcbDoc 是同一版本，可以作为真值 B",
+    "fail": "不一致：原厂制造文件与 PcbDoc 不是同一版本，不能直接作为真值 B",
+}
+
+
+def _offset_text(offset) -> str:
+    return f"制造文件坐标加上 ({mm(offset[0]):.3f}, {mm(offset[1]):.3f}) mm 即为 PcbDoc 坐标"
+
+
+def render_precheck(report: PrecheckReport, path: Path, case: Case | None) -> str:
+    title = f"{case.id} · {case.title}" if case else path.name
+    lines = [f"迁证 PortProof {__version__} · precheck · {title}"]
+    lines.append(_row("源文件", _display(path)))
+    lines.append(_row("制造文件", _display(Path(report.sources)) if report.sources else "无"))
+    if report.drill_offset and report.gerber_offset and not same_offset(report.drill_offset, report.gerber_offset):
+        lines.append(_row("坐标偏移", "钻孔：" + _offset_text(report.drill_offset)))
+        lines.append(_row("", "Gerber：" + _offset_text(report.gerber_offset)))
+    elif report.drill_offset or report.gerber_offset:
+        lines.append(_row("坐标偏移", _offset_text(report.drill_offset or report.gerber_offset)))
+    for check in report.checks:
+        if check.key == "sources":
+            continue  # 没有制造文件：只在结论里说明
+        lines.append(_row(check.title, f"{_STATUS[check.status]}：{check.summary}"))
+        lines += [_row("", f"· {example}") for example in check.examples]
+    lines += [_row("警告", w) for w in report.warnings]
+    verdict = report.verdict
+    reason = next((c.summary for c in report.checks if c.status == "skip"), "")
+    lines.append(_row("结论", _VERDICT.get(verdict, f"跳过：{reason}")))
+    return "\n".join(lines)
+
+
+def cmd_precheck(args: argparse.Namespace) -> int:
+    path, case = _resolve_target(args)
+    board = read_pcbdoc(path, codepage=args.codepage)
+    gerber = args.gerber
+    if gerber is None:
+        if case is None:
+            raise PrecheckError("请用 --gerber 指定原厂 Gerber 与钻孔文件所在的目录或 .zip")
+        candidate = case.local_path(args.dir, "gerber")
+        gerber = candidate if candidate.exists() else None
+    report = precheck(board, load_sources(gerber) if gerber is not None else None)
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(render_precheck(report, path, case))
+    return 1 if report.verdict == "fail" else 0
+
+
 # ---- 入口 ----
 
 
@@ -202,7 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="portproof",
         description="迁证 PortProof：读取 Altium Designer 二进制 PcbDoc，迁移到嘉立创EDA 专业版，并出具等价证书。"
-        "当前版本提供读取器和测试工程管理。",
+        "当前版本提供读取器、测试工程管理和源一致性预检。",
     )
     parser.add_argument("--version", action="version", version=f"portproof {__version__}")
     common = argparse.ArgumentParser(add_help=False)
@@ -226,6 +293,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--netlist", action="store_true", help="输出焊盘级网表：位号、焊盘号、网络")
     p.add_argument("--codepage", default=None, help="8 位文本的代码页，例如 gbk；默认自动判定")
     p.set_defaults(func=cmd_inspect)
+
+    p = sub.add_parser("precheck", parents=[common], help="源一致性预检：原厂 Gerber、钻孔文件与 PcbDoc 是否同一版本")
+    p.add_argument("target", metavar="文件或用例", help="PcbDoc 路径，或用例编号（如 C3）")
+    p.add_argument("--gerber", type=Path, default=None, help="原厂 Gerber 与钻孔文件所在的目录或 .zip；用例默认取 cases/<用例>/gerber")
+    p.add_argument("--json", action="store_true", help="输出 JSON")
+    p.add_argument("--codepage", default=None, help="8 位文本的代码页，例如 gbk；默认自动判定")
+    p.set_defaults(func=cmd_precheck)
     return parser
 
 
@@ -239,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
         args.dir = default_data_dir()
     try:
         return args.func(args)
-    except (CFBError, PcbDocError, CaseError, FetchError, OSError) as exc:
+    except (CFBError, PcbDocError, CaseError, FetchError, PrecheckError, OSError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     except LookupError as exc:

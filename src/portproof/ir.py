@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 
 UNITS_PER_MIL = 10_000
+UNITS_PER_INCH = 1000 * UNITS_PER_MIL
 MM_PER_UNIT = 0.0254 / UNITS_PER_MIL
 
 TOP_LAYER = 1
@@ -35,6 +36,16 @@ _LAYER_NAMES = {
 def mm(value: float) -> float:
     """内部单位换算为毫米。"""
     return value * MM_PER_UNIT
+
+
+def from_mm(value: float) -> int:
+    """毫米换算为内部单位。"""
+    return round(value / MM_PER_UNIT)
+
+
+def from_inch(value: float) -> int:
+    """英寸换算为内部单位。"""
+    return round(value * UNITS_PER_INCH)
 
 
 def is_copper(layer_id: int) -> bool:

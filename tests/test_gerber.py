@@ -1,0 +1,95 @@
+import pytest
+
+from portproof.gerber import GerberError, is_gerber, parse_gerber
+from portproof.ir import from_inch, from_mm
+
+# C1 的写法：RS-274X，英寸，2.5 格式，省略前导零
+RS274X = """\
+G04 Layer: Mechanical 1*
+%FSLAX25Y25*%
+%MOIN*%
+G70*
+G01*
+G75*
+%ADD10C,0.03937*%
+%ADD11R,0.05118X0.05118*%
+D10*
+X-0Y0D02*
+Y207000D01*
+X118500Y207000D01*
+G54D11*
+X10000Y20000D03*
+D03*
+M02*
+"""
+
+
+def test_rs274x_draws_and_flashes():
+    layer = parse_gerber(RS274X, "board.GM1")
+    assert layer.apertures == {10: "C,0.03937", 11: "R,0.05118X0.05118"}
+    assert layer.draws == 2
+    assert layer.bbox == (0, 0, from_inch(1.185), from_inch(2.07))
+    assert [(f.x, f.y, f.aperture) for f in layer.flashes] == [(from_inch(0.1), from_inch(0.2), 11)] * 2
+    assert layer.file_function == "" and layer.warnings == []
+
+
+def test_x2_attributes_polarity_and_arcs():
+    text = """\
+%TF.FileFunction,Profile,NP*%
+%FSLAX45Y45*%
+%MOMM*%
+%TA.AperFunction,ViaPad*%
+%ADD10C,0.60000*%
+%TD*%
+%ADD11C,0.02540*%
+D10*
+X500000Y500000D03*
+%LPC*%
+X600000Y500000D03*
+%LPD*%
+D11*
+G75*
+X400000Y0D02*
+G03*
+X400000Y0I0J400000D01*
+M02*
+"""
+    layer = parse_gerber(text, "profile.gbr")
+    assert layer.file_function == "Profile,NP"
+    assert [(f.x, f.y, f.function) for f in layer.flashes] == [(from_mm(5), from_mm(5), "ViaPad")]
+    assert layer.clear_flashes == 1
+    # 逆时针整圆：圆心 (4, 4)，半径 4，外接矩形是 0..8 × 0..8，加上闪光点
+    assert layer.bbox == (0, 0, 2 * from_mm(4), 2 * from_mm(4))
+    assert layer.warnings == []
+
+
+def test_single_quadrant_arcs_only_count_endpoints():
+    text = "%FSLAX45Y45*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\nX400000Y0D02*\nG03*\nX400000Y0I0J400000D01*\nM02*\n"
+    layer = parse_gerber(text)  # 没写 G75：按规范默认单象限，不推算极值点，并给出警告
+    assert layer.bbox == (from_mm(4), 0, from_mm(4), 0)
+    assert "G74" in layer.warnings[0]
+
+
+def test_quarter_arc_only_adds_extremes_it_passes():
+    text = "%FSLAX45Y45*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\nG75*\nX400000Y0D02*\nG02*\nX0Y400000I0J400000D01*\nM02*\n"
+    # 顺时针从 (4, 0) 绕圆心 (4, 4) 到 (0, 4)：只经过 270° 到 180° 这一段，外接矩形不会扩到 8
+    assert parse_gerber(text).bbox == (0, 0, from_mm(4), from_mm(4))
+
+
+def test_trailing_zero_format_and_metric_switch():
+    text = "%FSTAX24Y24*%\n%MOIN*%\nG71*\n%ADD10C,0.1*%\nD10*\nX15Y25D03*\nM02*\n"
+    # T：省略末尾零，2 位整数 + 4 位小数 → X15 即 15.0000，G71 把单位改成毫米
+    flash = parse_gerber(text).flashes[0]
+    assert (flash.x, flash.y) == (from_mm(15), from_mm(25))
+
+
+def test_rejects_broken_files():
+    assert is_gerber(RS274X) and not is_gerber("M48\n")
+    with pytest.raises(GerberError, match="之前"):
+        parse_gerber("%ADD10C,0.1*%\nD10*\nX1Y1D03*\n")
+    with pytest.raises(GerberError, match="未定义的孔径"):
+        parse_gerber("%FSLAX25Y25*%\n%MOIN*%\nD12*\n")
+    with pytest.raises(GerberError, match="增量"):
+        parse_gerber("%FSLIX25Y25*%\n")
+    with pytest.raises(GerberError, match="缺少结尾的 %"):
+        parse_gerber("%FSLAX25Y25*\n")

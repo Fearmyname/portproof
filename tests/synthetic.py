@@ -326,3 +326,61 @@ def sample_pcbdoc(**replace: bytes) -> dict[str, bytes]:
     )
     streams.update(replace)
     return streams
+
+
+# ---- 制造文件（与 sample_pcbdoc 对应） ----
+
+INCH = 1000 * MIL
+
+# (x, y, 孔径, 是否金属化)：过孔 #1 和安装孔焊盘 MH
+SAMPLE_HOLES = [(1500 * MIL, 500 * MIL, 12 * MIL, True), (100 * MIL, 100 * MIL, 100 * MIL, True)]
+# 顶层：R1 的两个贴片焊盘、MH、过孔；底层：MH、过孔
+SAMPLE_TOP = [(980 * MIL, 500 * MIL), (1020 * MIL, 500 * MIL), (100 * MIL, 100 * MIL), (1500 * MIL, 500 * MIL)]
+SAMPLE_BOTTOM = [(100 * MIL, 100 * MIL), (1500 * MIL, 500 * MIL)]
+SAMPLE_OUTLINE = [(0, 0), (2000 * MIL, 0), (2000 * MIL, 1000 * MIL), (0, 1000 * MIL), (0, 0)]
+
+
+def excellon_text(holes, offset=(0, 0), zeros: str = "LZ", digits: tuple[int, int] = (2, 5)) -> str:
+    """Altium 风格的 Excellon：英寸，按 zeros 省略零。坐标先减去 offset，模拟不同的坐标原点。"""
+    n_int, n_dec = digits
+
+    def num(value: int) -> str:
+        inches = value / INCH
+        body = f"{abs(inches):0{n_int + n_dec + 1}.{n_dec}f}".replace(".", "")
+        body = body.rstrip("0") if zeros == "LZ" else body.lstrip("0")
+        return ("-" if inches < 0 else "") + (body or "0")
+
+    tools: dict[tuple[int, bool], int] = {}
+    for _, _, diameter, plated in holes:
+        tools.setdefault((diameter, plated), len(tools) + 1)
+    lines = ["M48", f";FILE_FORMAT={n_int}:{n_dec}", f"INCH,{zeros}"]
+    for plated in (True, False):
+        defs = [(t, d) for (d, p), t in tools.items() if p == plated]
+        if defs:
+            lines.append(";TYPE=PLATED" if plated else ";TYPE=NON_PLATED")
+            lines += [f"T{t}F00S00C{d / INCH:.5f}" for t, d in defs]
+    lines.append("%")
+    for (diameter, plated), tool in tools.items():
+        lines.append(f"T{tool:02d}")
+        lines += [f"X{num(x - offset[0])}Y{num(y - offset[1])}" for x, y, d, p in holes if (d, p) == (diameter, plated)]
+    lines.append("M30")
+    return "\n".join(lines) + "\n"
+
+
+def gerber_text(flashes=(), path=(), offset=(0, 0), file_function: str = "") -> str:
+    """RS-274X / X2：英寸，2.5 格式。flashes 为闪光点，path 为一条连续折线（例如板框）。"""
+
+    def xy(x: int, y: int) -> str:
+        return f"X{round((x - offset[0]) / INCH * 1e5)}Y{round((y - offset[1]) / INCH * 1e5)}"
+
+    lines = [f"%TF.FileFunction,{file_function}*%"] if file_function else []
+    lines += ["%FSLAX25Y25*%", "%MOIN*%", "%ADD10C,0.02000*%", "%ADD11C,0.00100*%", "G01*", "G75*"]
+    if flashes:
+        lines.append("D10*")
+        lines += [xy(x, y) + "D03*" for x, y in flashes]
+    if path:
+        lines.append("D11*")
+        lines.append(xy(*path[0]) + "D02*")
+        lines += [xy(x, y) + "D01*" for x, y in path[1:]]
+    lines.append("M02*")
+    return "\n".join(lines) + "\n"

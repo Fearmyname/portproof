@@ -14,6 +14,7 @@ from portproof.cases import (
     git_blob_sha1,
     load_cases,
     raw_url,
+    stale_files,
 )
 
 HELLO = b"hello\n"
@@ -78,6 +79,16 @@ def test_fetch_downloads_verifies_and_skips_existing(tmp_path, monkeypatch):
     repaired = fetch_case(case, tmp_path, opener=server)
     assert (repaired.downloaded, repaired.kept) == (1, 1)
     assert (tmp_path / "T1" / "gerber" / "a.GTL").read_bytes() == HELLO
+
+
+def test_stale_files_are_listed(tmp_path):
+    case = make_case(("a.PcbDoc", HELLO, "a.PcbDoc"))
+    fetch_case(case, tmp_path, opener=FakeServer({"a.PcbDoc": HELLO}))
+    assert stale_files(case, tmp_path) == []
+    old = tmp_path / "T1" / "gerber" / "old.GTL"
+    old.parent.mkdir()
+    old.write_text("left over from a previous manifest")
+    assert stale_files(case, tmp_path) == [old]
 
 
 def test_fetch_rejects_tampered_download(tmp_path):

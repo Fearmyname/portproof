@@ -277,6 +277,15 @@ def fetch_case(
     return result
 
 
+def stale_files(case: Case, root: Path) -> list[Path]:
+    """用例目录里不在清单上的文件，通常是清单改版后留下的旧文件。预检会读到它们，所以要提示。"""
+    base = Path(root) / case.id
+    if not base.is_dir():
+        return []
+    expected = {case.local_path(root, f.to).resolve() for f in case.files}
+    return sorted(p for p in base.rglob("*") if p.is_file() and p.resolve() not in expected)
+
+
 def check_expectations(board, expect: dict) -> list[str]:
     """把读取结果与清单里的 [case.expect] 逐项核对，返回不一致之处；全部一致时返回空列表。"""
     problems: list[str] = []

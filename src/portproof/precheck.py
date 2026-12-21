@@ -1,0 +1,457 @@
+"""源一致性预检：确认原厂 Gerber、钻孔文件与 PcbDoc 是同一版本。
+
+真值 B 要拿原厂制造文件和嘉立创EDA 的导出结果比对。如果制造文件生成之后 PcbDoc 又改过，
+比出来的差异就不是转换造成的，所以先做预检。比三样东西：
+
+  钻孔  每个过孔、通孔焊盘的位置、孔径和是否金属化，与钻孔文件里的孔逐个配对；
+  焊盘  顶层、底层每个焊盘和过孔的位置，与铜层 Gerber 里的闪光逐个配对；
+  板框  板框的外接矩形，与轮廓层（X2 的 Profile，或 GKO、GM1 等机械层）比较。
+
+制造文件的坐标原点通常和 PcbDoc 不同：先用投票法找出平移量（抽一部分点，统计它们与 PcbDoc
+各点的坐标差，票数最多的就是平移量），再按位置配对。报告里的坐标都换算到制造文件的坐标系，
+方便在 Gerber 查看器里对照。
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import zipfile
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .excellon import DrillFile, ExcellonError, is_excellon, parse_excellon
+from .gerber import GerberError, GerberLayer, is_gerber, parse_gerber
+from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, from_mm, mm
+
+__all__ = ["Check", "PrecheckError", "PrecheckReport", "Sources", "load_sources", "precheck"]
+
+POSITION_TOLERANCE = from_mm(0.01)  # 与验收标准 T5 的孔位容差相同
+DIAMETER_TOLERANCE = from_mm(0.005)  # 吸收钻孔文件里直径的舍入，例如 0.3 mm 写成 0.01181 英寸
+OUTLINE_TOLERANCE = from_mm(0.02)
+MAX_EXAMPLES = 10
+MAX_MEMBER_SIZE = 64 << 20  # 压缩包里单个文件的上限，防止解压炸弹
+
+_FILE_FUNCTION = re.compile(r"%TF\.FileFunction,([^*%]*)\*%")
+
+
+class PrecheckError(ValueError):
+    """制造文件无法读取。"""
+
+
+# ---- 读取制造文件 ----
+
+
+@dataclass
+class Sources:
+    """一组制造文件：只解析预检用得到的铜层、轮廓层和钻孔文件。"""
+
+    label: str
+    drills: list[DrillFile] = field(default_factory=list)
+    top: GerberLayer | None = None
+    bottom: GerberLayer | None = None
+    outlines: list[GerberLayer] = field(default_factory=list)  # 候选轮廓层，X2 的 Profile 排在最前
+    files: int = 0  # 读到的文件总数
+    warnings: list[str] = field(default_factory=list)
+
+
+def _iter_files(path: Path):
+    """依次给出 (文件名, 内容)。目录递归读取，.zip 在内存里读取，不解压到磁盘。"""
+    if path.is_dir():
+        for child in sorted(path.rglob("*")):
+            if child.is_file():
+                yield from _iter_files(child)
+    elif path.suffix.lower() == ".zip":
+        try:
+            archive = zipfile.ZipFile(path)
+        except zipfile.BadZipFile as exc:
+            raise PrecheckError(f"{path.name} 不是有效的 zip 文件") from exc
+        with archive:
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                if info.file_size > MAX_MEMBER_SIZE:
+                    raise PrecheckError(f"{path.name} 里的 {info.filename} 超过 {MAX_MEMBER_SIZE >> 20} MB，不读取")
+                yield info.filename.rsplit("/", 1)[-1], archive.read(info)
+    else:
+        yield path.name, path.read_bytes()
+
+
+def _role(name: str, text: str) -> str:
+    """按 X2 文件属性判断用途；没有属性时按 Altium 的扩展名约定。"""
+    match = _FILE_FUNCTION.search(text[:8192])
+    if match:
+        function = match.group(1)
+        if function.startswith("Profile"):
+            return "outline"
+        if function.startswith("Copper,L1,"):
+            return "top"
+        if function.startswith("Copper,") and ",Bot" in function:
+            return "bottom"
+        return "other"
+    ext = name.rsplit(".", 1)[-1].upper() if "." in name else ""
+    if ext == "GTL":
+        return "top"
+    if ext == "GBL":
+        return "bottom"
+    if ext == "GKO" or re.fullmatch(r"GM\d+", ext):
+        return "outline"
+    return "other"
+
+
+def load_sources(path: str | Path) -> Sources:
+    path = Path(path)
+    if not path.exists():
+        raise PrecheckError(f"找不到制造文件：{path}")
+    sources = Sources(str(path))
+    outlines: list[tuple[int, str, GerberLayer]] = []
+    for name, data in _iter_files(path):
+        sources.files += 1
+        text = data.decode("latin-1")
+        try:
+            if is_excellon(text):
+                drill = parse_excellon(text, name)
+                sources.drills.append(drill)
+                sources.warnings += drill.warnings
+            elif is_gerber(text):
+                role = _role(name, text)
+                if role == "other":
+                    continue
+                layer = parse_gerber(text, name)
+                sources.warnings += layer.warnings
+                if role in ("top", "bottom"):
+                    if getattr(sources, role) is not None:
+                        sources.warnings.append(f"{name}：已有{'顶' if role == 'top' else '底'}层铜皮文件，忽略这一个")
+                    else:
+                        setattr(sources, role, layer)
+                elif layer.bbox is not None:
+                    rank = 0 if layer.file_function.startswith("Profile") else 1 if name.upper().endswith(".GKO") else 2
+                    outlines.append((rank, name, layer))
+        except (ExcellonError, GerberError) as exc:
+            raise PrecheckError(str(exc)) from exc
+    sources.outlines = [layer for _, _, layer in sorted(outlines, key=lambda t: (t[0], _natural(t[1])))]
+    return sources
+
+
+def _natural(name: str) -> list:
+    return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", name)]
+
+
+# ---- 配对 ----
+
+
+def _pair(ref: list[tuple[int, int]], moved: list[tuple[int, int]], offset: tuple[int, int], tol: int):
+    """把 moved 平移 offset 后与 ref 逐点配对，返回 [(ref 序号, moved 序号)]。每个点最多配一次。"""
+    cell = max(tol, 1)
+    grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for i, (x, y) in enumerate(ref):
+        grid[(x // cell, y // cell)].append(i)
+    used: set[int] = set()
+    pairs = []
+    for j, (x, y) in enumerate(moved):
+        x, y = x + offset[0], y + offset[1]
+        best = None
+        for gx in (x // cell - 1, x // cell, x // cell + 1):
+            for gy in (y // cell - 1, y // cell, y // cell + 1):
+                for i in grid.get((gx, gy), ()):
+                    if i in used:
+                        continue
+                    d = max(abs(ref[i][0] - x), abs(ref[i][1] - y))
+                    if d <= tol and (best is None or d < best[0]):
+                        best = (d, i)
+        if best is not None:
+            used.add(best[1])
+            pairs.append((best[1], j))
+    return pairs
+
+
+def _candidates(ref: list[tuple[int, int]], moved: list[tuple[int, int]], tol: int = POSITION_TOLERANCE, keep: int = 5):
+    """投票求候选平移量：抽一部分 moved 点，统计它们与 ref 各点的坐标差，返回票数最多的几个。"""
+    if not ref or not moved:
+        return []
+    sample = moved[:: max(1, len(moved) // 64)]
+    votes = Counter((round((ax - bx) / tol), round((ay - by) / tol)) for bx, by in sample for ax, ay in ref)
+    return [(kx * tol, ky * tol) for (kx, ky), _ in votes.most_common(keep)]
+
+
+def _best_offset(groups, candidates, tol: int = POSITION_TOLERANCE) -> tuple[int, int] | None:
+    """在候选里挑让各组 (ref, moved) 配上总点数最多的平移量，同分取排在前面的；再用配上的点求平均。"""
+    best, best_pairs, best_count = None, [], -1
+    for offset in candidates:
+        pairs = [_pair(ref, moved, offset, 2 * tol) for ref, moved in groups]
+        count = sum(len(p) for p in pairs)
+        if count > best_count:
+            best, best_pairs, best_count = offset, pairs, count
+    if best is None or best_count == 0:
+        return best
+    dx = [ref[i][0] - moved[j][0] for (ref, moved), pairs in zip(groups, best_pairs) for i, j in pairs]
+    dy = [ref[i][1] - moved[j][1] for (ref, moved), pairs in zip(groups, best_pairs) for i, j in pairs]
+    return round(sum(dx) / len(dx)), round(sum(dy) / len(dy))
+
+
+# ---- 报告 ----
+
+
+@dataclass
+class Check:
+    key: str  # drills / pads_top / pads_bottom / outline
+    title: str
+    status: str  # pass / fail / skip
+    summary: str
+    details: dict = field(default_factory=dict)
+    examples: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PrecheckReport:
+    pcbdoc: str
+    sources: str
+    drill_offset: tuple[int, int] | None
+    gerber_offset: tuple[int, int] | None
+    checks: list[Check]
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def verdict(self) -> str:
+        statuses = {c.status for c in self.checks}
+        if "fail" in statuses:
+            return "fail"
+        return "pass" if "pass" in statuses else "skip"
+
+    def to_dict(self) -> dict:
+        def offset(value):
+            return None if value is None else [round(mm(value[0]), 4), round(mm(value[1]), 4)]
+
+        return {
+            "pcbdoc": self.pcbdoc,
+            "sources": self.sources,
+            "verdict": self.verdict,
+            "drill_offset_mm": offset(self.drill_offset),
+            "gerber_offset_mm": offset(self.gerber_offset),
+            "checks": [
+                {"key": c.key, "status": c.status, "summary": c.summary, "details": c.details, "examples": c.examples}
+                for c in self.checks
+            ],
+            "warnings": list(self.warnings),
+        }
+
+
+def _pick(groups: list[list[str]], limit: int = MAX_EXAMPLES) -> list[str]:
+    """从几类差异里轮流挑示例，每一类都能露面。"""
+    picked: list[str] = []
+    queues = [list(g) for g in groups if g]
+    while queues and len(picked) < limit:
+        for queue in list(queues):
+            if len(picked) == limit:
+                break
+            picked.append(queue.pop(0))
+            if not queue:
+                queues.remove(queue)
+    return picked
+
+
+def _xy(x: float, y: float) -> str:
+    return f"({mm(x):.3f}, {mm(y):.3f})"
+
+
+@dataclass(frozen=True)
+class _Item:
+    x: int
+    y: int
+    label: str
+    diameter: int = 0
+    plated: bool | None = None
+
+
+def _pad_label(board: Board, pad) -> str:
+    owner = board.components[pad.component].designator if pad.component is not None else "自由焊盘"
+    return f"焊盘 {owner}.{pad.name}"
+
+
+def _holes(board: Board) -> list[_Item]:
+    items = [_Item(v.x, v.y, f"过孔 #{v.index + 1}", v.hole, True) for v in board.vias]
+    items += [_Item(p.x, p.y, _pad_label(board, p), p.hole, p.plated) for p in board.pads if p.hole > 0]
+    return items
+
+
+def _flash_targets(board: Board, side: int) -> list[_Item]:
+    items = [_Item(p.x, p.y, _pad_label(board, p)) for p in board.pads if p.layer in (side, MULTI_LAYER)]
+    items += [
+        _Item(v.x, v.y, f"过孔 #{v.index + 1}")
+        for v in board.vias
+        if (side == TOP_LAYER and v.layer_start == TOP_LAYER) or (side == BOTTOM_LAYER and v.layer_end == BOTTOM_LAYER)
+    ]
+    return items
+
+
+def _check_drills(board: Board, sources: Sources, hint: tuple[int, int] | None) -> tuple[Check, tuple[int, int] | None]:
+    """hint 是 Gerber 的平移量：钻孔文件通常与 Gerber 同一个原点，配上的孔数相同时优先用它。"""
+    if not sources.drills:
+        return Check("drills", "钻孔", "skip", "没有钻孔文件"), None
+    expected = _holes(board)
+    hits = [h for d in sources.drills for h in d.hits]
+    if not expected and not hits:
+        return Check("drills", "钻孔", "pass", "PcbDoc 和钻孔文件都没有孔"), None
+    group = ([(e.x, e.y) for e in expected], [h.center for h in hits])
+    offset = _best_offset([group], ([hint] if hint else []) + _candidates(*group))
+    if offset is None:
+        return Check("drills", "钻孔", "fail", f"PcbDoc 有 {len(expected)} 个孔，钻孔文件有 {len(hits)} 个"), None
+    pairs = _pair(*group, offset, POSITION_TOLERANCE)
+    dx, dy = offset
+    paired_e = {i for i, _ in pairs}
+    paired_h = {j for _, j in pairs}
+    diameter_bad = [(i, j) for i, j in pairs if abs(expected[i].diameter - hits[j].diameter) > DIAMETER_TOLERANCE]
+    plating_bad = [(i, j) for i, j in pairs if hits[j].plated is not None and hits[j].plated != expected[i].plated]
+    missing = [i for i in range(len(expected)) if i not in paired_e]
+    extra = [j for j in range(len(hits)) if j not in paired_h]
+    examples = _pick(
+        [
+            [f"{expected[i].label} {_xy(expected[i].x - dx, expected[i].y - dy)}，"
+             f"孔径 {mm(expected[i].diameter):.3f} mm：钻孔文件里没有" for i in missing],
+            [f"钻孔文件的{'槽孔' if hits[j].is_slot else '孔'} {_xy(*hits[j].center)}，"
+             f"孔径 {mm(hits[j].diameter):.3f} mm：PcbDoc 里没有" for j in extra],
+            [f"{expected[i].label} {_xy(*hits[j].center)}：孔径 {mm(expected[i].diameter):.3f} mm，"
+             f"钻孔文件为 {mm(hits[j].diameter):.3f} mm" for i, j in diameter_bad],
+            [f"{expected[i].label} {_xy(*hits[j].center)}：PcbDoc 为{'金属化' if expected[i].plated else '非金属化'}，"
+             "钻孔文件相反" for i, j in plating_bad],
+        ]
+    )
+    error = max(
+        (max(abs(expected[i].x - hits[j].center[0] - dx), abs(expected[i].y - hits[j].center[1] - dy)) for i, j in pairs),
+        default=0,
+    )
+    details = {
+        "expected": len(expected),
+        "actual": len(hits),
+        "matched": len(pairs),
+        "missing": len(missing),
+        "extra": len(extra),
+        "diameter_mismatch": len(diameter_bad),
+        "plating_mismatch": len(plating_bad),
+        "max_position_error_mm": round(mm(error), 5),
+        "slots": sum(1 for h in hits if h.is_slot),
+    }
+    if not (missing or extra or diameter_bad or plating_bad):
+        summary = f"{len(hits)} 个孔全部对上（位置最大偏差 {mm(error):.4f} mm），孔径与 PTH/NPTH 一致"
+        return Check("drills", "钻孔", "pass", summary, details), offset
+    parts = [f"PcbDoc {len(expected)} 个孔，钻孔文件 {len(hits)} 个，对上 {len(pairs)} 个"]
+    if missing:
+        parts.append(f"PcbDoc 有 {len(missing)} 个孔在钻孔文件里找不到")
+    if extra:
+        parts.append(f"钻孔文件多出 {len(extra)} 个")
+    if diameter_bad:
+        parts.append(f"孔径不同 {len(diameter_bad)} 个")
+    if plating_bad:
+        parts.append(f"金属化属性不同 {len(plating_bad)} 个")
+    return Check("drills", "钻孔", "fail", "；".join(parts), details, examples), offset
+
+
+def _check_pads(board: Board, layer: GerberLayer | None, side: int, offset) -> Check:
+    key, title = ("pads_top", "顶层焊盘") if side == TOP_LAYER else ("pads_bottom", "底层焊盘")
+    if layer is None:
+        return Check(key, title, "skip", f"没有{title[:2]}铜皮 Gerber")
+    expected = _flash_targets(board, side)
+    flashes = layer.flashes
+    if not expected and not flashes:
+        return Check(key, title, "pass", f"PcbDoc 这一面没有焊盘和过孔，{layer.name} 也没有闪光")
+    ref = [(e.x, e.y) for e in expected]
+    moved = [(f.x, f.y) for f in flashes]
+    if offset is None:
+        return Check(key, title, "fail", f"PcbDoc 有 {len(expected)} 个焊盘和过孔，{layer.name} 里有 {len(flashes)} 个闪光")
+    pairs = _pair(ref, moved, offset, POSITION_TOLERANCE)
+    dx, dy = offset
+    paired_e = {i for i, _ in pairs}
+    paired_f = {j for _, j in pairs}
+    missing = [i for i in range(len(expected)) if i not in paired_e]
+    extra = [j for j in range(len(flashes)) if j not in paired_f]
+    details = {
+        "file": layer.name,
+        "expected": len(expected),
+        "actual": len(flashes),
+        "matched": len(pairs),
+        "missing": len(missing),
+        "extra": len(extra),
+    }
+    if not missing and not extra:
+        return Check(key, title, "pass", f"{len(pairs)} 个焊盘和过孔与 {layer.name} 的闪光全部对上", details)
+    examples = _pick(
+        [
+            [f"{expected[i].label} {_xy(expected[i].x - dx, expected[i].y - dy)}：Gerber 里没有" for i in missing],
+            [f"Gerber 闪光 {_xy(flashes[j].x, flashes[j].y)}（D{flashes[j].aperture} "
+             f"{layer.apertures.get(flashes[j].aperture, '')}）：PcbDoc 里没有" for j in extra],
+        ]
+    )
+    summary = (
+        f"PcbDoc {len(expected)} 个焊盘和过孔，{layer.name} 有 {len(flashes)} 个闪光，对上 {len(pairs)} 个；"
+        f"PcbDoc 有 {len(missing)} 个在 Gerber 里找不到，Gerber 多出 {len(extra)} 个"
+    )
+    return Check(key, title, "fail", summary, details, examples)
+
+
+def outline_bbox(board: Board) -> tuple[int, int, int, int] | None:
+    """板框外接矩形：顶点，加上圆弧经过的 0°、90°、180°、270° 极值点。"""
+    if not board.outline:
+        return None
+    xs, ys = [], []
+    for v in board.outline:
+        xs.append(v.x)
+        ys.append(v.y)
+        if v.arc and v.radius > 0:
+            sweep = (v.end_angle - v.start_angle) % 360 or 360
+            for k in range(4):
+                if (k * 90 - v.start_angle) % 360 <= sweep:
+                    xs.append(v.cx + v.radius * math.cos(math.radians(k * 90)))
+                    ys.append(v.cy + v.radius * math.sin(math.radians(k * 90)))
+    return round(min(xs)), round(min(ys)), round(max(xs)), round(max(ys))
+
+
+def _check_outline(board: Board, sources: Sources, offset) -> Check:
+    box = outline_bbox(board)
+    if box is None:
+        return Check("outline", "板框", "skip", "PcbDoc 没有板框")
+    if not sources.outlines:
+        return Check("outline", "板框", "skip", "没有轮廓层（X2 的 Profile，或 GKO、GM 机械层）")
+    width, height = box[2] - box[0], box[3] - box[1]
+    size = f"{mm(width):.2f} × {mm(height):.2f} mm"
+    tried = []
+    for layer in sources.outlines:
+        gx0, gy0, gx1, gy1 = layer.bbox
+        size_error = max(abs((gx1 - gx0) - width), abs((gy1 - gy0) - height))
+        position_error = 0 if offset is None else max(abs(box[0] - offset[0] - gx0), abs(box[1] - offset[1] - gy0))
+        details = {"file": layer.name, "pcbdoc_mm": [round(mm(width), 3), round(mm(height), 3)],
+                   "gerber_mm": [round(mm(gx1 - gx0), 3), round(mm(gy1 - gy0), 3)]}
+        if size_error <= OUTLINE_TOLERANCE and position_error <= OUTLINE_TOLERANCE:
+            return Check("outline", "板框", "pass", f"{layer.name} 的外接矩形与 PcbDoc 板框同为 {size}", details)
+        tried.append(f"{layer.name} {mm(gx1 - gx0):.2f} × {mm(gy1 - gy0):.2f} mm")
+        if layer.file_function.startswith("Profile"):
+            return Check("outline", "板框", "fail", f"PcbDoc 板框 {size}，{tried[-1]}", details)
+    summary = f"没有找到与 PcbDoc 板框（{size}）一致的轮廓层；候选：{'、'.join(tried[:4])}"
+    return Check("outline", "板框", "skip", summary, {"pcbdoc_mm": [round(mm(width), 3), round(mm(height), 3)]})
+
+
+def same_offset(a: tuple[int, int] | None, b: tuple[int, int] | None) -> bool:
+    """两个平移量在位置容差内相同。"""
+    if a is None or b is None:
+        return a is b
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1])) <= POSITION_TOLERANCE
+
+
+def precheck(board: Board, sources: Sources | None) -> PrecheckReport:
+    """对一块板做源一致性预检。sources 为 None 表示没有制造文件，结论为 skip。"""
+    if sources is None:
+        check = Check("sources", "制造文件", "skip", "没有原厂 Gerber 或钻孔文件，无法预检")
+        return PrecheckReport(board.path, "", None, None, [check])
+    side_layers = [(side, layer) for side, layer in ((TOP_LAYER, sources.top), (BOTTOM_LAYER, sources.bottom)) if layer]
+    # 同一套 Gerber 共用一个原点：顶层、底层的焊盘一起求平移量，板框也沿用它
+    groups = [([(e.x, e.y) for e in _flash_targets(board, side)], [(f.x, f.y) for f in layer.flashes]) for side, layer in side_layers]
+    gerber_offset = _best_offset(groups, [c for group in groups for c in _candidates(*group)])
+    drills, drill_offset = _check_drills(board, sources, gerber_offset)
+    pads = {side: _check_pads(board, layer, side, gerber_offset) for side, layer in ((TOP_LAYER, sources.top), (BOTTOM_LAYER, sources.bottom))}
+    outline = _check_outline(board, sources, gerber_offset if gerber_offset is not None else drill_offset)
+    warnings = list(sources.warnings)
+    both_reliable = drills.status == "pass" and bool(side_layers) and all(pads[side].status == "pass" for side, _ in side_layers)
+    if both_reliable and not same_offset(drill_offset, gerber_offset):
+        warnings.append("钻孔文件与 Gerber 的坐标原点不同，各自按自己的平移量比对")
+    checks = [drills, pads[TOP_LAYER], pads[BOTTOM_LAYER], outline]
+    return PrecheckReport(board.path, sources.label, drill_offset, gerber_offset, checks, warnings)

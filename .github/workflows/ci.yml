@@ -50,3 +50,36 @@ jobs:
           portproof precheck C2
           portproof precheck C3
           portproof precheck C4
+
+  kicad:
+    name: KiCad 10 交叉核对
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+      PYTHONPATH: src               # 用系统 Python：KiCad 的 pcbnew 模块装在它下面
+    steps:
+      - uses: actions/checkout@v5
+      - name: 缓存测试工程
+        uses: actions/cache@v4
+        with:
+          path: cases
+          key: cases-${{ runner.os }}-${{ hashFiles('tests/cases.toml') }}
+      - name: 安装 KiCad 10
+        run: |
+          sudo add-apt-repository --yes ppa:kicad/kicad-10.0-releases
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends kicad
+      - name: 下载并校验测试工程 C1–C4
+        run: python3 -m portproof fetch C1 C2 C3 C4
+      - name: 与 KiCad 导入结果对照
+        run: python3 tools/kicad_crosscheck.py C1 C2 C3 C4 --json out/kicad-crosscheck.json
+      - name: 保存对照结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kicad-crosscheck
+          path: out/kicad-crosscheck.json
+          if-no-files-found: ignore

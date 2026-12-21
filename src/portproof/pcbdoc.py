@@ -22,12 +22,16 @@ from .ir import (
     BOTTOM_LAYER,
     TOP_LAYER,
     UNITS_PER_MIL,
+    CLASS_KINDS,
     Arc,
     Board,
     Component,
+    DiffPair,
     Layer,
     Net,
+    ObjectClass,
     Pad,
+    Rule,
     StorageInfo,
     Text,
     Track,
@@ -49,6 +53,9 @@ __all__ = [
 ]
 
 NO_INDEX = 0xFFFF
+PAD_SHAPES = {1: "round", 2: "rect", 3: "octagon"}
+HOLE_SHAPES = {0: "round", 1: "square", 2: "slot"}
+ALT_ROUNDED_RECT = 9  # sub6 里替代形状为 9 表示圆角矩形
 # 走线、圆弧的铺铜索引为 0xFFFE 时表示内电层边界线。C2、C3 上实测：只出现在负片内电层，
 # 无网络、不属于器件，沿板框围成一圈。
 PLANE_BORDER = 0xFFFE
@@ -196,6 +203,9 @@ class Props:
     def __contains__(self, key: str) -> bool:
         return key.upper() in self._values
 
+    def keys(self) -> list[str]:
+        return list(self._values)
+
     def raw(self, key: str) -> bytes | None:
         return self._values.get(key.upper())
 
@@ -315,6 +325,12 @@ def _pascal(sub: bytes) -> bytes:
     return sub[1 : 1 + sub[0]] if sub else b""
 
 
+def _pad_shape(code: int, alt: int | None) -> str:
+    if alt == ALT_ROUNDED_RECT:
+        return "rounded_rect"
+    return PAD_SHAPES.get(code, f"code_{code}")
+
+
 def _wide_index(sub1: bytes) -> int | None:
     # Texts6 子记录 1 偏移 115 处是 WideStrings6 的序号；子记录不足 123 字节的旧格式没有这个字段。
     return _u32(sub1, 115) if len(sub1) >= 123 else None
@@ -404,6 +420,73 @@ def _outline(board: Props) -> list[Vertex]:
     return vertices
 
 
+def _texts(text_records: list, wide: dict[int, str], cp: str, n_comps: int) -> list[Text]:
+    texts = []
+    for i, (sub1, sub2) in enumerate(text_records):
+        where = f"Texts6 第 {i + 1} 条"
+        _need(sub1, 35, where)
+        legacy = _pascal(sub2)
+        index = _wide_index(sub1)
+        if index is not None and index in wide:
+            value, source = wide[index], "unicode"
+            lossy = legacy.decode(cp, "replace") != value
+        else:
+            value, source, lossy = legacy.decode(cp, "replace"), "legacy", False
+        flags = len(sub1) >= 123
+        texts.append(
+            Text(
+                index=i,
+                layer=sub1[0],
+                component=_index(struct.unpack_from("<H", sub1, 7)[0], n_comps, "器件", where),
+                x=struct.unpack_from("<i", sub1, 13)[0],
+                y=struct.unpack_from("<i", sub1, 17)[0],
+                height=struct.unpack_from("<i", sub1, 21)[0],
+                rotation=struct.unpack_from("<d", sub1, 27)[0],
+                text=value,
+                is_designator=flags and sub1[41] != 0,
+                is_comment=flags and sub1[40] != 0,
+                source=source,
+                legacy_lossy=lossy,
+            )
+        )
+    return texts
+
+
+# 规则的元数据，不放进 Rule.params
+_RULE_META = {
+    "NAME", "RULEKIND", "ENABLED", "PRIORITY", "COMMENT", "SCOPE1EXPRESSION", "SCOPE2EXPRESSION",
+    "SELECTION", "LAYER", "LOCKED", "POLYGONOUTLINE", "USERROUTED", "KEEPOUT", "UNIONINDEX",
+    "UNIQUEID", "DEFINEDBYLOGICALDOCUMENT", "UNICODE",
+}
+
+
+def _rule(props: Props, cp: str) -> Rule:
+    params = {
+        key: props.text(key, cp)
+        for key in props.keys()
+        if key not in _RULE_META and not key.startswith(("UNICODE__", "%UTF8%"))
+    }
+    return Rule(
+        name=props.text("NAME", cp),
+        kind=props.text("RULEKIND", cp),
+        enabled=props.bool("ENABLED", True),
+        priority=props.int("PRIORITY", 0),
+        scope1=props.text("SCOPE1EXPRESSION", cp),
+        scope2=props.text("SCOPE2EXPRESSION", cp),
+        comment=props.text("COMMENT", cp),
+        params=params,
+    )
+
+
+def _object_class(props: Props, cp: str) -> ObjectClass:
+    members, i = [], 0
+    while f"M{i}" in props:
+        members.append(props.text(f"M{i}", cp))
+        i += 1
+    kind = props.int("KIND", -1)
+    return ObjectClass(props.text("NAME", cp), CLASS_KINDS.get(kind, f"kind_{kind}"), tuple(members), props.bool("SUPERCLASS"))
+
+
 def read_pcbdoc(path: str | PathLike[str], codepage: str | None = None) -> Board:
     """读取一个二进制 PcbDoc。codepage 指定 8 位文本的代码页，默认自动判定。"""
     return read_compound(CompoundFile.open(path), str(path), codepage)
@@ -464,10 +547,18 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
 
     layers = _layer_stack(board, cp, warnings)
     nets = [Net(i, p.text("NAME", cp)) for i, p in enumerate(net_props)]
+    n_nets, n_comps = len(nets), len(comp_props)
+    texts = _texts(text_records, wide, cp, n_comps)
+    # 板上的位号以位号文字为准：原理图位号（SOURCEDESIGNATOR）可能没有同步，
+    # 例如 C2 的测试点在原理图里是 TP16，板上显示 NetRfbb。
+    shown: dict[int, str] = {}
+    for t in texts:
+        if t.is_designator and t.component is not None and t.text:
+            shown.setdefault(t.component, t.text)
     components = [
         Component(
             index=i,
-            designator=p.text("SOURCEDESIGNATOR", cp),
+            designator=shown.get(i, p.text("SOURCEDESIGNATOR", cp)),
             footprint=p.text("PATTERN", cp),
             layer=p.text("LAYER", cp).upper(),
             x=p.length("X"),
@@ -476,17 +567,29 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
             description=p.text("SOURCEDESCRIPTION", cp),
             footprint_description=p.text("FOOTPRINTDESCRIPTION", cp),
             library_reference=p.text("SOURCELIBREFERENCE", cp),
+            source_designator=p.text("SOURCEDESIGNATOR", cp),
         )
         for i, p in enumerate(comp_props)
     ]
-    n_nets, n_comps = len(nets), len(components)
     n_polys = len(records["Polygons6"]) if "Polygons6" in records else None
 
     pads = []
     for i, subs in enumerate(records.get("Pads6", [])):
         where = f"Pads6 第 {i + 1} 条"
-        s5 = subs[4]
-        _need(s5, 62, where)
+        s5, s6 = subs[4], subs[5]
+        _need(s5, 63, where)
+        hole = struct.unpack_from("<i", s5, 45)[0]
+        # sub6 在用到圆角、槽孔或分层尺寸时才有（长度 651、711、1131 等），前 596 字节的布局相同：
+        #   262 孔形，263 槽长 i32，267 槽旋转 f64，532 起 32 层替代形状，564 起 32 层圆角百分比
+        alt = (s6[532], s6[532 + 31]) if len(s6) >= 596 else (None, None)
+        radius = (s6[564], s6[564 + 31]) if len(s6) >= 596 else (0, 0)
+        hole_shape, slot_length, slot_rotation = "", 0, 0.0
+        if hole > 0:
+            hole_shape = HOLE_SHAPES.get(s6[262], f"code_{s6[262]}") if len(s6) >= 596 else "round"
+            if hole_shape == "slot":
+                slot_length = struct.unpack_from("<i", s6, 263)[0]
+                slot_rotation = struct.unpack_from("<d", s6, 267)[0]
+        shape_top, shape_bottom = _pad_shape(s5[49], alt[0]), _pad_shape(s5[51], alt[1])
         pads.append(
             Pad(
                 index=i,
@@ -497,10 +600,19 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                 x=struct.unpack_from("<i", s5, 13)[0],
                 y=struct.unpack_from("<i", s5, 17)[0],
                 size_top=struct.unpack_from("<ii", s5, 21),
-                shape_top=s5[49],
-                hole=struct.unpack_from("<i", s5, 45)[0],
+                shape_top=shape_top,
+                hole=hole,
                 plated=s5[60] != 0,
                 rotation=struct.unpack_from("<d", s5, 52)[0],
+                size_bottom=struct.unpack_from("<ii", s5, 37),
+                shape_bottom=shape_bottom,
+                size_mid=struct.unpack_from("<ii", s5, 29),
+                shape_mid=_pad_shape(s5[50], None),
+                corner_radius=(radius[0] if shape_top == "rounded_rect" else 0, radius[1] if shape_bottom == "rounded_rect" else 0),
+                hole_shape=hole_shape,
+                slot_length=slot_length,
+                slot_rotation=slot_rotation,
+                stack_mode=s5[62],
             )
         )
 
@@ -561,34 +673,16 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
             )
         )
 
-    texts = []
-    for i, (sub1, sub2) in enumerate(text_records):
-        where = f"Texts6 第 {i + 1} 条"
-        _need(sub1, 35, where)
-        legacy = _pascal(sub2)
-        index = _wide_index(sub1)
-        if index is not None and index in wide:
-            value, source = wide[index], "unicode"
-            lossy = legacy.decode(cp, "replace") != value
-        else:
-            value, source, lossy = legacy.decode(cp, "replace"), "legacy", False
-        flags = len(sub1) >= 123
-        texts.append(
-            Text(
-                index=i,
-                layer=sub1[0],
-                component=_index(struct.unpack_from("<H", sub1, 7)[0], n_comps, "器件", where),
-                x=struct.unpack_from("<i", sub1, 13)[0],
-                y=struct.unpack_from("<i", sub1, 17)[0],
-                height=struct.unpack_from("<i", sub1, 21)[0],
-                rotation=struct.unpack_from("<d", sub1, 27)[0],
-                text=value,
-                is_designator=flags and sub1[41] != 0,
-                is_comment=flags and sub1[40] != 0,
-                source=source,
-                legacy_lossy=lossy,
-            )
-        )
+    rules = [_rule(Props(r), cp) for r in records.get("Rules6", [])]
+    classes = [_object_class(Props(r), cp) for r in records.get("Classes6", [])]
+    net_index = {n.name: n.index for n in nets}
+    diff_pairs = []
+    for props in (Props(r) for r in records.get("DifferentialPairs6", [])):
+        positive, negative = props.text("POSITIVENETNAME", cp), props.text("NEGATIVENETNAME", cp)
+        pair = DiffPair(props.text("NAME", cp), net_index.get(positive), net_index.get(negative))
+        if pair.positive is None or pair.negative is None:
+            warnings.append(f"差分对 {pair.name}：网络 {positive} 或 {negative} 不存在")
+        diff_pairs.append(pair)
 
     return Board(
         path=path,
@@ -608,4 +702,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         unicode_props=unicode_props,
         lossy_props=lossy_props,
         warnings=warnings,
+        rules=rules,
+        classes=classes,
+        diff_pairs=diff_pairs,
     )

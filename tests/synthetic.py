@@ -174,20 +174,34 @@ def binary_record(record_type: int, *subs: bytes) -> bytes:
     return bytes([record_type]) + b"".join(u32(len(s)) + s for s in subs)
 
 
-def pad_record(name: str, *, net: int, component: int, x: int, y: int, hole: int = 0, layer: int = 1) -> bytes:
+def pad_sub6(*, hole_shape: int = 0, slot_length: int = 0, slot_rotation: float = 0.0, alt_shape: int = 1, radius: int = 0) -> bytes:
+    """Pads6 子记录 6（651 字节）：孔形 @262、槽长 @263、槽旋转 @267、32 层替代形状 @532、32 层圆角百分比 @564。"""
+    s6 = bytearray(651)
+    s6[262] = hole_shape
+    struct.pack_into("<i", s6, 263, slot_length)
+    struct.pack_into("<d", s6, 267, slot_rotation)
+    s6[532:564] = bytes([alt_shape]) * 32
+    s6[564:596] = bytes([radius]) * 32
+    return bytes(s6)
+
+
+def pad_record(
+    name: str, *, net: int, component: int, x: int, y: int, hole: int = 0, layer: int = 1,
+    shape: int = 2, size: tuple[int, int] = (20 * MIL, 24 * MIL), rotation: float = 90.0, sub6: bytes = b"",
+) -> bytes:
     s5 = bytearray(120)
     s5[0] = layer
     struct.pack_into("<H", s5, 3, net)
     struct.pack_into("<H", s5, 7, component)
     struct.pack_into("<2i", s5, 13, x, y)
     for offset in (21, 29, 37):  # 顶层、中间层、底层尺寸
-        struct.pack_into("<2i", s5, offset, 20 * MIL, 24 * MIL)
+        struct.pack_into("<2i", s5, offset, *size)
     struct.pack_into("<i", s5, 45, hole)
-    s5[49] = s5[50] = s5[51] = 2  # 矩形
-    struct.pack_into("<d", s5, 52, 90.0)
+    s5[49] = s5[50] = s5[51] = shape  # 1 圆形，2 矩形
+    struct.pack_into("<d", s5, 52, rotation)
     s5[60] = 1  # 金属化
     name_bytes = name.encode("latin-1")
-    return binary_record(0x02, bytes([len(name_bytes)]) + name_bytes, b"", b"", b"", bytes(s5), b"")
+    return binary_record(0x02, bytes([len(name_bytes)]) + name_bytes, b"", b"", b"", bytes(s5), sub6)
 
 
 def via_record(*, net: int, x: int, y: int, diameter: int, hole: int) -> bytes:
@@ -320,7 +334,20 @@ def sample_pcbdoc(**replace: bytes) -> dict[str, bytes]:
     )
     streams["WideStrings6/Header"] = u32(2)
     streams["WideStrings6/Data"] = wide_strings([(0, "R1"), (1, "排针")])
-    streams.update(storage("Rules6", [prop_record({"NAME": "Width", "RULEKIND": "Width"}, prefix=b"\x06\x00")]))
+    rules = [
+        {"NAME": "Width", "RULEKIND": "Width", "ENABLED": "TRUE", "PRIORITY": "1", "SCOPE1EXPRESSION": "All",
+         "MINLIMIT": "6mil", "MAXLIMIT": "50mil", "PREFEREDWIDTH": "10mil", "SELECTION": "FALSE"},
+        {"NAME": "GND gap", "RULEKIND": "Clearance", "ENABLED": "FALSE", "PRIORITY": "2", "SCOPE1EXPRESSION": "All",
+         "SCOPE2EXPRESSION": "InNet('GND')", "GAP": "8mil"},
+    ]
+    streams.update(storage("Rules6", [prop_record(r, prefix=b"\x06\x00") for r in rules]))
+    classes = [
+        {"NAME": "All Nets", "KIND": "0", "SUPERCLASS": "TRUE"},
+        {"NAME": "Power", "KIND": "0", "SUPERCLASS": "FALSE", "M0": "GND", "M1": "VCC"},
+        {"NAME": "Inside Board Components", "KIND": "1", "M0": "R1"},
+    ]
+    streams.update(storage("Classes6", [prop_record(c) for c in classes]))
+    streams.update(storage("DifferentialPairs6", [prop_record({"NAME": "PAIR", "POSITIVENETNAME": "VCC", "NEGATIVENETNAME": "GND"})]))
     streams.update(
         storage("FileVersionInfo", [prop_record({"COUNT": "2", "VER0": codepoints("Release 17.1"), "VER1": codepoints("Release 20.0")})])
     )
@@ -334,9 +361,16 @@ INCH = 1000 * MIL
 
 # (x, y, 孔径, 是否金属化)：过孔 #1 和安装孔焊盘 MH
 SAMPLE_HOLES = [(1500 * MIL, 500 * MIL, 12 * MIL, True), (100 * MIL, 100 * MIL, 100 * MIL, True)]
+# 闪光：(x, y, 孔径)。焊盘都是 20 × 24 mil 的矩形、旋转 90°，所以孔径是 24 × 20 mil；过孔直径 24 mil
+PAD_APERTURE, VIA_APERTURE = "R,0.02400X0.02000", "C,0.02400"
 # 顶层：R1 的两个贴片焊盘、MH、过孔；底层：MH、过孔
-SAMPLE_TOP = [(980 * MIL, 500 * MIL), (1020 * MIL, 500 * MIL), (100 * MIL, 100 * MIL), (1500 * MIL, 500 * MIL)]
-SAMPLE_BOTTOM = [(100 * MIL, 100 * MIL), (1500 * MIL, 500 * MIL)]
+SAMPLE_TOP = [
+    (980 * MIL, 500 * MIL, PAD_APERTURE),
+    (1020 * MIL, 500 * MIL, PAD_APERTURE),
+    (100 * MIL, 100 * MIL, PAD_APERTURE),
+    (1500 * MIL, 500 * MIL, VIA_APERTURE),
+]
+SAMPLE_BOTTOM = [(100 * MIL, 100 * MIL, PAD_APERTURE), (1500 * MIL, 500 * MIL, VIA_APERTURE)]
 SAMPLE_OUTLINE = [(0, 0), (2000 * MIL, 0), (2000 * MIL, 1000 * MIL), (0, 1000 * MIL), (0, 0)]
 
 
@@ -368,16 +402,18 @@ def excellon_text(holes, offset=(0, 0), zeros: str = "LZ", digits: tuple[int, in
 
 
 def gerber_text(flashes=(), path=(), offset=(0, 0), file_function: str = "") -> str:
-    """RS-274X / X2：英寸，2.5 格式。flashes 为闪光点，path 为一条连续折线（例如板框）。"""
+    """RS-274X / X2：英寸，2.5 格式。flashes 为 (x, y, 孔径定义)，path 为一条连续折线（例如板框）。"""
 
     def xy(x: int, y: int) -> str:
         return f"X{round((x - offset[0]) / INCH * 1e5)}Y{round((y - offset[1]) / INCH * 1e5)}"
 
+    apertures = {d: 20 + n for n, d in enumerate(dict.fromkeys(f[2] for f in flashes))}
     lines = [f"%TF.FileFunction,{file_function}*%"] if file_function else []
-    lines += ["%FSLAX25Y25*%", "%MOIN*%", "%ADD10C,0.02000*%", "%ADD11C,0.00100*%", "G01*", "G75*"]
-    if flashes:
-        lines.append("D10*")
-        lines += [xy(x, y) + "D03*" for x, y in flashes]
+    lines += ["%FSLAX25Y25*%", "%MOIN*%", "%ADD11C,0.00100*%"]
+    lines += [f"%ADD{code}{definition}*%" for definition, code in apertures.items()]
+    lines += ["G01*", "G75*"]
+    for x, y, definition in flashes:
+        lines += [f"D{apertures[definition]}*", xy(x, y) + "D03*"]
     if path:
         lines.append("D11*")
         lines.append(xy(*path[0]) + "D02*")

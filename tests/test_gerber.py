@@ -1,6 +1,6 @@
 import pytest
 
-from portproof.gerber import GerberError, is_gerber, parse_gerber
+from portproof.gerber import GerberError, aperture_shape, is_gerber, parse_gerber
 from portproof.ir import from_inch, from_mm
 
 # C1 的写法：RS-274X，英寸，2.5 格式，省略前导零
@@ -81,6 +81,44 @@ def test_trailing_zero_format_and_metric_switch():
     # T：省略末尾零，2 位整数 + 4 位小数 → X15 即 15.0000，G71 把单位改成毫米
     flash = parse_gerber(text).flashes[0]
     assert (flash.x, flash.y) == (from_mm(15), from_mm(25))
+
+
+def test_aperture_shapes_including_macros():
+    text = """\
+%FSLAX25Y25*%
+%MOMM*%
+%AMROUNDEDRECTD18*
+21,1,0.50000,0.10000,0,0,180.0*
+21,1,0.40000,0.20000,0,0,180.0*
+1,1,0.10000,-0.20000,0.05000*
+1,1,0.10000,0.20000,0.05000*
+1,1,0.10000,0.20000,-0.05000*
+1,1,0.10000,-0.20000,-0.05000*%
+%AMROTRECT*
+0 rotated rectangle, comment primitive*
+4,1,4,-0.5,-0.25,0.5,-0.25,0.5,0.25,-0.5,0.25,-0.5,-0.25,90*%
+%AMSCALED*
+$2=$1x2*
+21,1,$2,$1,0,0,0*%
+%ADD10C,0.30000*%
+%ADD11R,1.00000X0.50000*%
+%ADD12O,1.20000X0.60000*%
+%ADD13P,1.00000X4X45.0*%
+%ADD14ROUNDEDRECTD18*%
+%ADD15ROTRECT*%
+%ADD16SCALED,0.5*%
+M02*
+"""
+    layer = parse_gerber(text)
+    shape = {code: aperture_shape(layer, code) for code in layer.apertures}
+    assert (shape[10].kind, shape[10].width) == ("circle", from_mm(0.3))
+    assert (shape[11].kind, shape[11].width, shape[11].height) == ("rect", from_mm(1), from_mm(0.5))
+    assert (shape[12].kind, shape[12].height) == ("obround", from_mm(0.6))
+    assert shape[13].kind == "polygon" and abs(shape[13].width - from_mm(0.5 * 2 ** 0.5)) <= 1  # 转 45° 的正方形
+    assert (shape[14].kind, shape[14].width, shape[14].height, shape[14].corner_radius) == ("macro", from_mm(0.5), from_mm(0.2), from_mm(0.05))
+    assert (shape[15].width, shape[15].height) == (from_mm(0.5), from_mm(1))  # 宏里转了 90°
+    assert (shape[16].width, shape[16].height) == (from_mm(1), from_mm(0.5))  # $2 = $1 × 2
+    assert aperture_shape(layer, 99) is None
 
 
 def test_rejects_broken_files():

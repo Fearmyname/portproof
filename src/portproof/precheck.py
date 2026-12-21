@@ -22,13 +22,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .excellon import DrillFile, ExcellonError, is_excellon, parse_excellon
-from .gerber import GerberError, GerberLayer, is_gerber, parse_gerber
+from .gerber import ApertureShape, GerberError, GerberLayer, aperture_shape, is_gerber, parse_gerber
 from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, from_mm, mm
 
 __all__ = ["Check", "PrecheckError", "PrecheckReport", "Sources", "load_sources", "precheck"]
 
 POSITION_TOLERANCE = from_mm(0.01)  # 与验收标准 T5 的孔位容差相同
 DIAMETER_TOLERANCE = from_mm(0.005)  # 吸收钻孔文件里直径的舍入，例如 0.3 mm 写成 0.01181 英寸
+SHAPE_TOLERANCE = from_mm(0.005)  # 焊盘外形与 Gerber 孔径的尺寸容差
 OUTLINE_TOLERANCE = from_mm(0.02)
 MAX_EXAMPLES = 10
 MAX_MEMBER_SIZE = 64 << 20  # 压缩包里单个文件的上限，防止解压炸弹
@@ -141,8 +142,12 @@ def _natural(name: str) -> list:
 # ---- 配对 ----
 
 
-def _pair(ref: list[tuple[int, int]], moved: list[tuple[int, int]], offset: tuple[int, int], tol: int):
-    """把 moved 平移 offset 后与 ref 逐点配对，返回 [(ref 序号, moved 序号)]。每个点最多配一次。"""
+def _pair(ref: list[tuple[int, int]], moved: list[tuple[int, int]], offset: tuple[int, int], tol: int, prefer=None):
+    """把 moved 平移 offset 后与 ref 逐点配对，返回 [(ref 序号, moved 序号)]。每个点最多配一次。
+
+    同一位置有几个点时（例如盘中孔：焊盘中心打过孔），先比距离，再用 prefer(ref 序号, moved 序号)
+    挑属性也相符的那个。
+    """
     cell = max(tol, 1)
     grid: dict[tuple[int, int], list[int]] = defaultdict(list)
     for i, (x, y) in enumerate(ref):
@@ -158,8 +163,11 @@ def _pair(ref: list[tuple[int, int]], moved: list[tuple[int, int]], offset: tupl
                     if i in used:
                         continue
                     d = max(abs(ref[i][0] - x), abs(ref[i][1] - y))
-                    if d <= tol and (best is None or d < best[0]):
-                        best = (d, i)
+                    if d > tol:
+                        continue
+                    key = (d, 0 if prefer is None or prefer(i, j) else 1)
+                    if best is None or key < best[0]:
+                        best = (key, i)
         if best is not None:
             used.add(best[1])
             pairs.append((best[1], j))
@@ -262,6 +270,61 @@ class _Item:
     label: str
     diameter: int = 0
     plated: bool | None = None
+    slot_length: int = 0  # 槽孔全长；圆孔为 0
+    look: tuple[str, int, int, int] | None = None  # 某一面上的外形：(类别, 外接宽, 外接高, 圆角半径)
+
+
+_SHAPE_NAMES = {
+    "circle": "圆形",
+    "obround": "长圆形",
+    "rect": "矩形",
+    "rounded_rect": "圆角矩形",
+    "octagon": "八边形",
+    "polygon": "正多边形",
+    "macro": "宏孔径",
+}
+
+
+def _pad_look(pad, side: int) -> tuple[str, int, int, int]:
+    """焊盘在某一面的外形，已按焊盘旋转角求出外接矩形。"""
+    shape, (sx, sy), radius = pad.on_side(side)
+    if shape == "round":
+        kind, r = ("circle", sx / 2) if sx == sy else ("obround", min(sx, sy) / 2)
+    elif shape == "rounded_rect":
+        kind, r = "rounded_rect", radius
+    else:
+        kind, r = shape, 0
+    a = math.radians(pad.rotation)
+    c, s = abs(math.cos(a)), abs(math.sin(a))
+    inner_w, inner_h = sx - 2 * r, sy - 2 * r
+    width = inner_w * c + inner_h * s + 2 * r
+    height = inner_w * s + inner_h * c + 2 * r
+    return kind, round(width), round(height), radius if kind == "rounded_rect" else 0
+
+
+def _look_matches(look: tuple[str, int, int, int], aperture: ApertureShape) -> bool:
+    kind, width, height, radius = look
+    if abs(width - aperture.width) > SHAPE_TOLERANCE or abs(height - aperture.height) > SHAPE_TOLERANCE:
+        return False
+    if kind == "circle":
+        return aperture.kind in ("circle", "macro")
+    if kind == "obround":
+        return aperture.kind in ("obround", "macro")
+    if kind == "rect":
+        return aperture.kind in ("rect", "macro")
+    if kind == "octagon":
+        return aperture.kind in ("polygon", "macro")
+    if kind == "rounded_rect":
+        if aperture.kind == "macro":
+            return abs(aperture.corner_radius - radius) <= SHAPE_TOLERANCE
+        if aperture.kind == "rect":
+            return radius <= SHAPE_TOLERANCE
+        return aperture.kind in ("obround", "circle") and abs(radius - min(width, height) / 2) <= SHAPE_TOLERANCE
+    return False
+
+
+def _look_text(kind: str, width: float, height: float) -> str:
+    return f"{_SHAPE_NAMES.get(kind, kind)} {mm(width):.3f} × {mm(height):.3f} mm"
 
 
 def _pad_label(board: Board, pad) -> str:
@@ -271,14 +334,22 @@ def _pad_label(board: Board, pad) -> str:
 
 def _holes(board: Board) -> list[_Item]:
     items = [_Item(v.x, v.y, f"过孔 #{v.index + 1}", v.hole, True) for v in board.vias]
-    items += [_Item(p.x, p.y, _pad_label(board, p), p.hole, p.plated) for p in board.pads if p.hole > 0]
+    items += [
+        _Item(p.x, p.y, _pad_label(board, p), p.hole, p.plated, p.slot_length if p.hole_shape == "slot" else 0)
+        for p in board.pads
+        if p.hole > 0
+    ]
     return items
 
 
 def _flash_targets(board: Board, side: int) -> list[_Item]:
-    items = [_Item(p.x, p.y, _pad_label(board, p)) for p in board.pads if p.layer in (side, MULTI_LAYER)]
+    items = [
+        _Item(p.x, p.y, _pad_label(board, p), look=_pad_look(p, side))
+        for p in board.pads
+        if p.layer in (side, MULTI_LAYER)
+    ]
     items += [
-        _Item(v.x, v.y, f"过孔 #{v.index + 1}")
+        _Item(v.x, v.y, f"过孔 #{v.index + 1}", look=("circle", v.diameter, v.diameter, 0))
         for v in board.vias
         if (side == TOP_LAYER and v.layer_start == TOP_LAYER) or (side == BOTTOM_LAYER and v.layer_end == BOTTOM_LAYER)
     ]
@@ -297,12 +368,14 @@ def _check_drills(board: Board, sources: Sources, hint: tuple[int, int] | None) 
     offset = _best_offset([group], ([hint] if hint else []) + _candidates(*group))
     if offset is None:
         return Check("drills", "钻孔", "fail", f"PcbDoc 有 {len(expected)} 个孔，钻孔文件有 {len(hits)} 个"), None
-    pairs = _pair(*group, offset, POSITION_TOLERANCE)
+    pairs = _pair(*group, offset, POSITION_TOLERANCE,
+                  prefer=lambda i, j: abs(expected[i].diameter - hits[j].diameter) <= DIAMETER_TOLERANCE)
     dx, dy = offset
     paired_e = {i for i, _ in pairs}
     paired_h = {j for _, j in pairs}
     diameter_bad = [(i, j) for i, j in pairs if abs(expected[i].diameter - hits[j].diameter) > DIAMETER_TOLERANCE]
     plating_bad = [(i, j) for i, j in pairs if hits[j].plated is not None and hits[j].plated != expected[i].plated]
+    slot_bad = [(i, j) for i, j in pairs if not _slot_matches(expected[i], hits[j])]
     missing = [i for i in range(len(expected)) if i not in paired_e]
     extra = [j for j in range(len(hits)) if j not in paired_h]
     examples = _pick(
@@ -315,6 +388,8 @@ def _check_drills(board: Board, sources: Sources, hint: tuple[int, int] | None) 
              f"钻孔文件为 {mm(hits[j].diameter):.3f} mm" for i, j in diameter_bad],
             [f"{expected[i].label} {_xy(*hits[j].center)}：PcbDoc 为{'金属化' if expected[i].plated else '非金属化'}，"
              "钻孔文件相反" for i, j in plating_bad],
+            [f"{expected[i].label} {_xy(*hits[j].center)}：PcbDoc 为{_slot_text(expected[i].slot_length)}，"
+             f"钻孔文件为{_slot_text(_hit_slot_length(hits[j]))}" for i, j in slot_bad],
         ]
     )
     error = max(
@@ -329,11 +404,14 @@ def _check_drills(board: Board, sources: Sources, hint: tuple[int, int] | None) 
         "extra": len(extra),
         "diameter_mismatch": len(diameter_bad),
         "plating_mismatch": len(plating_bad),
+        "slot_mismatch": len(slot_bad),
         "max_position_error_mm": round(mm(error), 5),
         "slots": sum(1 for h in hits if h.is_slot),
     }
-    if not (missing or extra or diameter_bad or plating_bad):
-        summary = f"{len(hits)} 个孔全部对上（位置最大偏差 {mm(error):.4f} mm），孔径与 PTH/NPTH 一致"
+    if not (missing or extra or diameter_bad or plating_bad or slot_bad):
+        slots = details["slots"]
+        same = f"孔径、PTH/NPTH 和 {slots} 个槽孔的槽长都一致" if slots else "孔径和 PTH/NPTH 都一致"
+        summary = f"{len(hits)} 个孔全部对上（位置最大偏差 {mm(error):.4f} mm），{same}"
         return Check("drills", "钻孔", "pass", summary, details), offset
     parts = [f"PcbDoc {len(expected)} 个孔，钻孔文件 {len(hits)} 个，对上 {len(pairs)} 个"]
     if missing:
@@ -344,7 +422,27 @@ def _check_drills(board: Board, sources: Sources, hint: tuple[int, int] | None) 
         parts.append(f"孔径不同 {len(diameter_bad)} 个")
     if plating_bad:
         parts.append(f"金属化属性不同 {len(plating_bad)} 个")
+    if slot_bad:
+        parts.append(f"槽孔不同 {len(slot_bad)} 个")
     return Check("drills", "钻孔", "fail", "；".join(parts), details, examples), offset
+
+
+def _hit_slot_length(hit) -> int:
+    """钻孔文件里槽孔的全长：铣刀走过的长度加一个刀具直径；圆孔为 0。"""
+    if not hit.is_slot:
+        return 0
+    return round(math.hypot(hit.end[0] - hit.x, hit.end[1] - hit.y)) + hit.diameter
+
+
+def _slot_matches(item: _Item, hit) -> bool:
+    length = _hit_slot_length(hit)
+    if bool(item.slot_length) != bool(length):
+        return False
+    return abs(item.slot_length - length) <= POSITION_TOLERANCE
+
+
+def _slot_text(length: int) -> str:
+    return f"长 {mm(length):.3f} mm 的槽孔" if length else "圆孔"
 
 
 def _check_pads(board: Board, layer: GerberLayer | None, side: int, offset) -> Check:
@@ -359,12 +457,27 @@ def _check_pads(board: Board, layer: GerberLayer | None, side: int, offset) -> C
     moved = [(f.x, f.y) for f in flashes]
     if offset is None:
         return Check(key, title, "fail", f"PcbDoc 有 {len(expected)} 个焊盘和过孔，{layer.name} 里有 {len(flashes)} 个闪光")
-    pairs = _pair(ref, moved, offset, POSITION_TOLERANCE)
+    shapes: dict[int, ApertureShape | None] = {}
+
+    def shape_of(code: int) -> ApertureShape | None:
+        if code not in shapes:
+            shapes[code] = aperture_shape(layer, code)
+        return shapes[code]
+
+    def same_look(i: int, j: int) -> bool:
+        aperture = shape_of(flashes[j].aperture)
+        return expected[i].look is not None and aperture is not None and _look_matches(expected[i].look, aperture)
+
+    pairs = _pair(ref, moved, offset, POSITION_TOLERANCE, prefer=same_look)
     dx, dy = offset
     paired_e = {i for i, _ in pairs}
     paired_f = {j for _, j in pairs}
     missing = [i for i in range(len(expected)) if i not in paired_e]
     extra = [j for j in range(len(flashes)) if j not in paired_f]
+    shape_bad = []
+    for i, j in pairs:
+        if expected[i].look is not None and shape_of(flashes[j].aperture) is not None and not same_look(i, j):
+            shape_bad.append((i, j))
     details = {
         "file": layer.name,
         "expected": len(expected),
@@ -372,20 +485,32 @@ def _check_pads(board: Board, layer: GerberLayer | None, side: int, offset) -> C
         "matched": len(pairs),
         "missing": len(missing),
         "extra": len(extra),
+        "shape_mismatch": len(shape_bad),
+        "shape_checked": sum(1 for i, j in pairs if expected[i].look is not None and shapes.get(flashes[j].aperture)),
     }
-    if not missing and not extra:
-        return Check(key, title, "pass", f"{len(pairs)} 个焊盘和过孔与 {layer.name} 的闪光全部对上", details)
+    if not missing and not extra and not shape_bad:
+        checked = details["shape_checked"]
+        tail = "位置、形状和尺寸都一致" if checked == len(pairs) else f"其中 {checked} 个核对了形状和尺寸，也都一致"
+        summary = f"{len(pairs)} 个焊盘和过孔与 {layer.name} 的闪光全部对上，{tail}"
+        return Check(key, title, "pass", summary, details)
     examples = _pick(
         [
             [f"{expected[i].label} {_xy(expected[i].x - dx, expected[i].y - dy)}：Gerber 里没有" for i in missing],
             [f"Gerber 闪光 {_xy(flashes[j].x, flashes[j].y)}（D{flashes[j].aperture} "
              f"{layer.apertures.get(flashes[j].aperture, '')}）：PcbDoc 里没有" for j in extra],
+            [f"{expected[i].label} {_xy(flashes[j].x, flashes[j].y)}：PcbDoc 为{_look_text(*expected[i].look[:3])}，"
+             f"Gerber 为{_look_text(shapes[flashes[j].aperture].kind, shapes[flashes[j].aperture].width, shapes[flashes[j].aperture].height)}"
+             for i, j in shape_bad],
         ]
     )
-    summary = (
-        f"PcbDoc {len(expected)} 个焊盘和过孔，{layer.name} 有 {len(flashes)} 个闪光，对上 {len(pairs)} 个；"
-        f"PcbDoc 有 {len(missing)} 个在 Gerber 里找不到，Gerber 多出 {len(extra)} 个"
-    )
+    parts = [f"PcbDoc {len(expected)} 个焊盘和过孔，{layer.name} 有 {len(flashes)} 个闪光，对上 {len(pairs)} 个"]
+    if missing:
+        parts.append(f"PcbDoc 有 {len(missing)} 个在 Gerber 里找不到")
+    if extra:
+        parts.append(f"Gerber 多出 {len(extra)} 个")
+    if shape_bad:
+        parts.append(f"形状或尺寸不同 {len(shape_bad)} 个")
+    summary = "；".join(parts)
     return Check(key, title, "fail", summary, details, examples)
 
 

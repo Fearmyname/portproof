@@ -73,7 +73,7 @@ Fills6、Regions6 及之后几类目前只核对了分帧和条数，字段还�
 
 ## Pads6
 
-6 个子记录。子记录 1 是焊盘名，Pascal 字符串 `[u8 长度][字节]`。子记录 5 的长度随版本为 185、194 或 202 字节，已核对的字段：
+6 个子记录。子记录 1 是焊盘名，Pascal 字符串 `[u8 长度][字节]`。子记录 5 的长度随版本为 185、194、202 或 228 字节，已核对的字段：
 
 | 偏移 | 类型 | 含义 |
 |---|---|---|
@@ -85,12 +85,26 @@ Fills6、Regions6 及之后几类目前只核对了分帧和条数，字段还�
 | 29、33 | i32 | 中间层尺寸 X、Y |
 | 37、41 | i32 | 底层尺寸 X、Y |
 | 45 | i32 | 孔径，0 为贴片焊盘 |
-| 49、50、51 | u8 | 顶层、中间层、底层形状 |
+| 49、50、51 | u8 | 顶层、中间层、底层形状：1 圆形（长宽不等时是长圆形），2 矩形，3 八边形 |
 | 52 | f64 | 旋转角度 |
 | 60 | u8 | 非 0 为金属化孔 |
-| 62 | u8 | 焊盘堆栈模式 |
+| 62 | u8 | 焊盘堆栈模式：0 简单，1 顶-中-底，2 全叠层 |
 
-子记录 6 的长度为 0、651 或 711 字节，尚未解析。
+子记录 6 只在焊盘用到圆角、槽孔或分层尺寸时才有，长度见过 651、711、1131 字节，前 596 字节的布局相同：
+
+| 偏移 | 类型 | 含义 |
+|---|---|---|
+| 0、116 | i32 × 29 | 29 个中间层的 X、Y 尺寸 |
+| 232 | u8 × 29 | 29 个中间层的形状 |
+| 262 | u8 | 孔形：0 圆孔，1 方孔，2 槽孔（贴片焊盘的这个字节没有意义） |
+| 263 | i32 | 槽孔全长，含两端半圆 |
+| 267 | f64 | 槽孔旋转角度 |
+| 532 | u8 × 32 | 32 层的替代形状，9 为圆角矩形；子记录 5 里的形状码此时是 1 |
+| 564 | u8 × 32 | 32 层的圆角，单位是短边一半的百分比 |
+
+圆角半径 = 百分比 × 短边 / 2，例如 0.5 × 0.2 mm、50% 的焊盘圆角半径为 0.05 mm，与 Gerber 里 ROUNDEDRECT 宏的圆形图元直径一致。替代形状和圆角按层号取第 0 项为顶层、第 31 项为底层；C1–C4 里没有顶层、底层形状不同的焊盘，这一点还没有实例验证。
+
+以上字段都用原厂制造文件核对过：C1–C3 顶层、底层共 3841 处焊盘和过孔，形状、外接尺寸和圆角与 Gerber 孔径（含 ROUNDEDRECT 宏）一致；C3 的 16 个槽孔，槽长与钻孔文件一致。
 
 ## Vias6
 
@@ -162,11 +176,21 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同。
 
 **板框。** 顶点依次为 `VX{i}`、`VY{i}`；`KIND{i}` 非 0 时该顶点带一段圆弧，圆心 `CX{i}`、`CY{i}`，半径 `R{i}`，起止角 `SA{i}`、`EA{i}`。圆弧与相邻顶点如何连接，留到写入器阶段用原厂 Gerber 核对。
 
+## 规则、类别与差分对
+
+**Rules6。** 每条规则是一条属性记录（记录前有 2 个字节）。公共字段有 NAME、RULEKIND（规则类别，如 Clearance、Width、RoutingVias、DiffPairsRouting）、ENABLED、PRIORITY、SCOPE1EXPRESSION 和 SCOPE2EXPRESSION（作用范围，如 `All`、`InNetClass('Power_Nets')`）。其余字段是各类别自己的参数，值带单位，例如 Width 的 MINLIMIT、MAXLIMIT、PREFEREDWIDTH（Altium 原文就是这个拼写），Clearance 的 GAP。
+
+**Classes6。** 字段有 NAME、KIND、SUPERCLASS（为真时是 Altium 自带的类，如 All Nets），以及成员 M0、M1…。已用成员核对过的 KIND：0 网络类（C3 的 74 个成员都是网络名），1 器件类，2 From-To 类，3 焊盘类，4 层类，6 差分对类，7 铺铜类。
+
+**DifferentialPairs6。** 字段有 NAME、POSITIVENETNAME、NEGATIVENETNAME；C3 的 30 对都能对应到 Nets6 里的网络。
+
+**位号。** Components6 的 SOURCEDESIGNATOR 是原理图里的位号，可能与板上的不同：C2 有 8 个测试点在原理图里是 TP16 等，板上显示 NetRfbb 等。板上的位号是 Texts6 里位号标志为真、器件索引指向该器件的那条文字。Altium 自动维护的 Inside Board Components 类，成员与这样读出的位号在 C1–C4 上完全一致。
+
 ## 尚未核对
 
 - Fills6、Regions6、ShapeBasedRegions6、BoardRegions、ComponentBodies6、ShapeBasedComponentBodies6 的字段；
-- Polygons6、Rules6、Classes6、DifferentialPairs6 的属性含义；
-- Pads6 的子记录 2–4、6；
+- Polygons6 的属性含义，以及 Rules6 各类别参数的完整含义；
+- Pads6 的子记录 2–4，以及子记录 6 里 596 字节之后的部分（全叠层焊盘的各层尺寸）；
 - Dimensions6、Texts（无 6 后缀）等其他存储区。
 
 [MS-CFB]: https://learn.microsoft.com/openspecs/windows_protocols/ms-cfb/

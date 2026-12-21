@@ -8,13 +8,15 @@ G36 / G37 区域，D01 / D02 / D03 操作，以及旧式的 G54Dnn、G70 / G71�
 
 from __future__ import annotations
 
+import ast
 import math
+import operator
 import re
 from dataclasses import dataclass, field
 
 from .ir import from_inch, from_mm
 
-__all__ = ["Flash", "GerberError", "GerberLayer", "is_gerber", "parse_gerber"]
+__all__ = ["ApertureShape", "Flash", "GerberError", "GerberLayer", "aperture_shape", "is_gerber", "parse_gerber"]
 
 
 class GerberError(ValueError):
@@ -34,6 +36,8 @@ class GerberLayer:
     name: str
     file_function: str = ""  # X2 的 FileFunction，例如 "Copper,L1,Top"、"Profile,NP"
     apertures: dict[int, str] = field(default_factory=dict)  # D 码 → 定义，例如 "C,0.0100"
+    macros: dict[str, list[list[str]]] = field(default_factory=dict)  # 孔径宏 → 图元，每个图元是参数列表
+    units: str = ""  # "inch" 或 "mm"
     flashes: list[Flash] = field(default_factory=list)  # 只含暗极性（LPD）的闪光
     clear_flashes: int = 0  # 亮极性（LPC）的闪光个数，它们是挖空而不是焊盘
     draws: int = 0  # D01 次数（直线、圆弧、区域边界）
@@ -144,7 +148,11 @@ def parse_gerber(text: str, name: str = "") -> GerberLayer:
                     raise GerberError(f"{name}：不支持增量坐标")
                 fmt = (match.group(1), int(match.group(3)), int(match.group(4)))
             elif head == "MO":
-                to_units = from_inch if body.startswith("MOIN") else from_mm
+                layer.units = "inch" if body.startswith("MOIN") else "mm"
+                to_units = from_inch if layer.units == "inch" else from_mm
+            elif head == "AM":
+                name, *primitives = body[2:].split("*")
+                layer.macros[name] = [prim.split(",") for prim in primitives if prim]
             elif head == "AD":
                 match = re.fullmatch(r"ADD(\d+)(.*)", body.split("*")[0])
                 if not match:
@@ -170,7 +178,7 @@ def parse_gerber(text: str, name: str = "") -> GerberLayer:
                 match = re.match(r"SRX(\d+)Y(\d+)", body)
                 if match and (int(match.group(1)) > 1 or int(match.group(2)) > 1):
                     layer.warnings.append(f"{name}：忽略了重复排列（SR），闪光位置可能不全")
-            # AM（孔径宏）、LP（极性）、TO（对象属性）、IP、OF 等与位置无关，不处理
+            # LP 以外的 TO（对象属性）、IP、OF 等与位置无关，不处理
             continue
 
         word = body
@@ -187,9 +195,9 @@ def parse_gerber(text: str, name: str = "") -> GerberLayer:
             elif code == 75:
                 multi_quadrant = True
             elif code == 70:
-                to_units = from_inch
+                to_units, layer.units = from_inch, "inch"
             elif code == 71:
-                to_units = from_mm
+                to_units, layer.units = from_mm, "mm"
             elif code == 91:
                 raise GerberError(f"{name}：不支持增量坐标（G91）")
             elif code not in (36, 37, 54, 55, 90):
@@ -238,3 +246,124 @@ def _commands(text: str, name: str):
             if word:
                 yield "word", word
             i = j + 1
+
+
+# ---- 孔径的外形 ----
+
+
+@dataclass(frozen=True)
+class ApertureShape:
+    """孔径闪光后的外形：类别和外接矩形（内部单位，已含宏里的旋转）。"""
+
+    kind: str  # circle / rect / obround / polygon / macro
+    width: int
+    height: int
+    corner_radius: int = 0  # 宏里由圆形图元给出的圆角半径（Altium 的圆角矩形宏）；其他为 0
+
+
+_ARITHMETIC = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
+
+
+def _evaluate(expr: str, variables: dict[int, float]) -> float:
+    """宏参数：数字、$n 变量和 + - x / 运算。"""
+    source = re.sub(r"\$(\d+)", lambda m: repr(variables.get(int(m.group(1)), 0.0)), expr).replace("x", "*").replace("X", "*")
+
+    def walk(node):
+        if isinstance(node, ast.Expression):
+            return walk(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            value = walk(node.operand)
+            return -value if isinstance(node.op, ast.USub) else value
+        if isinstance(node, ast.BinOp) and type(node.op) in _ARITHMETIC:
+            return _ARITHMETIC[type(node.op)](walk(node.left), walk(node.right))
+        raise GerberError(f"不支持的宏表达式 {expr!r}")
+
+    try:
+        return walk(ast.parse(source, mode="eval"))
+    except SyntaxError as exc:
+        raise GerberError(f"不支持的宏表达式 {expr!r}") from exc
+
+
+def _rotate(x: float, y: float, degrees: float) -> tuple[float, float]:
+    a = math.radians(degrees)
+    return x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a)
+
+
+def _macro_points(primitives: list[list[str]], args: list[float]) -> tuple[list[tuple[float, float]], list[float]]:
+    """宏里所有曝光图元的外轮廓点，以及圆形图元的直径（文件单位）。"""
+    variables = {i + 1: v for i, v in enumerate(args)}
+    points: list[tuple[float, float]] = []
+    circles: list[float] = []
+    for prim in primitives:
+        head = prim[0]
+        if head.startswith("$"):  # $n=表达式
+            name, _, expr = head.partition("=")
+            variables[int(name[1:])] = _evaluate(expr, variables)
+            continue
+        if not head or head[0] == "0":  # 0 号图元是注释
+            continue
+        code = int(head)
+        v = [_evaluate(x, variables) for x in prim[1:]]
+        if code == 7:  # 热焊盘：没有曝光参数，按外圆计
+            (cx, cy), r = _rotate(v[0], v[1], v[5] if len(v) > 5 else 0), v[2] / 2
+            points += [(cx - r, cy - r), (cx + r, cy + r)]
+            continue
+        if not v or v[0] != 1:  # 只计曝光开启的图元
+            continue
+        if code == 1:
+            r = v[1] / 2
+            cx, cy = _rotate(v[2], v[3], v[4] if len(v) > 4 else 0)
+            points += [(cx - r, cy - r), (cx + r, cy + r)]
+            circles.append(v[1])
+        elif code == 20:
+            width, x1, y1, x2, y2, rot = v[1], v[2], v[3], v[4], v[5], v[6] if len(v) > 6 else 0
+            length = math.hypot(x2 - x1, y2 - y1) or 1.0
+            nx, ny = -(y2 - y1) / length * width / 2, (x2 - x1) / length * width / 2
+            points += [_rotate(px, py, rot) for px, py in ((x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x2 + nx, y2 + ny), (x2 - nx, y2 - ny))]
+        elif code == 21:
+            w, h, cx, cy, rot = v[1], v[2], v[3], v[4], v[5] if len(v) > 5 else 0
+            points += [_rotate(cx + dx * w / 2, cy + dy * h / 2, rot) for dx in (-1, 1) for dy in (-1, 1)]
+        elif code == 4:
+            n = int(v[1])
+            coords = v[2 : 4 + 2 * n]
+            rot = v[4 + 2 * n] if len(v) > 4 + 2 * n else 0
+            points += [_rotate(coords[k], coords[k + 1], rot) for k in range(0, len(coords) - 1, 2)]
+        elif code == 5:
+            n, cx, cy, d, rot = int(v[1]), v[2], v[3], v[4], v[5] if len(v) > 5 else 0
+            points += [
+                _rotate(cx + d / 2 * math.cos(2 * math.pi * k / n), cy + d / 2 * math.sin(2 * math.pi * k / n), rot)
+                for k in range(n)
+            ]
+        else:
+            raise GerberError(f"不支持的宏图元 {code}")
+    return points, circles
+
+
+def aperture_shape(layer: GerberLayer, code: int) -> ApertureShape | None:
+    """D 码对应孔径的外形。标准孔径 C/R/O/P 直接取尺寸，宏孔径按各图元的外接矩形求并集。"""
+    definition = layer.apertures.get(code)
+    if definition is None or not layer.units:
+        return None
+    to_units = from_inch if layer.units == "inch" else from_mm
+    template, _, params = definition.partition(",")
+    args = [float(x) for x in params.split("X")] if params else []
+    if template == "C":
+        return ApertureShape("circle", to_units(args[0]), to_units(args[0]))
+    if template in ("R", "O"):
+        return ApertureShape("rect" if template == "R" else "obround", to_units(args[0]), to_units(args[1]))
+    if template == "P":
+        d, n = args[0], int(args[1])
+        rot = args[2] if len(args) > 2 else 0
+        xs, ys = zip(*(_rotate(d / 2 * math.cos(2 * math.pi * k / n), d / 2 * math.sin(2 * math.pi * k / n), rot) for k in range(n)))
+        return ApertureShape("polygon", to_units(max(xs) - min(xs)), to_units(max(ys) - min(ys)))
+    primitives = layer.macros.get(template)
+    if primitives is None:
+        return None
+    points, circles = _macro_points(primitives, args)
+    if not points:
+        return None
+    xs, ys = zip(*points)
+    radius = to_units(circles[0] / 2) if circles and len(set(circles)) == 1 else 0
+    return ApertureShape("macro", to_units(max(xs) - min(xs)), to_units(max(ys) - min(ys)), radius)

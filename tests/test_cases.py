@@ -51,6 +51,16 @@ def test_netlist_is_self_consistent(case_board):
     assert all((v.layer_start, v.layer_end) == (TOP_LAYER, BOTTOM_LAYER) for v in board.vias)  # 核心用例只有通孔
 
 
+def test_classes_and_pairs_cross_check(case_board):
+    _, board = case_board
+    # Altium 自动维护的“板内器件”类用的是板上的位号，应该和读出的位号完全一致
+    inside = next(c for c in board.classes if c.name == "Inside Board Components")
+    assert set(inside.members) == {c.designator for c in board.components}
+    nets = {n.name for n in board.nets}
+    assert all(set(c.members) <= nets for c in board.classes_of("net"))
+    assert all(d.positive is not None and d.negative is not None for d in board.diff_pairs)
+
+
 def test_texts_come_from_utf16_copy(case_board):
     _, board = case_board
     assert board.texts and all(t.source == "unicode" for t in board.texts)

@@ -5,6 +5,8 @@ from synthetic import (
     build_cfb,
     codepoints,
     pad_record,
+    pad_sub6,
+    wide_strings,
     prop_record,
     sample_pcbdoc,
     storage,
@@ -38,7 +40,8 @@ def test_reads_sample_board():
     assert board.pad_netlist() == {("R1", "1"): "GND", ("R1", "2"): "VCC"}  # 安装孔焊盘不属于器件，不进网表
     assert board.pin_conflicts() == {}
     pad = board.pads[1]
-    assert (pad.name, pad.x, pad.size_top, pad.shape_top, pad.plated, pad.rotation) == ("2", 1020 * MIL, (20 * MIL, 24 * MIL), 2, True, 90.0)
+    assert (pad.name, pad.x, pad.size_top, pad.shape_top, pad.plated, pad.rotation) == ("2", 1020 * MIL, (20 * MIL, 24 * MIL), "rect", True, 90.0)
+    assert (pad.shape_bottom, pad.size_bottom, pad.hole_shape, pad.stack_mode) == ("rect", (20 * MIL, 24 * MIL), "", 0)
     assert board.pads[2].component is None and board.pads[2].hole == 100 * MIL
 
     via = board.vias[0]
@@ -69,12 +72,61 @@ def test_reads_sample_board():
         "fills": 0,
         "regions": 0,
         "polygons": 0,
-        "rules": 1,
-        "classes": 0,
-        "differential_pairs": 0,
+        "rules": 2,
+        "classes": 3,
+        "differential_pairs": 1,
     }
     assert all(s.consistent for s in board.storages if s.parsed is not None)
     assert board.warnings == []
+
+
+def test_pad_shapes_from_sub6():
+    pads = [
+        pad_record("1", net=0, component=0, x=0, y=0, shape=1, size=(40 * MIL, 20 * MIL), sub6=pad_sub6(alt_shape=9, radius=50)),
+        pad_record("2", net=1, component=0, x=100 * MIL, y=0, shape=1, size=(30 * MIL, 30 * MIL)),
+        pad_record("3", net=1, component=0, x=200 * MIL, y=0, hole=20 * MIL, layer=74, shape=1, size=(40 * MIL, 80 * MIL),
+                   sub6=pad_sub6(hole_shape=2, slot_length=60 * MIL, slot_rotation=90.0)),
+    ]
+    rounded, round_pad, slot = read(sample_pcbdoc(**storage("Pads6", pads))).pads
+    assert (rounded.shape_top, rounded.shape_bottom, rounded.corner_radius) == ("rounded_rect", "rounded_rect", (50, 50))
+    assert rounded.on_side(1) == ("rounded_rect", (40 * MIL, 20 * MIL), 5 * MIL)  # 50% × 短边的一半
+    assert (round_pad.shape_top, round_pad.corner_radius, round_pad.hole_shape) == ("round", (0, 0), "")
+    assert (slot.hole_shape, slot.slot_length, slot.slot_rotation) == ("slot", 60 * MIL, 90.0)
+
+
+def test_rules_classes_and_pairs():
+    board = read(sample_pcbdoc())
+    width, gap = board.rules
+    assert (width.kind, width.enabled, width.priority, width.scope1) == ("Width", True, 1, "All")
+    assert width.params == {"MINLIMIT": "6mil", "MAXLIMIT": "50mil", "PREFEREDWIDTH": "10mil"}  # 元数据（SELECTION 等）不进 params
+    assert (gap.kind, gap.enabled, gap.scope2, gap.params) == ("Clearance", False, "InNet('GND')", {"GAP": "8mil"})
+    assert [(c.name, c.kind, c.members, c.builtin) for c in board.classes] == [
+        ("All Nets", "net", (), True),
+        ("Power", "net", ("GND", "VCC"), False),
+        ("Inside Board Components", "component", ("R1",), False),
+    ]
+    assert [c.name for c in board.classes_of("net")] == ["Power"]
+    pair = board.diff_pairs[0]
+    assert (pair.name, board.net_name(pair.positive), board.net_name(pair.negative)) == ("PAIR", "VCC", "GND")
+    summary = board.summary()
+    assert summary["rules"] == {"total": 2, "enabled": 1, "by_kind": {"Clearance": 1, "Width": 1}}
+    assert summary["differential_pairs"] == [{"name": "PAIR", "positive": "VCC", "negative": "GND"}]
+
+
+def test_unknown_diff_pair_net_is_a_warning():
+    pair = prop_record({"NAME": "P", "POSITIVENETNAME": "X", "NEGATIVENETNAME": "GND"})
+    board = read(sample_pcbdoc(**storage("DifferentialPairs6", [pair])))
+    assert board.diff_pairs[0].positive is None and board.diff_pairs[0].negative == 0
+    assert board.warnings == ["差分对 P：网络 X 或 GND 不存在"]
+
+
+def test_board_designator_comes_from_designator_text():
+    # 原理图位号是 R1，板上的位号文字改成了 RFB：网表和位号都以板上的为准
+    streams = sample_pcbdoc(**{"WideStrings6/Data": wide_strings([(0, "RFB"), (1, "排针")])})
+    board = read(streams)
+    r1 = board.components[0]
+    assert (r1.designator, r1.source_designator) == ("RFB", "R1")
+    assert set(board.pad_netlist()) == {("RFB", "1"), ("RFB", "2")}
 
 
 def test_expectation_check_reports_each_difference():

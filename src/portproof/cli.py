@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 from . import __version__
@@ -108,6 +109,52 @@ def _resolve_target(args: argparse.Namespace) -> tuple[Path, Case | None]:
     return path, case
 
 
+# 迁移时要映射的规则类别
+_RULE_LABELS = {
+    "Width": "线宽",
+    "Clearance": "间距",
+    "RoutingVias": "过孔",
+    "DiffPairsRouting": "差分对",
+    "HoleSize": "孔径",
+    "MinimumAnnularRing": "最小环宽",
+    "PlaneConnect": "内电层连接",
+    "PlaneClearance": "内电层间距",
+    "PolygonConnect": "铺铜连接",
+    "SolderMaskExpansion": "阻焊扩展",
+    "PasteMaskExpansion": "锡膏扩展",
+}
+
+
+_PAD_SHAPE_LABELS = {"rect": "矩形", "round": "圆形或长圆形", "rounded_rect": "圆角矩形", "octagon": "八边形"}
+_HOLE_SHAPE_LABELS = {"round": "圆孔", "slot": "槽孔", "square": "方孔"}
+
+
+def _pad_row(summary: dict) -> list[str]:
+    shapes = " · ".join(f"{_PAD_SHAPE_LABELS.get(k, k)} {n}" for k, n in summary["pad_shapes"].items())
+    holes = " · ".join(f"{_HOLE_SHAPE_LABELS.get(k, k)} {n}" for k, n in summary["hole_shapes"].items())
+    return [_row("焊盘形状", shapes + (f"；通孔：{holes}" if holes else ""))] if shapes else []
+
+
+def _design_rows(board: Board) -> list[str]:
+    rules = board.rules
+    if not rules and not board.classes and not board.diff_pairs:
+        return []
+    kinds = Counter(r.kind for r in rules)
+    main = [f"{label} {kinds[kind]}" for kind, label in _RULE_LABELS.items() if kinds.get(kind)]
+    others = sum(n for kind, n in kinds.items() if kind not in _RULE_LABELS)
+    detail = " · ".join(main + ([f"其他 {others}"] if others else []))
+    rows = [_row("规则", f"{len(rules)} 条，启用 {sum(1 for r in rules if r.enabled)} 条：{detail}")]
+    net_classes = board.classes_of("net")
+    if net_classes:
+        names = "、".join(f"{c.name}（{len(c.members)} 个网络）" for c in net_classes)
+        rows.append(_row("网络类", names))
+    if board.diff_pairs:
+        first = board.diff_pairs[0]
+        example = f"{first.name}：{board.net_name(first.positive)} / {board.net_name(first.negative)}"
+        rows.append(_row("差分对", f"{len(board.diff_pairs)} 对，例如 {example}"))
+    return rows
+
+
 def render_summary(board: Board, path: Path, case: Case | None, problems: list[str] | None) -> str:
     s = board.summary()
     c, enc, pins, st = s["counts"], s["text_encoding"], s["pins"], s["storages"]
@@ -133,12 +180,14 @@ def render_summary(board: Board, path: Path, case: Case | None, problems: list[s
         _row(
             "",
             f"文字 {c['texts']} · 填充 {c['fills']} · 区域 {c['regions']} · 铺铜 {c['polygons']}"
-            f" · 规则 {c['rules']} · 网络类 {c['classes']} · 差分对 {c['differential_pairs']}",
+            f" · 规则 {c['rules']} · 类别 {c['classes']} · 差分对 {c['differential_pairs']}",
         )
     )
     lines.append(
         _row("网表", f"{pins['total']} 个引脚（位号.焊盘号），未连网络 {pins['unconnected']}，网络冲突 {pins['conflicts']}")
     )
+    lines += _pad_row(s)
+    lines += _design_rows(board)
     lines.append(
         _row(
             "文本编码",

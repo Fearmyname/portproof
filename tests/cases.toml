@@ -179,6 +179,7 @@ format_version = "Release 24.4"
 copper_ids = [1, 39, 2, 41, 40, 32]
 copper_names = ["Top Layer", "Int1 (GND)", "Int2 (Sign)", "Int3 (PWR)", "Int4 (GND)", "Bottom Layer"]
 codepage = "cp1252"
+net_classes = ["Power_Nets", "USB_HighSpeed", "USB_SuperSpeed"]
 precheck = "pass"
 strings = ["RES 499kΩ ±1% 0.063W 0402"]
 

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 UNITS_PER_MIL = 10_000
@@ -110,7 +111,7 @@ class Net:
 @dataclass(frozen=True)
 class Component:
     index: int
-    designator: str
+    designator: str  # 板上的位号，取自位号文字；没有位号文字时同 source_designator
     footprint: str
     layer: str  # "TOP" 或 "BOTTOM"
     x: int
@@ -119,10 +120,13 @@ class Component:
     description: str = ""
     footprint_description: str = ""
     library_reference: str = ""
+    source_designator: str = ""  # 原理图里的位号（SOURCEDESIGNATOR），可能与板上的不同
 
 
 @dataclass(frozen=True)
 class Pad:
+    """焊盘。形状为 round（长宽不等时是长圆形）、rect、octagon、rounded_rect。"""
+
     index: int
     name: str
     component: int | None
@@ -131,10 +135,30 @@ class Pad:
     x: int
     y: int
     size_top: tuple[int, int]
-    shape_top: int
-    hole: int
+    shape_top: str
+    hole: int  # 孔径；槽孔为槽宽；0 为贴片焊盘
     plated: bool
     rotation: float
+    size_bottom: tuple[int, int] = (0, 0)
+    shape_bottom: str = ""
+    size_mid: tuple[int, int] = (0, 0)
+    shape_mid: str = ""
+    corner_radius: tuple[int, int] = (0, 0)  # 顶层、底层圆角：占短边一半的百分比（0–100），只对 rounded_rect 有意义
+    hole_shape: str = ""  # round / square / slot；贴片焊盘为空
+    slot_length: int = 0  # 槽孔全长，含两端半圆；不是槽孔时为 0
+    slot_rotation: float = 0.0
+    stack_mode: int = 0  # 0 简单，1 顶-中-底，2 全叠层（各中间层的尺寸尚未展开）
+
+    def on_side(self, side: int) -> tuple[str, tuple[int, int], int]:
+        """顶层（1）或底层（32）上的 (形状, 尺寸, 圆角半径)，圆角半径为内部单位。"""
+        if side == BOTTOM_LAYER:
+            shape, size, percent = self.shape_bottom or self.shape_top, self.size_bottom, self.corner_radius[1]
+            if size == (0, 0):
+                size = self.size_top
+        else:
+            shape, size, percent = self.shape_top, self.size_top, self.corner_radius[0]
+        radius = round(percent / 100 * min(size) / 2) if shape == "rounded_rect" else 0
+        return shape, size, radius
 
 
 @dataclass(frozen=True)
@@ -211,14 +235,52 @@ class StorageInfo:
         return self.parsed == self.declared
 
 
+@dataclass(frozen=True)
+class Rule:
+    """一条设计规则。params 是规则自己的参数，值保留原文，例如 {"GAP": "6mil"}。"""
+
+    name: str
+    kind: str  # RULEKIND，例如 Clearance、Width、RoutingVias、DiffPairsRouting
+    enabled: bool
+    priority: int
+    scope1: str  # SCOPE1EXPRESSION，例如 All、InNet('GND')、InNetClass('Power')
+    scope2: str = ""  # 二元规则（如 Clearance）的第二个范围；一元规则为空
+    comment: str = ""
+    params: dict[str, str] = field(default_factory=dict)
+
+
+# Classes6 的 KIND。已用 C1–C4 的成员核对过 0、1、2、3、4、6、7（例如 0 的成员都是网络名）
+CLASS_KINDS = {
+    0: "net",
+    1: "component",
+    2: "from_to",
+    3: "pad",
+    4: "layer",
+    6: "differential_pair",
+    7: "polygon",
+}
+
+
+@dataclass(frozen=True)
+class ObjectClass:
+    name: str
+    kind: str  # 见 CLASS_KINDS；未核对过的编号写作 "kind_<n>"
+    members: tuple[str, ...]
+    builtin: bool  # Altium 自带的类，例如 All Nets、All Components
+
+
+@dataclass(frozen=True)
+class DiffPair:
+    name: str
+    positive: int | None  # 网络序号；网络不存在时为 None
+    negative: int | None
+
+
 # Board.counts() 里只统计条数、尚未转成 IR 的存储区
 COUNTED_STORAGES = {
     "fills": "Fills6",
     "regions": "Regions6",
     "polygons": "Polygons6",
-    "rules": "Rules6",
-    "classes": "Classes6",
-    "differential_pairs": "DifferentialPairs6",
 }
 
 
@@ -241,6 +303,9 @@ class Board:
     unicode_props: int  # 取自 Unicode 副本（UNICODE__ 或 %UTF8%）的属性值个数
     lossy_props: int  # 其中 8 位副本与 Unicode 副本不一致的个数
     warnings: list[str] = field(default_factory=list)
+    rules: list[Rule] = field(default_factory=list)
+    classes: list[ObjectClass] = field(default_factory=list)
+    diff_pairs: list[DiffPair] = field(default_factory=list)
 
     def storage_count(self, name: str) -> int | None:
         for info in self.storages:
@@ -294,7 +359,13 @@ class Board:
         }
         for key, storage in COUNTED_STORAGES.items():
             counts[key] = self.storage_count(storage) or 0
+        counts["rules"] = len(self.rules)
+        counts["classes"] = len(self.classes)
+        counts["differential_pairs"] = len(self.diff_pairs)
         return counts
+
+    def classes_of(self, kind: str, builtin: bool = False) -> list[ObjectClass]:
+        return [c for c in self.classes if c.kind == kind and (builtin or not c.builtin)]
 
     def strings(self) -> list[str]:
         """全部已解码的文本：图元文字，以及器件的位号、封装、描述等字段。"""
@@ -339,5 +410,17 @@ class Board:
                 "not_parsed": sum(1 for s in self.storages if s.parsed is None),
                 "list": [{"name": s.name, "declared": s.declared, "parsed": s.parsed} for s in self.storages],
             },
+            "pad_shapes": dict(sorted(Counter(p.shape_top for p in self.pads).items())),
+            "hole_shapes": dict(sorted(Counter(p.hole_shape for p in self.pads if p.hole > 0).items())),
+            "rules": {
+                "total": len(self.rules),
+                "enabled": sum(1 for r in self.rules if r.enabled),
+                "by_kind": dict(sorted(Counter(r.kind for r in self.rules).items())),
+            },
+            "net_classes": [{"name": c.name, "members": len(c.members)} for c in self.classes_of("net")],
+            "differential_pairs": [
+                {"name": d.name, "positive": self.net_name(d.positive), "negative": self.net_name(d.negative)}
+                for d in self.diff_pairs
+            ],
             "warnings": list(self.warnings),
         }

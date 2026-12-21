@@ -301,6 +301,10 @@ def check_expectations(board, expect: dict) -> list[str]:
             problems.append(f"铜层名称：应为 {expect['copper_names']}，实际 {names}")
     if "codepage" in expect and board.codepage != expect["codepage"]:
         problems.append(f"代码页：应为 {expect['codepage']}，实际 {board.codepage}")
+    if "net_classes" in expect:
+        names = sorted(c.name for c in board.classes_of("net"))
+        if names != sorted(expect["net_classes"]):
+            problems.append(f"网络类：应为 {sorted(expect['net_classes'])}，实际 {names}")
     counts = board.counts()
     for key, value in expect.get("counts", {}).items():
         if counts.get(key) != value:

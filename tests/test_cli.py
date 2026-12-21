@@ -17,6 +17,9 @@ def test_inspect_prints_chinese_summary(tmp_path, capsys):
     assert "3 层：Top → GND Plane* → Bottom（* 为负片内电层，共 1 层）" in out
     assert "2 个引脚（位号.焊盘号），未连网络 0，网络冲突 0" in out
     assert "8 位副本的代码页：gbk（由 Unicode 副本与 8 位副本对照判定）" in out
+    assert "焊盘形状  矩形 3；通孔：圆孔 1" in out
+    assert "规则　　  2 条，启用 1 条：线宽 1 · 间距 1" in out
+    assert "网络类　  Power（2 个网络）" in out and "差分对　  1 对，例如 PAIR：VCC / GND" in out
 
 
 def test_inspect_json_and_netlist(tmp_path, capsys):

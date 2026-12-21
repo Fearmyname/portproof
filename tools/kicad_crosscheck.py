@@ -363,8 +363,14 @@ def check_case(case_id: str, path: Path) -> dict:
 
 def render(result: dict) -> str:
     lines = [f"{result['case']}  {result['file']}"]
+    explained = len(result["unrecognised_tuning"])
     for row in result["rows"]:
-        mark = "一致" if row["same"] else ("不一致" if row["required"] else "有出入，待解释")
+        if row["same"]:
+            mark = "一致"
+        elif row["key"] == "tuning" and explained and row["portproof"] - (row["kicad"] or 0) == explained:
+            mark = "已说明（见下）"
+        else:
+            mark = "不一致" if row["required"] else "有出入，待解释"
         lines.append(f"    {row['label']}：迁证 {row['portproof']}，KiCad {row['kicad']}  {mark}")
     lines += [f"    读取 KiCad 时的提示：{note}" for note in result["kicad"].get("notes", [])]
     for union in result["unrecognised_tuning"]:

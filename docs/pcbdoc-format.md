@@ -31,7 +31,7 @@ C3 的 `Advanced Placer Options6`、`Design Rule Checker Options6`、`Pin Swap O
 
 | 存储区 | 分帧 |
 |---|---|
-| Board6、Nets6、Components6、Classes6、Polygons6、DifferentialPairs6 | 属性记录：`[u32 长度][文本]` |
+| Board6、Nets6、Components6、Classes6、Polygons6、DifferentialPairs6、SmartUnions | 属性记录：`[u32 长度][文本]` |
 | Rules6 | 每条记录前先有 2 个字节（含义未核对），之后同属性记录 |
 | Arcs6、Pads6、Vias6、Tracks6、Texts6、Fills6、Regions6、ShapeBasedRegions6、BoardRegions、ComponentBodies6、ShapeBasedComponentBodies6 | 二进制图元：`[u8 类型][N 个子记录]`，每个子记录是 `[u32 长度][数据]` |
 | WideStrings6 | 依次为 `[u32 序号][u32 字节数][UTF-16LE 文本，含结尾 NUL]` |
@@ -113,12 +113,13 @@ Fills6、Regions6 及之后几类目前只核对了分帧和条数，字段还�
 | 偏移 | 类型 | 含义 |
 |---|---|---|
 | 3 | u16 | 网络索引 |
+| 7 | u16 | 器件索引；芯片散热焊盘下的过孔等属于器件 |
 | 13、17 | i32 | X、Y |
 | 21 | i32 | 直径 |
 | 25 | i32 | 孔径 |
 | 29、30 | u8 | 起始层、结束层 |
 
-C1–C4 的过孔全部是 1 → 32 的通孔。C4 有 4 个过孔孔径等于直径，像是安装孔，不是解析错误。
+C1–C4 的过孔全部是 1 → 32 的通孔。C4 有 4 个过孔孔径等于直径，属于接插件 BTB1、BTB2，没有网络，是定位孔，不是解析错误。
 
 ## Tracks6
 
@@ -132,6 +133,9 @@ C1–C4 的过孔全部是 1 → 32 的通孔。C4 有 4 个过孔孔径等于�
 | 7 | u16 | 器件索引 |
 | 13、17、21、25 | i32 | 起点 X、Y，终点 X、Y |
 | 29 | i32 | 线宽 |
+| 36 | u32 | 所属联合体（SmartUnions 的 UNIONINDEX），0 为无 |
+
+第 2 字节的 0x02 标志表示禁止布线用的线，与区域相同。
 
 ## Arcs6
 
@@ -145,6 +149,11 @@ C1–C4 的过孔全部是 1 → 32 的通孔。C4 有 4 个过孔孔径等于�
 | 21 | i32 | 半径 |
 | 25、33 | f64 | 起始角、终止角（度） |
 | 41 | i32 | 线宽 |
+| 48 | u32 | 所属联合体，同 Tracks6 |
+
+## SmartUnions
+
+把一组图元绑在一起的联合体，属性记录：UNIONINDEX、UNIONTYPE、NETNAME、LAYER 等。类型 4 是等长调节图案：C3 的 14 个都在 USB 差分线网络上，成员由 Tracks6、Arcs6 的联合体字段指回来，共 136 条走线、118 段圆弧；KiCad 10 把其中 13 个导入为它的等长调节图案。类型 2 带过孔直径、孔径、间距等参数，C2、C3 里都有，含义还没核对。
 
 ## Texts6 与 WideStrings6
 

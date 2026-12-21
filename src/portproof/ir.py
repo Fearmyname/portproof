@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -72,6 +73,57 @@ def default_layer_name(layer_id: int) -> str:
     return f"Layer {layer_id}"
 
 
+_V7_FIXED = {
+    "TOP": 1, "BOTTOM": 32, "TOPOVERLAY": 33, "BOTTOMOVERLAY": 34, "TOPPASTE": 35, "BOTTOMPASTE": 36,
+    "TOPSOLDER": 37, "BOTTOMSOLDER": 38, "DRILLGUIDE": 55, "KEEPOUT": 56, "DRILLDRAWING": 73, "MULTILAYER": 74,
+}
+
+
+def layer_from_v7(name: str) -> int | None:
+    """V7 层名换算为层编号：TOP、MID1、PLANE2、MECHANICAL15、TOPPASTE 等。认不出时返回 None。
+
+    C1–C4 里核对过 TOP、MID1–MID4、BOTTOM、TOPOVERLAY、TOPPASTE、KEEPOUT、MECHANICAL6、MECHANICAL15；
+    其余按同一套编号推出。
+    """
+    name = name.strip().upper()
+    if name in _V7_FIXED:
+        return _V7_FIXED[name]
+    match = re.fullmatch(r"(MID|PLANE|MECHANICAL)(\d+)", name)
+    if not match:
+        return None
+    n = int(match.group(2))
+    base, limit = {"MID": (1, 30), "PLANE": (38, 16), "MECHANICAL": (56, 16)}[match.group(1)]
+    return base + n if 1 <= n <= limit else None
+
+
+def flatten(outline, step_degrees: float = 2.0) -> list[tuple[float, float]]:
+    """把带圆弧的顶点序列展开成折线。arc 为真的顶点表示：从它到下一个顶点是一段圆弧，
+    圆心 (cx, cy)、半径 radius，覆盖 start_angle 到 end_angle（逆时针，度）这一段。
+    这一含义已用 C1–C3 的铜皮区域与 Gerber 区域的面积核对过。
+    """
+    points: list[tuple[float, float]] = []
+    n = len(outline)
+    for k, v in enumerate(outline):
+        points.append((v.x, v.y))
+        if not v.arc or v.radius <= 0:
+            continue
+        nxt = outline[(k + 1) % n]
+        a0 = math.atan2(v.y - v.cy, v.x - v.cx)
+        a1 = math.atan2(nxt.y - v.cy, nxt.x - v.cx)
+        sweep = math.radians((v.end_angle - v.start_angle) % 360 or 360)
+        direction = 1 if abs((a1 - a0) % (2 * math.pi) - sweep) < 1e-3 else -1
+        steps = max(1, math.ceil(sweep / math.radians(step_degrees)))
+        for i in range(1, steps):
+            a = a0 + direction * sweep * i / steps
+            points.append((v.cx + v.radius * math.cos(a), v.cy + v.radius * math.sin(a)))
+    return points
+
+
+def polygon_area(points) -> float:
+    """简单多边形的面积（不计方向）。"""
+    return abs(sum(points[k - 1][0] * points[k][1] - points[k][0] * points[k - 1][1] for k in range(len(points)))) / 2
+
+
 def natural_key(text: str) -> list:
     """自然排序键：R2 排在 R10 前面。"""
     return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", text)]
@@ -87,9 +139,9 @@ class Layer:
 
 @dataclass(frozen=True)
 class Vertex:
-    """板框顶点。arc 为 True 时该顶点带一段圆弧（圆心、半径、起止角）。
-
-    圆弧与相邻顶点如何连接，留到写入器阶段用原厂 Gerber 核对后再确定。
+    """轮廓顶点。arc 为 True 时，从这个顶点到下一个顶点是一段圆弧：圆心 (cx, cy)、半径 radius，
+    覆盖 start_angle 到 end_angle（逆时针，度）。这一约定已用 C1–C3 的铜皮区域与 Gerber 区域的面积核对；
+    板框沿用同一约定，目前只核对过外接矩形。
     """
 
     x: int
@@ -236,6 +288,51 @@ class StorageInfo:
 
 
 @dataclass(frozen=True)
+class Fill:
+    """矩形填充：两个对角点和旋转角。"""
+
+    index: int
+    layer: int
+    net: int | None
+    component: int | None
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    rotation: float
+
+
+@dataclass(frozen=True)
+class Region:
+    """实心区域：外轮廓（可带圆弧）减去若干孔洞。铺铜灌出来的铜皮也是区域，polygon 指向所属铺铜。"""
+
+    index: int
+    layer: int
+    net: int | None  # 自由区域的网络；铺铜碎块的网络在所属铺铜上，见 Board.region_net
+    polygon: int | None
+    component: int | None
+    keepout: bool  # 禁止布线区域，不输出到制造文件
+    kind: int  # 属性 KIND：0 为铜皮或丝印等普通区域
+    outline: tuple[Vertex, ...]
+    holes: tuple[tuple[tuple[int, int], ...], ...] = ()
+    name: str = ""
+
+
+@dataclass(frozen=True)
+class Polygon:
+    """铺铜的定义：外框、网络和灌铜设置。灌出来的铜皮是 polygon 指向它的那些 Region。"""
+
+    index: int
+    name: str
+    layer: int | None
+    net: int | None
+    hatch: str  # Solid、90Degree、45Degree、None、Outline 等
+    pour_index: int
+    outline: tuple[Vertex, ...]
+    settings: dict[str, str] = field(default_factory=dict)  # GRIDSIZE、TRACKWIDTH、REMOVEDEAD 等原文
+
+
+@dataclass(frozen=True)
 class Rule:
     """一条设计规则。params 是规则自己的参数，值保留原文，例如 {"GAP": "6mil"}。"""
 
@@ -276,12 +373,6 @@ class DiffPair:
     negative: int | None
 
 
-# Board.counts() 里只统计条数、尚未转成 IR 的存储区
-COUNTED_STORAGES = {
-    "fills": "Fills6",
-    "regions": "Regions6",
-    "polygons": "Polygons6",
-}
 
 
 @dataclass
@@ -306,6 +397,14 @@ class Board:
     rules: list[Rule] = field(default_factory=list)
     classes: list[ObjectClass] = field(default_factory=list)
     diff_pairs: list[DiffPair] = field(default_factory=list)
+    fills: list[Fill] = field(default_factory=list)
+    regions: list[Region] = field(default_factory=list)
+    polygons: list[Polygon] = field(default_factory=list)
+
+    def region_net(self, region: Region) -> int | None:
+        if region.net is not None or region.polygon is None:
+            return region.net
+        return self.polygons[region.polygon].net
 
     def storage_count(self, name: str) -> int | None:
         for info in self.storages:
@@ -357,8 +456,9 @@ class Board:
             "arcs": len(self.arcs),
             "texts": len(self.texts),
         }
-        for key, storage in COUNTED_STORAGES.items():
-            counts[key] = self.storage_count(storage) or 0
+        counts["fills"] = len(self.fills)
+        counts["regions"] = len(self.regions)
+        counts["polygons"] = len(self.polygons)
         counts["rules"] = len(self.rules)
         counts["classes"] = len(self.classes)
         counts["differential_pairs"] = len(self.diff_pairs)
@@ -409,6 +509,13 @@ class Board:
                 "consistent": sum(1 for s in checked if s.consistent),
                 "not_parsed": sum(1 for s in self.storages if s.parsed is None),
                 "list": [{"name": s.name, "declared": s.declared, "parsed": s.parsed} for s in self.storages],
+            },
+            "pours": {
+                "polygons": len(self.polygons),
+                "poured_regions": sum(1 for r in self.regions if r.polygon is not None),
+                "other_regions": sum(1 for r in self.regions if r.polygon is None),
+                "keepout_regions": sum(1 for r in self.regions if r.keepout),
+                "fills": len(self.fills),
             },
             "pad_shapes": dict(sorted(Counter(p.shape_top for p in self.pads).items())),
             "hole_shapes": dict(sorted(Counter(p.hole_shape for p in self.pads if p.hole > 0).items())),

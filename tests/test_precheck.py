@@ -13,6 +13,7 @@ from synthetic import (
     gerber_text,
     pad_record,
     pad_sub6,
+    region_record,
     sample_pcbdoc,
     storage,
 )
@@ -40,10 +41,14 @@ def statuses(report):
     return {c.key: c.status for c in report.checks}
 
 
+def check(report, key):
+    return next(c for c in report.checks if c.key == key)
+
+
 def test_consistent_files_pass(tmp_path):
     report = precheck(BOARD, load_sources(write_set(tmp_path / "gerber")))
     assert report.verdict == "pass"
-    assert statuses(report) == {"drills": "pass", "pads_top": "pass", "pads_bottom": "pass", "outline": "pass"}
+    assert statuses(report) == {"drills": "pass", "pads_top": "pass", "pads_bottom": "pass", "copper": "pass", "outline": "pass"}
     assert report.drill_offset == report.gerber_offset == OFFSET
     drills = report.checks[0].details
     assert (drills["expected"], drills["matched"], drills["missing"], drills["extra"]) == (2, 2, 0, 0)
@@ -57,7 +62,7 @@ def test_moved_via_is_reported_on_every_layer(tmp_path):
     bottom = [SAMPLE_BOTTOM[0], (*moved, VIA_APERTURE)]
     report = precheck(BOARD, load_sources(write_set(tmp_path / "gerber", holes=holes, top=top, bottom=bottom)))
     assert report.verdict == "fail"
-    assert statuses(report) == {"drills": "fail", "pads_top": "fail", "pads_bottom": "fail", "outline": "pass"}
+    assert statuses(report) == {"drills": "fail", "pads_top": "fail", "pads_bottom": "fail", "copper": "pass", "outline": "pass"}
     drills = report.checks[0]
     assert (drills.details["missing"], drills.details["extra"]) == (1, 1)
     assert drills.examples[0].startswith("过孔 #1 (45.720, 6.350)")  # 坐标换算到制造文件的坐标系
@@ -120,7 +125,7 @@ def test_altium_names_inside_zip(tmp_path):
     assert [layer.name for layer in sources.outlines] == ["board.GM1"]
     report = precheck(BOARD, sources)
     assert report.verdict == "pass"
-    assert "board.GM1" in report.checks[3].summary
+    assert "board.GM1" in check(report, "outline").summary
 
 
 def test_partial_sets_and_missing_sources(tmp_path):
@@ -129,8 +134,45 @@ def test_partial_sets_and_missing_sources(tmp_path):
     (only_drills / "board.TXT").write_text(excellon_text(SAMPLE_HOLES))
     report = precheck(BOARD, load_sources(only_drills))
     assert report.verdict == "pass"
-    assert statuses(report) == {"drills": "pass", "pads_top": "skip", "pads_bottom": "skip", "outline": "skip"}
+    assert statuses(report) == {"drills": "pass", "pads_top": "skip", "pads_bottom": "skip", "copper": "skip", "outline": "skip"}
     assert precheck(BOARD, None).verdict == "skip"
+
+
+SQUARE = [(1000 * MIL, 300 * MIL), (1200 * MIL, 300 * MIL), (1200 * MIL, 500 * MIL), (1000 * MIL, 500 * MIL)]
+HOLE = [(1050 * MIL, 350 * MIL), (1100 * MIL, 350 * MIL), (1100 * MIL, 400 * MIL), (1050 * MIL, 400 * MIL)]
+NEIGHBOUR = [(1200 * MIL, 300 * MIL), (1300 * MIL, 300 * MIL), (1300 * MIL, 400 * MIL), (1200 * MIL, 400 * MIL)]
+
+
+def board_with_regions(*records):
+    streams = sample_pcbdoc(**storage("ShapeBasedRegions6", list(records)), **storage("Regions6", list(records)))
+    return read_compound(CompoundFile(build_cfb(streams)), "regions.PcbDoc")
+
+
+def copper_check(tmp_path, board, contours):
+    folder = tmp_path / "gerber"
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    write_set(folder)
+    (folder / "top.gbr").write_text(
+        gerber_text(SAMPLE_TOP, offset=OFFSET, file_function="Copper,L1,Top,Signal", regions=contours)
+    )
+    return check(precheck(board, load_sources(folder)), "copper")
+
+
+def test_copper_regions_and_holes(tmp_path):
+    board = board_with_regions(region_record(SQUARE, net=0, holes=[HOLE]), region_record(SQUARE, keepout=True))
+    result = copper_check(tmp_path, board, [(SQUARE, True), (HOLE, False)])
+    assert result.status == "pass" and result.details["holes"] == 1  # 禁止布线区域不要求出现在 Gerber 里
+    result = copper_check(tmp_path / "missing", board, [(HOLE, False)])
+    assert result.status == "fail" and result.details["missing"] == 1
+    assert result.examples[0].startswith("顶层铜皮 (33.020, 1.270)–(38.100, 6.350)")  # 制造文件的坐标系
+
+
+def test_touching_regions_merged_by_altium(tmp_path):
+    board = board_with_regions(region_record(SQUARE, net=0), region_record(NEIGHBOUR, net=0))
+    union = [(1000 * MIL, 300 * MIL), (1300 * MIL, 300 * MIL), (1300 * MIL, 400 * MIL), (1200 * MIL, 400 * MIL),
+             (1200 * MIL, 500 * MIL), (1000 * MIL, 500 * MIL)]
+    result = copper_check(tmp_path, board, [(union, True)])
+    assert result.status == "pass" and "2 块被 Altium 合并成 1 个轮廓" in result.summary
 
 
 def test_outline_bbox_includes_arc_extremes():

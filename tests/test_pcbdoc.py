@@ -1,13 +1,18 @@
+import math
+import struct
+
 import pytest
 from synthetic import (
     MIL,
     RESISTOR_DESCRIPTION,
     build_cfb,
     codepoints,
+    fill_record,
     pad_record,
     pad_sub6,
     wide_strings,
     prop_record,
+    region_record,
     sample_pcbdoc,
     storage,
     u32,
@@ -15,7 +20,7 @@ from synthetic import (
 
 from portproof.cases import check_expectations
 from portproof.cfb import CompoundFile
-from portproof.ir import mm
+from portproof.ir import flatten, layer_from_v7, mm, polygon_area
 from portproof.pcbdoc import PcbDocError, Props, detect_codepage, read_compound
 
 
@@ -92,6 +97,62 @@ def test_pad_shapes_from_sub6():
     assert rounded.on_side(1) == ("rounded_rect", (40 * MIL, 20 * MIL), 5 * MIL)  # 50% × 短边的一半
     assert (round_pad.shape_top, round_pad.corner_radius, round_pad.hole_shape) == ("round", (0, 0), "")
     assert (slot.hole_shape, slot.slot_length, slot.slot_rotation) == ("slot", 60 * MIL, 90.0)
+
+
+def test_regions_fills_and_polygons():
+    r = 50 * MIL  # 一角是半径 50 mil 的四分之一圆
+    rounded = [
+        (0, 0),
+        (100 * MIL, 0),
+        (100 * MIL, 50 * MIL, True, 50 * MIL, 50 * MIL, r, 0.0, 90.0),  # 从这里到下一个顶点是圆弧
+        (50 * MIL, 100 * MIL),
+        (0, 100 * MIL),
+    ]
+    hole = [(20 * MIL, 20 * MIL), (40 * MIL, 20 * MIL), (40 * MIL, 40 * MIL), (20 * MIL, 40 * MIL)]
+    regions = [
+        region_record(rounded, polygon=0, holes=[hole]),
+        region_record(hole, layer=32, net=1, component=0, keepout=True),
+    ]
+    polygon = prop_record({
+        "NAME": "71,78,68,95,80", "LAYER": "TOP", "NET": "0", "HATCHSTYLE": "Solid", "POURINDEX": "3",
+        "REMOVEDEAD": "TRUE", "KIND0": "0", "VX0": "0mil", "VY0": "0mil", "KIND1": "0", "VX1": "100mil", "VY1": "0mil",
+        "KIND2": "0", "VX2": "100mil", "VY2": "100mil",
+    })
+    streams = sample_pcbdoc(
+        **storage("ShapeBasedRegions6", regions),
+        **storage("Regions6", [region_record(rounded, shape_based=False), region_record(hole, shape_based=False)]),
+        **storage("Polygons6", [polygon]),
+        **storage("Fills6", [fill_record(layer=33, x1=0, y1=0, x2=10 * MIL, y2=40 * MIL, rotation=270.0, component=0)]),
+    )
+    board = read(streams)
+    pour, keepout = board.regions
+    assert (pour.layer, pour.polygon, pour.net, board.region_net(pour), pour.keepout) == (1, 0, None, 0, False)
+    assert len(pour.outline) == 5 and pour.outline[2].arc  # 闭合用的重复顶点已去掉
+    assert pour.holes == (tuple(hole),)
+    area = polygon_area(flatten(pour.outline))
+    assert abs(area - (100 * MIL * 100 * MIL - (1 - math.pi / 4) * r * r)) < 1e-4 * area
+    assert (keepout.layer, keepout.net, keepout.component, keepout.keepout) == (32, 1, 0, True)
+    poly = board.polygons[0]
+    assert (poly.name, poly.layer, poly.net, poly.hatch, poly.pour_index) == ("GND_P", 1, 0, "Solid", 3)
+    assert len(poly.outline) == 3 and poly.settings["REMOVEDEAD"] == "TRUE"
+    fill = board.fills[0]
+    assert (fill.layer, fill.component, fill.x2, fill.y2, fill.rotation) == (33, 0, 10 * MIL, 40 * MIL, 270.0)
+    assert board.counts()["regions"] == 2 and board.warnings == []
+
+
+def test_region_record_with_trailing_bytes_is_an_error():
+    square = [(0, 0), (MIL, 0), (MIL, MIL)]
+    record = bytearray(region_record(square))
+    record += b"\0" * 4
+    struct.pack_into("<I", record, 1, len(record) - 5)  # 子记录长度跟着改
+    with pytest.raises(PcbDocError, match="还剩 4 字节"):
+        read(sample_pcbdoc(**storage("ShapeBasedRegions6", [bytes(record)])))
+
+
+def test_v7_layer_names():
+    names = {"TOP": 1, "MID3": 4, "BOTTOM": 32, "PLANE2": 40, "TOPPASTE": 35, "KEEPOUT": 56, "MECHANICAL15": 71, "MULTILAYER": 74}
+    assert {name: layer_from_v7(name) for name in names} == names
+    assert layer_from_v7("MID31") is None and layer_from_v7("FOO") is None
 
 
 def test_rules_classes_and_pairs():

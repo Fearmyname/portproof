@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from .ir import from_inch, from_mm
 
-__all__ = ["ApertureShape", "Flash", "GerberError", "GerberLayer", "aperture_shape", "is_gerber", "parse_gerber"]
+__all__ = ["ApertureShape", "Contour", "Flash", "GerberError", "GerberLayer", "aperture_shape", "is_gerber", "parse_gerber"]
 
 
 class GerberError(ValueError):
@@ -31,6 +31,26 @@ class Flash:
     function: str = ""  # X2 的 AperFunction，例如 "SMDPad,CuDef"、"ViaPad"；没有属性时为空
 
 
+@dataclass(frozen=True)
+class Contour:
+    """区域（G36/G37）里的一条闭合轮廓。圆弧已按不超过 2° 一段展开成折线。"""
+
+    points: tuple[tuple[int, int], ...]
+    dark: bool = True  # 亮极性（LPC）的区域是挖空
+
+    @property
+    def bbox(self) -> tuple[int, int, int, int]:
+        xs = [p[0] for p in self.points]
+        ys = [p[1] for p in self.points]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    @property
+    def area(self) -> float:
+        """多边形面积（内部单位的平方），不计方向。"""
+        pts = self.points
+        return abs(sum(pts[k - 1][0] * pts[k][1] - pts[k][0] * pts[k - 1][1] for k in range(len(pts)))) / 2
+
+
 @dataclass
 class GerberLayer:
     name: str
@@ -40,6 +60,7 @@ class GerberLayer:
     units: str = ""  # "inch" 或 "mm"
     flashes: list[Flash] = field(default_factory=list)  # 只含暗极性（LPD）的闪光
     clear_flashes: int = 0  # 亮极性（LPC）的闪光个数，它们是挖空而不是焊盘
+    regions: list[Contour] = field(default_factory=list)  # G36/G37 区域的各条轮廓
     draws: int = 0  # D01 次数（直线、圆弧、区域边界）
     bbox: tuple[int, int, int, int] | None = None  # 线条中心线、圆弧、闪光中心的外接矩形，不含线宽
     warnings: list[str] = field(default_factory=list)
@@ -63,6 +84,28 @@ def parse_gerber(text: str, name: str = "") -> GerberLayer:
     interpolation = "G01"
     multi_quadrant = False
     dark = True
+    in_region = False
+    contour: list[tuple[float, float]] = []
+
+    def close_contour() -> None:
+        if len(contour) >= 3:
+            layer.regions.append(Contour(tuple((round(x_), round(y_)) for x_, y_ in contour), dark))
+        contour.clear()
+
+    def arc_points(x0: int, y0: int, x1: int, y1: int, i: int, j: int) -> list[tuple[float, float]]:
+        """圆弧展开成折线（不含起点），每段不超过 2°。"""
+        cx, cy = x0 + i, y0 + j
+        r = math.hypot(i, j)
+        a0 = math.atan2(y0 - cy, x0 - cx)
+        a1 = math.atan2(y1 - cy, x1 - cx)
+        ccw = interpolation == "G03"
+        sweep = (a1 - a0) % (2 * math.pi) if ccw else (a0 - a1) % (2 * math.pi)
+        if sweep == 0:
+            sweep = 2 * math.pi
+        n = max(1, math.ceil(sweep / math.radians(2)))
+        step = sweep / n if ccw else -sweep / n
+        pts = [(cx + r * math.cos(a0 + step * k), cy + r * math.sin(a0 + step * k)) for k in range(1, n)]
+        return pts + [(x1, y1)]
     x = y = 0
     last_op = None
     xmin = ymin = math.inf
@@ -123,10 +166,19 @@ def parse_gerber(text: str, name: str = "") -> GerberLayer:
             if interpolation == "G01":
                 grow(x, y)
                 grow(nx, ny)
+                segment = [(nx, ny)]
             else:
                 grow(x, y)
-                arc(x, y, nx, ny, number(coords.get("I", "0")), number(coords.get("J", "0")))
+                i_, j_ = number(coords.get("I", "0")), number(coords.get("J", "0"))
+                arc(x, y, nx, ny, i_, j_)
+                segment = arc_points(x, y, nx, ny, i_, j_) if multi_quadrant else [(nx, ny)]
+            if in_region:
+                if not contour:
+                    contour.append((x, y))
+                contour.extend(segment)
             layer.draws += 1
+        elif op == "D02" and in_region:
+            close_contour()  # 区域里的 D02 开始一条新轮廓
         elif op == "D03":
             if current_aperture is None:
                 raise GerberError(f"{name}：闪光前没有选中孔径")
@@ -200,7 +252,13 @@ def parse_gerber(text: str, name: str = "") -> GerberLayer:
                 to_units, layer.units = from_mm, "mm"
             elif code == 91:
                 raise GerberError(f"{name}：不支持增量坐标（G91）")
-            elif code not in (36, 37, 54, 55, 90):
+            elif code == 36:
+                in_region = True
+                contour.clear()
+            elif code == 37:
+                close_contour()
+                in_region = False
+            elif code not in (54, 55, 90):
                 layer.warnings.append(f"{name}：忽略了指令 G{code:02d}")
         if not word:
             continue

@@ -250,6 +250,40 @@ def wide_strings(entries: list[tuple[int, str]]) -> bytes:
     return out
 
 
+def region_record(outline, *, layer: int = 1, net: int = 0xFFFF, polygon: int = 0xFFFF, component: int = 0xFFFF,
+                  holes=(), keepout: bool = False, kind: int = 0, shape_based: bool = True) -> bytes:
+    """区域记录。outline 的元素是 (x, y)，或带圆弧的 (x, y, arc, cx, cy, radius, start, end)。
+    shape_based 为真时按 ShapeBasedRegions6 写（37 字节一个顶点，末尾重复第一个），否则按 Regions6 写（双精度）。
+    """
+    props = (f"|V7_LAYER=TOP|NAME= |KIND={kind}|SUBPOLYINDEX=-1|UNIONINDEX=0|ARCRESOLUTION=0.5mil"
+             f"|ISSHAPEBASED={'TRUE' if shape_based else 'FALSE'}|CAVITYHEIGHT=0mil\0").encode("ascii")
+    head = bytearray(18)
+    head[0], head[1], head[2] = layer, 0x0C, 0x02 if keepout else 0
+    struct.pack_into("<3H", head, 3, net, polygon, component)
+    head[9:13] = b"\xff" * 4
+    struct.pack_into("<H", head, 14, len(holes))
+    # 统一成 (arc, x, y, cx, cy, radius, start, end)，与记录里的字段顺序一致
+    vertices = [(v[2], v[0], v[1], *v[3:]) if len(v) == 8 else (False, v[0], v[1], 0, 0, 0, 0.0, 0.0) for v in outline]
+    body = bytes(head) + u32(len(props)) + props + u32(len(vertices))
+    if shape_based:
+        for arc, x, y, cx, cy, r, start, end in vertices + vertices[:1]:
+            body += struct.pack("<B5i2d", int(arc), x, y, cx, cy, r, start, end)
+    else:
+        body += b"".join(struct.pack("<2d", v[1], v[2]) for v in vertices)
+    for hole in holes:
+        body += u32(len(hole)) + b"".join(struct.pack("<2d", x, y) for x, y in hole)
+    return binary_record(0x0B, body)
+
+
+def fill_record(*, layer: int, x1: int, y1: int, x2: int, y2: int, rotation: float = 0.0, net: int = 0xFFFF, component: int = 0xFFFF) -> bytes:
+    s = bytearray(50)
+    s[0] = layer
+    struct.pack_into("<3H", s, 3, net, 0xFFFF, component)
+    struct.pack_into("<4i", s, 13, x1, y1, x2, y2)
+    struct.pack_into("<d", s, 29, rotation)
+    return binary_record(0x06, bytes(s))
+
+
 def storage(name: str, records: list[bytes]) -> dict[str, bytes]:
     return {f"{name}/Header": u32(len(records)), f"{name}/Data": b"".join(records)}
 
@@ -401,8 +435,10 @@ def excellon_text(holes, offset=(0, 0), zeros: str = "LZ", digits: tuple[int, in
     return "\n".join(lines) + "\n"
 
 
-def gerber_text(flashes=(), path=(), offset=(0, 0), file_function: str = "") -> str:
-    """RS-274X / X2：英寸，2.5 格式。flashes 为 (x, y, 孔径定义)，path 为一条连续折线（例如板框）。"""
+def gerber_text(flashes=(), path=(), offset=(0, 0), file_function: str = "", regions=()) -> str:
+    """RS-274X / X2：英寸，2.5 格式。flashes 为 (x, y, 孔径定义)，path 为一条连续折线（例如板框），
+    regions 为 (顶点列表, 是否暗极性) 的 G36/G37 区域。
+    """
 
     def xy(x: int, y: int) -> str:
         return f"X{round((x - offset[0]) / INCH * 1e5)}Y{round((y - offset[1]) / INCH * 1e5)}"
@@ -418,5 +454,10 @@ def gerber_text(flashes=(), path=(), offset=(0, 0), file_function: str = "") -> 
         lines.append("D11*")
         lines.append(xy(*path[0]) + "D02*")
         lines += [xy(x, y) + "D01*" for x, y in path[1:]]
+    for points, dark in regions:
+        lines += ["%LPD*%" if dark else "%LPC*%", "G36*", xy(*points[0]) + "D02*"]
+        lines += [xy(x, y) + "D01*" for x, y in points[1:]] + [xy(*points[0]) + "D01*", "G37*"]
+    if regions:
+        lines.append("%LPD*%")
     lines.append("M02*")
     return "\n".join(lines) + "\n"

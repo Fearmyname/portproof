@@ -27,10 +27,13 @@ from .ir import (
     Board,
     Component,
     DiffPair,
+    Fill,
     Layer,
     Net,
     ObjectClass,
     Pad,
+    Polygon,
+    Region,
     Rule,
     StorageInfo,
     Text,
@@ -40,6 +43,7 @@ from .ir import (
     default_layer_name,
     is_copper,
     is_plane,
+    layer_from_v7,
 )
 
 __all__ = [
@@ -401,6 +405,80 @@ def _layer_stack(board: Props, codepage: str, warnings: list[str]) -> list[Layer
         layer_id = next_id
 
 
+def _name_text(value: str) -> str:
+    """铺铜的 NAME 按逗号分隔的字符码存放，例如 71,78,68 即 GND。"""
+    if re.fullmatch(r"\d+(,\d+)+", value):
+        decoded = _codepoints(value.encode("ascii"))
+        if decoded is not None:
+            return decoded
+    return value
+
+
+def _polygon(index: int, props: Props, cp: str, n_nets: int, warnings: list[str]) -> Polygon:
+    net = props.int("NET", -1)
+    if net >= n_nets:
+        warnings.append(f"Polygons6 第 {index + 1} 条：网络索引 {net} 越界（共 {n_nets} 个）")
+    keys = ("POLYGONTYPE", "POUROVER", "REMOVEDEAD", "GRIDSIZE", "TRACKWIDTH", "MINPRIMLENGTH", "USEOCTAGONS",
+            "REMOVEISLANDSBYAREA", "AREATHRESHOLD", "REMOVENECKS", "NECKWIDTHTHRESHOLD", "ARCRESOLUTION", "SHELVED")
+    return Polygon(
+        index=index,
+        name=_name_text(props.text("NAME", cp)),
+        layer=layer_from_v7(props.text("LAYER", cp)),
+        net=net if 0 <= net < n_nets else None,
+        hatch=props.text("HATCHSTYLE", cp),
+        pour_index=props.int("POURINDEX", 0),
+        outline=tuple(_outline(props)),
+        settings={k: props.text(k, cp) for k in keys if k in props},
+    )
+
+
+def _region(index: int, s: bytes, cp: str, n_nets: int, n_comps: int, n_polys: int) -> Region:
+    """ShapeBasedRegions6 的一条记录：
+    0 层，2 标志（0x02 为禁止布线），3 网络，5 所属铺铜，7 器件，14 孔洞数 u16，
+    18 属性文本长度，之后是属性文本、顶点数 n、n+1 个顶点（每个 37 字节，最后一个重复第一个），
+    再往后是各个孔洞：[u32 点数][点数 × (f64 x, f64 y)]。
+    """
+    where = f"ShapeBasedRegions6 第 {index + 1} 条"
+    _need(s, 22, where)
+    plen = _u32(s, 18)
+    props = Props(s[22 : 22 + plen])
+    pos = 22 + plen
+    _need(s, pos + 4, where)
+    n = _u32(s, pos)
+    pos += 4
+    _need(s, pos + 37 * (n + 1), where)
+    outline = []
+    for _ in range(n + 1):
+        arc, x, y, cx, cy, radius = struct.unpack_from("<B5i", s, pos)
+        start, end = struct.unpack_from("<2d", s, pos + 21)
+        outline.append(Vertex(x, y, bool(arc), cx, cy, radius, start, end))
+        pos += 37
+    if len(outline) > 1 and (outline[-1].x, outline[-1].y) == (outline[0].x, outline[0].y):
+        outline.pop()  # 去掉重复的闭合点
+    holes = []
+    for _ in range(struct.unpack_from("<H", s, 14)[0]):
+        _need(s, pos + 4, where)
+        m = _u32(s, pos)
+        pos += 4
+        _need(s, pos + 16 * m, where)
+        holes.append(tuple((round(hx), round(hy)) for hx, hy in struct.iter_unpack("<2d", s[pos : pos + 16 * m])))
+        pos += 16 * m
+    if pos != len(s):
+        raise PcbDocError(f"{where}：顶点和孔洞之后还剩 {len(s) - pos} 字节")
+    return Region(
+        index=index,
+        layer=s[0],
+        net=_index(struct.unpack_from("<H", s, 3)[0], n_nets, "网络", where),
+        polygon=_index(struct.unpack_from("<H", s, 5)[0], n_polys, "铺铜", where),
+        component=_index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where),
+        keepout=bool(s[2] & 0x02),
+        kind=props.int("KIND", 0),
+        outline=tuple(outline),
+        holes=tuple(holes),
+        name=props.text("NAME", cp).strip(),
+    )
+
+
 def _outline(board: Props) -> list[Vertex]:
     vertices, i = [], 0
     while f"VX{i}" in board and f"VY{i}" in board:
@@ -673,6 +751,23 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
             )
         )
 
+    polygons = [_polygon(i, Props(r), cp, n_nets, warnings) for i, r in enumerate(records.get("Polygons6", []))]
+    fills = []
+    for i, (s,) in enumerate(records.get("Fills6", [])):
+        where = f"Fills6 第 {i + 1} 条"
+        _need(s, 37, where)
+        x1, y1, x2, y2 = struct.unpack_from("<4i", s, 13)
+        fills.append(
+            Fill(i, s[0], _index(struct.unpack_from("<H", s, 3)[0], n_nets, "网络", where),
+                 _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where), x1, y1, x2, y2,
+                 struct.unpack_from("<d", s, 29)[0])
+        )
+    regions = [
+        _region(i, s, cp, n_nets, n_comps, len(polygons))
+        for i, (s,) in enumerate(records.get("ShapeBasedRegions6", []))
+    ]
+    if "Regions6" in records and len(records["Regions6"]) != len(regions):
+        warnings.append(f"Regions6 有 {len(records['Regions6'])} 条，ShapeBasedRegions6 有 {len(regions)} 条，两者应当一一对应")
     rules = [_rule(Props(r), cp) for r in records.get("Rules6", [])]
     classes = [_object_class(Props(r), cp) for r in records.get("Classes6", [])]
     net_index = {n.name: n.index for n in nets}
@@ -705,4 +800,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         rules=rules,
         classes=classes,
         diff_pairs=diff_pairs,
+        fills=fills,
+        regions=regions,
+        polygons=polygons,
     )

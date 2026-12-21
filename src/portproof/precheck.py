@@ -23,13 +23,14 @@ from pathlib import Path
 
 from .excellon import DrillFile, ExcellonError, is_excellon, parse_excellon
 from .gerber import ApertureShape, GerberError, GerberLayer, aperture_shape, is_gerber, parse_gerber
-from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, from_mm, mm
+from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, flatten, from_mm, mm, polygon_area
 
 __all__ = ["Check", "PrecheckError", "PrecheckReport", "Sources", "load_sources", "precheck"]
 
 POSITION_TOLERANCE = from_mm(0.01)  # 与验收标准 T5 的孔位容差相同
 DIAMETER_TOLERANCE = from_mm(0.005)  # 吸收钻孔文件里直径的舍入，例如 0.3 mm 写成 0.01181 英寸
 SHAPE_TOLERANCE = from_mm(0.005)  # 焊盘外形与 Gerber 孔径的尺寸容差
+AREA_TOLERANCE = 0.005  # 铜皮区域的相对面积容差：两边的圆弧都按折线展开，略有出入
 OUTLINE_TOLERANCE = from_mm(0.02)
 MAX_EXAMPLES = 10
 MAX_MEMBER_SIZE = 64 << 20  # 压缩包里单个文件的上限，防止解压炸弹
@@ -514,6 +515,154 @@ def _check_pads(board: Board, layer: GerberLayer | None, side: int, offset) -> C
     return Check(key, title, "fail", summary, details, examples)
 
 
+Box = tuple[float, float, float, float]
+
+
+def _box(points) -> Box:
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _box_distance(a: Box, b: Box) -> float:
+    return max(abs(a[k] - b[k]) for k in range(4))
+
+
+def _box_inside(inner: Box, outer: Box, tol: float = OUTLINE_TOLERANCE) -> bool:
+    return inner[0] >= outer[0] - tol and inner[1] >= outer[1] - tol and inner[2] <= outer[2] + tol and inner[3] <= outer[3] + tol
+
+
+def _area_close(a: float, b: float) -> bool:
+    return abs(a - b) <= AREA_TOLERANCE * max(a, b, 1.0)
+
+
+def _box_text(box: Box) -> str:
+    return f"{_xy(box[0], box[1])}–{_xy(box[2], box[3])}"
+
+
+def _fill_box(fill, dx: int, dy: int) -> Box:
+    """填充的外接矩形：两个对角点围成的矩形绕中心旋转。"""
+    cx, cy = (fill.x1 + fill.x2) / 2, (fill.y1 + fill.y2) / 2
+    a = math.radians(fill.rotation)
+    corners = [
+        (cx + (x - cx) * math.cos(a) - (y - cy) * math.sin(a) - dx, cy + (x - cx) * math.sin(a) + (y - cy) * math.cos(a) - dy)
+        for x in (fill.x1, fill.x2)
+        for y in (fill.y1, fill.y2)
+    ]
+    return _box(corners)
+
+
+def _check_copper(board: Board, sources: Sources, offset) -> Check:
+    """铜皮区域与 Gerber 的区域轮廓（G36/G37）比对。
+
+    Altium 输出时会把相互接触或重叠的同层铜皮合成一个轮廓，所以除了一对一配对，还承认两种情况：
+    一个轮廓正好是几块铜皮外接矩形的并（合并），以及一块铜皮完全落在某个轮廓里（覆盖）。
+    孔洞与亮极性的区域逐个配对；被合并或覆盖的铜皮，它的孔洞可以没有对应。
+    """
+    sides = [(side, layer) for side, layer in ((TOP_LAYER, sources.top), (BOTTOM_LAYER, sources.bottom)) if layer]
+    if not sides:
+        return Check("copper", "铜皮区域", "skip", "没有顶层或底层铜皮 Gerber")
+    if offset is None:
+        return Check("copper", "铜皮区域", "skip", "没有求出 Gerber 的坐标平移量")
+    dx, dy = offset
+    totals = Counter()
+    missing, extra, holes_extra, holes_missing = [], [], [], []
+    for side, layer in sides:
+        name = "顶层" if side == TOP_LAYER else "底层"
+        shapes = []
+        for region in board.regions:
+            if region.layer != side or region.keepout or region.kind != 0:
+                continue
+            points = [(x - dx, y - dy) for x, y in flatten(region.outline)]
+            shapes.append((region, _box(points), polygon_area(points)))
+        dark = [c for c in layer.regions if c.dark]
+        clear = [c for c in layer.regions if not c.dark]
+        used: set[int] = set()
+        matched: set[int] = set()
+        for k, (_, box, area) in enumerate(shapes):
+            best = None
+            for j, contour in enumerate(dark):
+                if j in used or not _area_close(area, contour.area):
+                    continue
+                d = _box_distance(box, contour.bbox)
+                if d <= OUTLINE_TOLERANCE and (best is None or d < best[0]):
+                    best = (d, j)
+            if best is not None:
+                used.add(best[1])
+                matched.add(k)
+        rest = [k for k in range(len(shapes)) if k not in matched]
+        merged: set[int] = set()
+        for j, contour in enumerate(dark):
+            if j in used:
+                continue
+            inside = [k for k in rest if k not in merged and _box_inside(shapes[k][1], contour.bbox)]
+            if len(inside) >= 2:
+                union = _box([pt for k in inside for pt in (shapes[k][1][:2], shapes[k][1][2:])])
+                if _box_distance(union, contour.bbox) <= OUTLINE_TOLERANCE:
+                    used.add(j)
+                    merged.update(inside)
+                    totals["merged_contours"] += 1
+        covered = {k for k in rest if k not in merged and any(_box_inside(shapes[k][1], c.bbox) for c in dark)}
+        fills = [_fill_box(f, dx, dy) for f in board.fills if f.layer == side]
+        for j, contour in enumerate(dark):
+            if j not in used and any(_box_distance(box, contour.bbox) <= OUTLINE_TOLERANCE for box in fills):
+                used.add(j)
+                totals["fill_contours"] += 1
+        missing += [f"{name}铜皮 {_box_text(shapes[k][1])}：Gerber 里没有对应的区域"
+                    for k in rest if k not in merged and k not in covered]
+        extra += [f"{name} Gerber 区域 {_box_text(c.bbox)}：PcbDoc 里没有对应的铜皮" for j, c in enumerate(dark) if j not in used]
+        # 孔洞
+        hole_shapes = []
+        for k, (region, _, _) in enumerate(shapes):
+            for hole in region.holes:
+                points = [(x - dx, y - dy) for x, y in hole]
+                hole_shapes.append((k, _box(points), polygon_area(points)))
+        used_clear: set[int] = set()
+        for k, box, area in hole_shapes:
+            best = None
+            for j, contour in enumerate(clear):
+                if j in used_clear or not _area_close(area, contour.area):
+                    continue
+                d = _box_distance(box, contour.bbox)
+                if d <= OUTLINE_TOLERANCE and (best is None or d < best[0]):
+                    best = (d, j)
+            if best is not None:
+                used_clear.add(best[1])
+                totals["holes"] += 1
+            elif k in matched:
+                holes_missing.append(f"{name}铜皮孔洞 {_box_text(box)}：Gerber 里没有对应的挖空")
+            else:
+                totals["holes_skipped"] += 1
+        holes_extra += [f"{name} Gerber 挖空 {_box_text(c.bbox)}：PcbDoc 里没有对应的孔洞" for j, c in enumerate(clear) if j not in used_clear]
+        totals["regions"] += len(shapes)
+        totals["matched"] += len(matched)
+        totals["merged_regions"] += len(merged)
+        totals["covered"] += len(covered)
+        totals["contours"] += len(dark)
+    details = dict(totals) | {"missing": len(missing), "extra": len(extra), "hole_mismatch": len(holes_extra) + len(holes_missing)}
+    if not totals["regions"] and not totals["contours"] and not holes_extra:
+        return Check("copper", "铜皮区域", "pass", "PcbDoc 和 Gerber 的顶层、底层都没有铜皮区域", details)
+    if not (missing or extra or holes_extra or holes_missing):
+        notes = []
+        if totals["merged_regions"]:
+            notes.append(f"{totals['merged_regions']} 块被 Altium 合并成 {totals['merged_contours']} 个轮廓")
+        if totals["covered"]:
+            notes.append(f"{totals['covered']} 块落在别的铜皮里")
+        if totals["holes_skipped"]:
+            notes.append(f"这些铜皮上的 {totals['holes_skipped']} 个孔洞不单独比对")
+        summary = (f"{totals['regions']} 块铜皮和 {totals['holes']} 个孔洞与 Gerber 的区域轮廓全部对上"
+                   + (f"（其中 {'，'.join(notes)}）" if notes else ""))
+        return Check("copper", "铜皮区域", "pass", summary, details)
+    parts = [f"PcbDoc {totals['regions']} 块铜皮，Gerber {totals['contours']} 个区域轮廓"]
+    if missing:
+        parts.append(f"PcbDoc 有 {len(missing)} 块在 Gerber 里找不到")
+    if extra:
+        parts.append(f"Gerber 多出 {len(extra)} 个区域")
+    if holes_extra or holes_missing:
+        parts.append(f"孔洞对不上 {len(holes_extra) + len(holes_missing)} 个")
+    return Check("copper", "铜皮区域", "fail", "；".join(parts), details, _pick([missing, extra, holes_missing, holes_extra]))
+
+
 def outline_bbox(board: Board) -> tuple[int, int, int, int] | None:
     """板框外接矩形：顶点，加上圆弧经过的 0°、90°、180°、270° 极值点。"""
     if not board.outline:
@@ -578,5 +727,6 @@ def precheck(board: Board, sources: Sources | None) -> PrecheckReport:
     both_reliable = drills.status == "pass" and bool(side_layers) and all(pads[side].status == "pass" for side, _ in side_layers)
     if both_reliable and not same_offset(drill_offset, gerber_offset):
         warnings.append("钻孔文件与 Gerber 的坐标原点不同，各自按自己的平移量比对")
-    checks = [drills, pads[TOP_LAYER], pads[BOTTOM_LAYER], outline]
+    copper = _check_copper(board, sources, gerber_offset)
+    checks = [drills, pads[TOP_LAYER], pads[BOTTOM_LAYER], copper, outline]
     return PrecheckReport(board.path, sources.label, drill_offset, gerber_offset, checks, warnings)

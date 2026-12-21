@@ -176,6 +176,31 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同。
 
 **板框。** 顶点依次为 `VX{i}`、`VY{i}`；`KIND{i}` 非 0 时该顶点带一段圆弧，圆心 `CX{i}`、`CY{i}`，半径 `R{i}`，起止角 `SA{i}`、`EA{i}`。圆弧与相邻顶点如何连接，留到写入器阶段用原厂 Gerber 核对。
 
+## 填充、区域与铺铜
+
+**层名。** 区域和铺铜用 V7 层名表示层：TOP 为 1，MID1–MID30 为 2–31，BOTTOM 为 32，TOPOVERLAY 33，BOTTOMOVERLAY 34，TOPPASTE 35，BOTTOMPASTE 36，TOPSOLDER 37，BOTTOMSOLDER 38，PLANE1–PLANE16 为 39–54，KEEPOUT 56，MECHANICAL1–16 为 57–72，MULTILAYER 74。C1–C4 里核对过 TOP、MID1–MID4、BOTTOM、TOPOVERLAY、TOPPASTE、KEEPOUT、MECHANICAL6、MECHANICAL15。
+
+**Fills6。** 1 个子记录，50 字节：层 @0，网络 u16 @3，器件 u16 @7，两个对角点 i32 @13、@17、@21、@25，旋转角 f64 @29。C3 顶层的填充在 Gerber 里是画线画出来的，没有逐个核对。
+
+**ShapeBasedRegions6 与 Regions6。** 两者条数相同、一一对应，是同一批区域的两种存法：前者的顶点带圆弧，是精确几何；后者把顶点存成双精度、没有圆弧。读取器用前者。子记录的布局：
+
+| 偏移 | 类型 | 含义 |
+|---|---|---|
+| 0 | u8 | 层编号 |
+| 2 | u8 | 标志，0x02 为禁止布线区域（这类区域不输出到制造文件，属性里另有 KEEPOUTRESTRICTIONS） |
+| 3、5、7 | u16 | 网络、所属铺铜、器件；铺铜灌出的铜皮，网络记在所属铺铜上 |
+| 14 | u16 | 孔洞数 |
+| 18 | u32 | 属性文本长度，之后是属性文本（V7_LAYER、NAME、KIND 等） |
+| 属性之后 | u32 | 顶点数 n |
+| 其后 | — | ShapeBasedRegions6：n + 1 个顶点，每个 37 字节，最后一个重复第一个；Regions6：n 个 (f64 x, f64 y) |
+| 其后 | — | 各个孔洞：[u32 点数][点数 × (f64 x, f64 y)]，两种存法完全相同 |
+
+37 字节的顶点依次是：是否圆弧 u8，x、y、圆心 x、圆心 y、半径各一个 i32，起始角、终止角各一个 f64。圆弧顶点表示从它到下一个顶点是一段圆弧，覆盖起始角到终止角（逆时针）这一段。C1–C4 的全部区域按这个布局恰好读到最后一个字节。
+
+用原厂 Gerber 的区域（G36/G37）核对过：C1–C3 顶层、底层共 106 块铜皮和 257 个孔洞，外接矩形和面积都对得上，面积偏差不超过 0.1%。Altium 输出时会把相互接触或重叠的同层铜皮合成一个轮廓（C2、C3 各有一处），孔洞输出为亮极性的区域。
+
+**Polygons6。** 铺铜的定义，属性记录：LAYER（V7 层名）、NET（网络序号）、NAME（按逗号分隔的字符码存放，例如 71,78,68 即 GND）、HATCHSTYLE、POURINDEX，外框顶点的键与 Board6 的板框相同（KIND、VX、VY、CX、CY、R、SA、EA）。C1–C4 共 159 块灌出来的铜皮都落在所属铺铜的外框里，层也一致。
+
 ## 规则、类别与差分对
 
 **Rules6。** 每条规则是一条属性记录（记录前有 2 个字节）。公共字段有 NAME、RULEKIND（规则类别，如 Clearance、Width、RoutingVias、DiffPairsRouting）、ENABLED、PRIORITY、SCOPE1EXPRESSION 和 SCOPE2EXPRESSION（作用范围，如 `All`、`InNetClass('Power_Nets')`）。其余字段是各类别自己的参数，值带单位，例如 Width 的 MINLIMIT、MAXLIMIT、PREFEREDWIDTH（Altium 原文就是这个拼写），Clearance 的 GAP。
@@ -188,7 +213,7 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同。
 
 ## 尚未核对
 
-- Fills6、Regions6、ShapeBasedRegions6、BoardRegions、ComponentBodies6、ShapeBasedComponentBodies6 的字段；
+- BoardRegions、ComponentBodies6、ShapeBasedComponentBodies6 的字段；区域属性 KIND 除 0 以外的取值；
 - Polygons6 的属性含义，以及 Rules6 各类别参数的完整含义；
 - Pads6 的子记录 2–4，以及子记录 6 里 596 字节之后的部分（全叠层焊盘的各层尺寸）；
 - Dimensions6、Texts（无 6 后缀）等其他存储区。

@@ -187,6 +187,11 @@ def render_summary(board: Board, path: Path, case: Case | None, problems: list[s
         _row("网表", f"{pins['total']} 个引脚（位号.焊盘号），未连网络 {pins['unconnected']}，网络冲突 {pins['conflicts']}")
     )
     lines += _pad_row(s)
+    pours = s["pours"]
+    if pours["polygons"] or pours["other_regions"] or pours["fills"]:
+        keepout = f"（其中禁止布线 {pours['keepout_regions']} 块）" if pours["keepout_regions"] else ""
+        lines.append(_row("铺铜", f"{pours['polygons']} 个，灌出铜皮 {pours['poured_regions']} 块；"
+                                 f"另有区域 {pours['other_regions']} 块{keepout}、填充 {pours['fills']} 个"))
     lines += _design_rows(board)
     lines.append(
         _row(

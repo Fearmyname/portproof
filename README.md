@@ -4,7 +4,7 @@
 
 #嘉立创EDA AI生态热身赛 · 工具生态赛道 · MIT 协议
 
-> **当前进度：第 1 周（W1，2026-12-18 起）。** 读取器和测试工程管理已经可用；转换、校验和证书还在开发中。各项进度见[目标验收表](#目标验收表)。
+> **当前进度：第 1 周（W1，2026-12-18 起）。** 读取器、测试工程管理和源一致性预检已经可用；转换、校验和证书还在开发中。各项进度见[目标验收表](#目标验收表)。
 
 ## 为什么做
 
@@ -39,8 +39,9 @@
 
 ```bash
 python -m pip install -e .
-portproof fetch        # 下载核心测试工程 C1–C4（约 31 MB），逐个校验 git blob SHA-1
+portproof fetch        # 下载核心测试工程 C1–C4（约 30 MB），逐个校验 git blob SHA-1
 portproof inspect C3   # 读取 PcbDoc，报告叠层、规模、网表与文本编码
+portproof precheck C3  # 源一致性预检：原厂 Gerber、钻孔文件与 PcbDoc 是否同一版本
 ```
 
 `portproof inspect C3` 的实际输出：
@@ -68,9 +69,10 @@ portproof inspect 某块板.PcbDoc --json   # 输出 JSON 摘要
 portproof inspect C4 --netlist           # 焊盘级网表：位号、焊盘号、网络
 portproof cases                          # 列出测试工程和下载状态
 portproof fetch --all                    # 连同扩展用例 S1、S2 一起下载（另需约 80 MB）
+portproof precheck 某块板.PcbDoc --gerber 制造文件目录或.zip   # 对任意工程做源一致性预检
 ```
 
-`inspect` 的退出码：0 表示正常；1 表示读取结果与 tests/cases.toml 里的预期不一致；2 表示文件损坏或无法读取。
+`inspect` 的退出码：0 表示正常；1 表示读取结果与 tests/cases.toml 里的预期不一致；2 表示文件损坏或无法读取。`precheck` 的退出码：0 表示一致或无从比较（跳过），1 表示不一致，2 表示文件无法读取。
 
 ### 运行测试
 
@@ -79,10 +81,34 @@ python -m pip install pytest
 python -m pytest
 ```
 
-- `tests/test_cases.py`：在 C1–C4 四个真实工程上，核对读取结果与清单里的预期值、各存储区条数与 Header 声明值、网表自洽性和文本来源。没下载的用例会跳过，并提示先运行 `portproof fetch`。
-- 其余测试用合成数据，覆盖损坏的 CFB 文件、越界索引、截断记录、代码页判定、下载校验与断线重试。
+- `tests/test_cases.py`：在 C1–C4 四个真实工程上，核对读取结果与清单里的预期值、各存储区条数与 Header 声明值、网表自洽性、文本来源，以及源一致性预检的结论。没下载的用例会跳过，并提示先运行 `portproof fetch`。
+- 其余测试用合成数据，覆盖损坏的 CFB 文件、越界索引、截断记录、代码页判定、Excellon 与 Gerber 解析、预检的平移与配对、下载校验与断线重试。
 
 GitHub Actions 在 Linux、macOS、Windows 上用 Python 3.11 和 3.13 跑全部测试，见 [.github/workflows/ci.yml](.github/workflows/ci.yml)。
+
+## 源一致性预检
+
+真值 B 要拿原厂 Gerber 和钻孔文件当比对基准，前提是它们与 PcbDoc 是同一版本。`portproof precheck` 核对三样东西：
+
+- **钻孔：** 每个过孔、通孔焊盘的位置、孔径和是否金属化，与钻孔文件里的孔逐个配对；
+- **焊盘：** 顶层、底层每个焊盘和过孔的位置，与铜层 Gerber 里的闪光逐个配对；
+- **板框：** 板框的外接矩形，与轮廓层（X2 的 Profile，或 GKO、GM 机械层）比较。
+
+制造文件的坐标原点通常和 PcbDoc 不同。预检先用投票法求出平移量，再按位置配对，位置容差 0.01 mm，与验收标准 T5 相同。报告里的坐标都换算到制造文件的坐标系，可以直接在 Gerber 查看器里对照。
+
+W1 对 4 个核心用例的预检结果：
+
+| 用例 | 结论 | 钻孔 | 顶层 / 底层焊盘和过孔 | 板框 |
+|---|---|---|---|---|
+| C1 | 一致 | 47 个全部对上 | 172 / 47 个全部对上 | 30.10 × 52.58 mm（GM1 层） |
+| C2 | 一致 | 68 个全部对上 | 127 / 68 个全部对上 | 75.00 × 40.00 mm（GM1 层） |
+| C3 | 一致 | 1382 个全部对上，含 16 个槽孔 | 1833 / 1594 个全部对上 | 100.00 × 50.00 mm（Profile） |
+| C4 | 跳过 | 仓库里没有 Gerber 和钻孔文件 | — | — |
+
+锁定测试工程时，预检就发现了两处版本不一致：
+
+- **C1：** 上游最新提交的 PcbDoc 在 Gerber 生成之后又改过。开关 SW1、接插件 P3 和 10 个过孔的位置变了，47 个孔只对上 35 个。往前翻历史，2020-08-08 添加 Gerber 的那次提交与原厂文件完全一致，清单改为固定在这次提交。
+- **C2：** 原定的 24V Multiphase Buck Rev 2，文件夹里的 Gerber 是从 Rev 1 复制来的，与 Rev 2 的 PcbDoc 只对上 3 个孔。Rev 1 的各个提交版本也都有 1 个过孔差 15 mil（0.381 mm），说明这套制造文件出自一个没有提交过的中间版本。按立项书的预案，换成同仓库的 48V-5V Buck Rev1：它有两层负片内电层，为嘉立创下单准备的 JLC 输出与 PcbDoc 完全一致。
 
 ## 目标验收表
 
@@ -99,14 +125,15 @@ GitHub Actions 在 Linux、macOS、Windows 上用 Python 3.11 和 3.13 跑全部
 | T5 | 钻孔等价 | 孔位偏差不超过 0.01 mm，孔径完全一致，PTH/NPTH 分类一致，匹配率 100% | C1–C3 | 未开始 |
 | T6 | 规则、网络类、差分对迁移 | 线宽、间距、过孔规则和网络类全部迁移，C3 的差分对全部在嘉立创EDA 中建好。每条 DRC 违规都有归因，其中“转换缺陷”类为 0 | C1–C3 | 未开始 |
 | T7 | 中文无损 | C4 的中文丝印和中文器件描述逐字一致：没有乱码，没有被替换成下划线 | C4 | 进行中 |
-| T8 | 等价证书 | 每次转换都输出 HTML + JSON 证书。证书包含源一致性预检、逐层差异图，差异定位到源图元 ID 并做三类归因，最后给出总结论。JSON 带版本化 schema | C1–C4 | 未开始 |
+| T8 | 等价证书 | 每次转换都输出 HTML + JSON 证书。证书包含源一致性预检、逐层差异图，差异定位到源图元 ID 并做三类归因，最后给出总结论。JSON 带版本化 schema | C1–C4 | 进行中 |
 | T9 | CLI 与 MCP 接口 | 提供 convert、verify、report 三个命令，以及同名 MCP 工具。在 2 家不同厂商模型驱动的 Agent 客户端里跑通“转换 → 验证 → 读证书” | C1 | 未开始 |
 | T10 | 性能 | C3（6 层，1354 个过孔）从转换到出证书不超过 5 分钟，在普通笔记本上测 | C3 | 未开始 |
 
-进行中的两项：
+进行中的三项：
 
 - **T1：** 读取器已能解析 C1–C4：15 项计数全部与清单预期一致，19 类存储区的解析条数全部与文件里的 Header 声明值一致。CI 已在 Windows、macOS、Linux 上用 Python 3.11 和 3.13 验证通过；与 KiCad 导入结果的交叉核对还没做。
 - **T7：** 读取侧已能逐字读出 C4 的中文丝印和中文器件描述（取 UTF-16 副本，不受系统代码页影响）；写入和回读核对还没做。
+- **T8：** 证书的第一部分“源一致性预检”已完成（`portproof precheck`），C1–C3 全部一致；逐层差异图、差异归因和 HTML/JSON 证书还没做。
 
 **扩展目标（不计入验收）**
 
@@ -123,24 +150,23 @@ GitHub Actions 在 Linux、macOS、Windows 上用 Python 3.11 和 3.13 跑全部
 
 | 用例 | 工程（固定 commit） | 协议 | 铜层 | 规模 | 原厂制造文件 | 重点验证 |
 |---|---|---|---|---|---|---|
-| C1 | [qfsae/pcb · Debugger](https://github.com/qfsae/pcb/tree/5ab9b30c747ebd20fe6e3dd880ba6c6d596ce8dd/Debugger) | MIT | 2 | 39 器件，139 焊盘，27 网络，35 过孔 | Gerber | 最小端到端闭环 |
-| C2 | [MarsRoverHardware · 24V Multiphase Buck Rev 2](https://github.com/uwrobotics/MarsRoverHardware/tree/602b52c1fb2bbb91b9ad74089614d83a8d2abd92/Projects/24V%20Multiphase%20Buck/Rev%202) | CC-BY-SA-4.0 | 4，其中 1 层负片内电层 | 82 器件，185 焊盘，31 网络，154 过孔 | Gerber | 负片内电层，大电流铺铜 |
+| C1 | [qfsae/pcb · Debugger](https://github.com/qfsae/pcb/tree/d581fe93e311bdbce22a9f4374a71e387f2c6068/Debugger) | MIT | 2 | 41 器件，143 焊盘，28 网络，29 过孔 | Gerber | 最小端到端闭环 |
+| C2 | [MarsRoverHardware · 48V-5V Buck Rev1](https://github.com/uwrobotics/MarsRoverHardware/tree/602b52c1fb2bbb91b9ad74089614d83a8d2abd92/Projects/48V-5V%20Buck/Rev1) | CC-BY-SA-4.0 | 4，其中 2 层负片内电层 | 40 器件，75 焊盘，14 网络，52 过孔 | Gerber，为嘉立创下单准备的 JLC 输出 | 两层负片内电层，大电流铺铜 |
 | C3 | [USB3.2-Hub-4Port v1.0](https://github.com/Alberto0235/USB3.2-Hub-4Port/tree/d1abb037c688321e6b22450e6164d02fa21b6257) | MIT | 6，其中 3 层负片内电层 | 182 器件，691 焊盘，122 网络，1354 过孔，30 个差分对 | Gerber X2 | 差分对，阻抗规则 |
 | C4 | [RBCM S32K344 · RBCM_Core](https://github.com/Caler10/RBCM_S32K344_AUTOSAR_MBD/tree/1e08eea65743345d4d93d5d038e72f04ca6b3287/Hardware/RBCM_MultiBoard/RBCM_Core) | Apache-2.0 | 6 | 134 器件，720 焊盘，203 网络，397 过孔 | 无 Gerber，有 ODB++ | 中文丝印，GBK 编码的中文器件描述 |
 | S1 | [Precursor 主板 pvt2b](https://github.com/betrusted-io/betrusted-hardware/tree/fecea1061a07330163fad5ab834a63d52f23e575/mainboard-pvt2) | CERN-OHL-1.2 | 8，HDI | 未统计 | Gerber | L2–L7 埋孔，对应 E4 |
 | S2 | [LimeSDR-USB 1v4](https://github.com/myriadrf/LimeSDR-USB/tree/c6ea7cea27b90e94625b8e49b71ee2a10a5345bb/hardware/plug/1v4) | CC-BY-3.0 | 12 | 未统计 | Gerber，另附同版 ASCII 导出 | 与官方导入器对比，对应 E3 |
 
 - 规模由 `portproof inspect` 读出，并写进 tests/cases.toml 作为用例测试的预期值。
-- C1 的原厂 Gerber 生成于 2020-08-03，PcbDoc 在之后的提交里可能有改动，要靠源一致性预检确认。
-- C2 的 PcbDoc 叠层是 TOP、PWR（中间信号层）、GND（负片内电层）、BOT，仓库里的 Gerber 却有 GP1、GP2 两个内电层文件，可能不是同一版本。预检不通过的话，换同仓库的其他 4 层板。
+- C1 固定在 2020-08-08 添加 Gerber 的那次提交，C2 换成了 48V-5V Buck Rev1，原因见[源一致性预检](#源一致性预检)。
 - C4 的仓库没有 Gerber，但有 ODB++ 输出，W2 评估能否作为真值 B。
 
 ## 读取器实测记录
 
-读取器只用 Python 标准库，CFB 容器解析也是自己实现的。在 C1–C4（文件格式版本分别为 Release 20.0、20.0、24.4、23.6）上核对时有这些发现：
+读取器只用 Python 标准库，CFB 容器解析也是自己实现的。在 C1–C4（文件格式版本分别为 Release 20.0、23.6、24.4、23.6）上核对时有这些发现：
 
 - **记录条数可以交叉核对。** 每个存储区的 Header 流都声明了记录条数。读取器分帧后与之对照，C1–C4 已解析的 19 类存储区全部一致；不一致时写进警告，不会静默跳过。
-- **8 位文本副本会丢字符。** 器件描述等字段同时存有 8 位副本和 Unicode 副本。C1 的 `100Ω ±1%` 在 8 位副本里是 `100O ±1%`，Ω 变成了 O；这样有损的副本在 C1 有 14 条文字和 2 处属性，C2 有 20 条文字和 20 处属性，C3 有 50 处属性。读取器一律取 Unicode 副本：文字取 WideStrings6 里的 UTF-16，属性取 `UNICODE__` 字段。
+- **8 位文本副本会丢字符。** 器件描述等字段同时存有 8 位副本和 Unicode 副本。C1 的 `100Ω ±1%` 在 8 位副本里是 `100O ±1%`，Ω 变成了 O；这样有损的副本在 C1 有 14 条文字和 2 处属性，C2 有 6 条文字和 6 处属性，C3 有 50 处属性。读取器一律取 Unicode 副本：文字取 WideStrings6 里的 UTF-16，属性取 `UNICODE__` 字段。
 - **代码页靠对照判定。** 8 位副本的代码页随保存者的系统而变：C4 是 GBK，C1、C3 是 cp1252。读取器把同一字符串的两份副本逐条对照，选能逐字还原最多的代码页，不依赖本机的系统设置。
 - **内电层边界线有专门的标记。** 走线、圆弧的铺铜索引为 0xFFFE 时，表示负片内电层的边界线，沿板框围成一圈（C2、C3），不能当作越界索引。
 
@@ -191,11 +217,14 @@ src/portproof/
   cfb.py        CFB 复合文档读取（按 MS-CFB 规范，标准库实现）
   pcbdoc.py     PcbDoc 读取器：分帧、字段解析、编码判定
   ir.py         中间表示：叠层、网络、器件、焊盘、过孔、走线、圆弧、文字
+  excellon.py   Excellon 钻孔文件读取
+  gerber.py     Gerber（RS-274X、X2）读取：闪光位置、外接矩形、文件属性
+  precheck.py   源一致性预检：钻孔、焊盘、板框与 PcbDoc 逐个配对
   cases.py      测试工程清单、下载与校验
-  cli.py        命令行：cases、fetch、inspect
+  cli.py        命令行：cases、fetch、inspect、precheck
 tests/
   cases.toml    测试工程清单：固定 commit、git blob SHA-1、预期值
-  synthetic.py  合成测试数据：最小 CFB 文件与 PcbDoc 记录
+  synthetic.py  合成测试数据：最小 CFB 文件、PcbDoc 记录、钻孔与 Gerber 文件
   test_*.py     单元测试与用例测试
 docs/
   proposal.md       立项要点

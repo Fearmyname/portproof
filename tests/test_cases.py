@@ -9,6 +9,7 @@ from portproof.cases import check_expectations, default_data_dir, load_cases
 from portproof.cli import main
 from portproof.ir import BOTTOM_LAYER, TOP_LAYER
 from portproof.pcbdoc import FRAMING, read_pcbdoc
+from portproof.precheck import load_sources, precheck
 
 CASES = load_cases()
 CORE = [c.id for c in CASES.values() if c.role == "core"]
@@ -59,3 +60,10 @@ def test_inspect_command(case_board, capsys):
     case, _ = case_board
     assert main(["inspect", case.id]) == 0
     assert f"与 tests/cases.toml 中 {case.id} 的预期全部一致" in capsys.readouterr().out
+
+
+def test_source_precheck(case_board):
+    case, board = case_board
+    gerber = case.local_path(default_data_dir(), "gerber")
+    report = precheck(board, load_sources(gerber) if gerber.exists() else None)
+    assert report.verdict == case.expect["precheck"], [f"{c.title}：{c.summary}" for c in report.checks]

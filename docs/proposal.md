@@ -71,7 +71,8 @@
 
 ## 与立项书初稿的出入
 
-W1 实现时调整了两处，以本仓库为准：
+W1 实现时调整了三处，以本仓库为准：
 
 - 读取器不依赖 olefile，CFB 容器解析改为自己实现，只用标准库，对损坏的文件做越界和成环检查。
 - tests/cases.toml 记录的是 git blob SHA-1 而不是 SHA-256。它与 GitHub 上 `git ls-tree` 显示的对象 ID 相同，可以直接对照上游仓库核验。
+- 测试工程按源一致性预检的结果锁定：C1 固定在 2020-08-08 添加 Gerber 的提交，因为最新提交的 PcbDoc 在出 Gerber 后又改过；C2 由 24V Multiphase Buck Rev 2 换成同仓库的 48V-5V Buck Rev1，因为原定的板子找不到与 Gerber 完全一致的已提交版本。详见 README 的“源一致性预检”一节。

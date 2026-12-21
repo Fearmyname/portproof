@@ -16,6 +16,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.11", "3.13"]
+    defaults:
+      run:
+        shell: bash                 # Windows 上也用 bash：多行命令里任何一行失败都会让这一步失败
     env:
       PYTHONUTF8: "1"               # Windows 控制台也按 UTF-8 输出中文
       PORTPROOF_REQUIRE_CASES: "1"  # 测试工程缺失算失败，不跳过
@@ -41,3 +44,9 @@ jobs:
           portproof inspect C2
           portproof inspect C3
           portproof inspect C4
+      - name: 源一致性预检 C1–C4
+        run: |
+          portproof precheck C1
+          portproof precheck C2
+          portproof precheck C3
+          portproof precheck C4

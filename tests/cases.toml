@@ -7,7 +7,7 @@
 #   to    保存到 cases/<用例编号>/ 下的相对路径
 # portproof fetch 下载后重算 git blob SHA-1，不一致就丢弃，所以也可以通过镜像下载。
 #
-# [case.expect] 是用例测试（tests/test_cases.py）核对的预期值。数字由两套独立实现得出：
+# [case.expect] 是用例测试（tests/test_cases.py）核对的预期值；precheck 是源一致性预检的结论。数字由两套独立实现得出：
 # 开发时的探针脚本和本仓库的读取器；条数另与文件里每个存储区的 Header 声明值核对。
 #
 # role：core 为计入验收的核心用例，stretch 为扩展目标用例（portproof fetch --all 才下载）。
@@ -18,15 +18,15 @@ schema = 1
 id = "C1"
 title = "qfsae/pcb · Debugger"
 repo = "qfsae/pcb"
-commit = "5ab9b30c747ebd20fe6e3dd880ba6c6d596ce8dd"
+commit = "d581fe93e311bdbce22a9f4374a71e387f2c6068"
 license = "MIT"
 role = "core"
 layers = 2
 focus = "最小端到端闭环"
-note = "原厂 Gerber 生成于 2020-08-03，PcbDoc 在之后的提交里可能有改动，需源一致性预检确认"
+note = "上游最新提交的 PcbDoc 在 Gerber 生成之后又改过（开关、接插件和 10 个过孔），预检不通过；固定在 2020-08-08 添加 Gerber 的这次提交，PcbDoc 与原厂 Gerber 完全一致"
 pcbdoc = "Debugger.PcbDoc"
 files = [
-  { path = "Debugger/Debugger.PcbDoc", size = 3427328, blob = "d4cc6bded10f052cac80eabccb88986d1e600253", to = "Debugger.PcbDoc" },
+  { path = "Debugger/Debugger.PcbDoc", size = 3230208, blob = "ab143fb4d0ff45b701475450a7328f1f73630443", to = "Debugger.PcbDoc" },
   { path = "Debugger/gerbers/2020-08-03-macro.APR_LIB", size = 3186, blob = "3b28db974abea6f2853d5b4d578e9a00f47c297b", to = "gerber/2020-08-03-macro.APR_LIB" },
   { path = "Debugger/gerbers/2020-08-03.1", size = 284, blob = "22e924b5b26a5f8aba50f7b3b97eb1ad80ab7d09", to = "gerber/2020-08-03.1" },
   { path = "Debugger/gerbers/2020-08-03.DRR", size = 1431, blob = "23678c819b69a53f14223b49af5ec89c4a76cb9e", to = "gerber/2020-08-03.DRR" },
@@ -67,84 +67,95 @@ format_version = "Release 20.0"
 copper_ids = [1, 32]
 copper_names = ["Top Layer", "Bottom Layer"]
 codepage = "cp1252"
-strings = ["100Ω ±1%"]
+precheck = "pass"
+strings = ["100Ω ±1%", "贴片晶振"]
 
 [case.expect.counts]
-nets = 27
-components = 39
-pads = 139
-through_hole_pads = 12
-pins = 138
-vias = 35
-tracks = 626
-arcs = 49
-texts = 85
+nets = 28
+components = 41
+pads = 143
+through_hole_pads = 18
+pins = 142
+vias = 29
+tracks = 627
+arcs = 48
+texts = 91
 fills = 4
-regions = 18
-polygons = 6
+regions = 6
+polygons = 7
 rules = 39
 classes = 17
 differential_pairs = 1
 
 [[case]]
 id = "C2"
-title = "MarsRoverHardware · 24V Multiphase Buck Rev 2"
+title = "MarsRoverHardware · 48V-5V Buck Rev1"
 repo = "uwrobotics/MarsRoverHardware"
 commit = "602b52c1fb2bbb91b9ad74089614d83a8d2abd92"
 license = "CC-BY-SA-4.0"
 role = "core"
 layers = 4
-focus = "负片内电层，大电流铺铜"
-note = "PcbDoc 叠层是 TOP/PWR(中间信号层)/GND(内电层 2)/BOT，Gerber 却是 GP1/GP2 两个内电层，预检不通过就换同仓库的其他 4 层板"
-pcbdoc = "24V Multiphase Buck.PcbDoc"
+focus = "两层负片内电层，大电流铺铜"
+note = "原定的 24V Multiphase Buck Rev 2 预检不通过：它目录里的 Gerber 是从 Rev 1 复制来的，与 Rev 2 的 PcbDoc 只对上 3 个孔；Rev 1 各个提交版本也都差 1 个过孔。按立项书的预案换成同仓库的这块板，它为嘉立创下单准备的 JLC 输出与 PcbDoc 完全一致"
+pcbdoc = "48V-5V Buck.PcbDoc"
 files = [
-  { path = "Projects/24V Multiphase Buck/Rev 2/24V Multiphase Buck.PcbDoc", size = 5978624, blob = "2319a230e3d36e4325ad2b1caa669ba6f15a920b", to = "24V Multiphase Buck.PcbDoc" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck-macro.APR_LIB", size = 0, blob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", to = "gerber/24V Multiphase Buck-macro.APR_LIB" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.EXTREP", size = 1576, blob = "c0c3e9b3bac887f4de3025a925b4039707a0ea62", to = "gerber/24V Multiphase Buck.EXTREP" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GBL", size = 111768, blob = "77788c2ac6e9c739b00f57b7e47f64500c15344c", to = "gerber/24V Multiphase Buck.GBL" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GBO", size = 268, blob = "0c4370c727f3f521564c9da37c287d59748dc494", to = "gerber/24V Multiphase Buck.GBO" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GBP", size = 266, blob = "ee7268f539d7996688d2cb5bfa79f73edcb3ccc1", to = "gerber/24V Multiphase Buck.GBP" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GBS", size = 661, blob = "debb2fd48cef05fa91f8c9c869d0fa8229b7e6a2", to = "gerber/24V Multiphase Buck.GBS" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GKO", size = 271, blob = "e079ab3801749a57032babbd50769267c42c6921", to = "gerber/24V Multiphase Buck.GKO" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GM1", size = 271, blob = "e079ab3801749a57032babbd50769267c42c6921", to = "gerber/24V Multiphase Buck.GM1" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GM13", size = 7530, blob = "3062cd4a24231c15aa0a18472e75fa494ea55f3c", to = "gerber/24V Multiphase Buck.GM13" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GM15", size = 16746, blob = "58e1f887e394942810b8e497bc51d3ede4166d7b", to = "gerber/24V Multiphase Buck.GM15" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GP1", size = 6024, blob = "5caed02f9419ef66b611db3c8066181926cebebf", to = "gerber/24V Multiphase Buck.GP1" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GP2", size = 6325, blob = "a7183c4cd1f687d4a28c83f0f0810d8398e884d1", to = "gerber/24V Multiphase Buck.GP2" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GPB", size = 656, blob = "02ebbf2a8c2bb25935dea0b5339a7a0fb0fe6d2d", to = "gerber/24V Multiphase Buck.GPB" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GPT", size = 4709, blob = "a388212dc4b47bfdb85dfc0d8e1590febdabd6af", to = "gerber/24V Multiphase Buck.GPT" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GTL", size = 113905, blob = "85d312d530ca0279f2f8b9cbddf335782c990642", to = "gerber/24V Multiphase Buck.GTL" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GTO", size = 1382780, blob = "7f3d32016aa8340bf0ef3702ec73d89e061c7a97", to = "gerber/24V Multiphase Buck.GTO" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GTP", size = 4323, blob = "d17b86f7a59af56506a26da93594c367dabb60af", to = "gerber/24V Multiphase Buck.GTP" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.GTS", size = 4713, blob = "938b7b547280bb4a6920a367033e75f62856f346", to = "gerber/24V Multiphase Buck.GTS" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.RUL", size = 461, blob = "f1267cda896673178870d850343e6c8a10e68cb1", to = "gerber/24V Multiphase Buck.RUL" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/Gerber Output/24V Multiphase Buck.apr", size = 5180, blob = "cf0c7bd37690fab38fdaa930df5d308f617f8c2f", to = "gerber/24V Multiphase Buck.apr" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/NC Drill Output/24V Multiphase Buck.DRR", size = 1556, blob = "961f1973e55f50199b8e56d945cbe8b2332ecb1d", to = "gerber/24V Multiphase Buck.DRR" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/NC Drill Output/24V Multiphase Buck.LDP", size = 216, blob = "65af5fc2857d1a55c13ab0a487feb5cd81685807", to = "gerber/24V Multiphase Buck.LDP" },
-  { path = "Projects/24V Multiphase Buck/Rev 2/Project Outputs/NC Drill Output/24V Multiphase Buck.TXT", size = 3496, blob = "f73e99dcf66dc76af4a1ef9f6097d59df2980919", to = "gerber/24V Multiphase Buck.TXT" },
+  { path = "Projects/48V-5V Buck/Rev1/48V-5V Buck.PcbDoc", size = 6129664, blob = "3fe50bec2a2b44c94368815e5a2bd81097ef33c8", to = "48V-5V Buck.PcbDoc" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck-macro.APR_LIB", size = 3900, blob = "5b8bc296db0ce98be60d2c03c0e0659acfd3b72f", to = "gerber/48V-5V Buck-macro.APR_LIB" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.DRR", size = 1539, blob = "ff4e47af2ea4d8c3281fd492d62bc8e2e40a8dc6", to = "gerber/48V-5V Buck.DRR" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.EXTREP", size = 1934, blob = "96ab472575cae78cccdc3c851227e2cd071bb410", to = "gerber/48V-5V Buck.EXTREP" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GBL", size = 10467, blob = "2512c344c69acc6b792e7dc5eabb2152e824ec05", to = "gerber/48V-5V Buck.GBL" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GBO", size = 268, blob = "fb319e75e1190291ce398f14cbc080adc7912043", to = "gerber/48V-5V Buck.GBO" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GBP", size = 266, blob = "dda167516bec70cdaabeba64435ebe4122fd968b", to = "gerber/48V-5V Buck.GBP" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GBS", size = 1759, blob = "43b439fed184de2003106e0e38f9531d0f10be0d", to = "gerber/48V-5V Buck.GBS" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GD1", size = 10675, blob = "4f3b4c60dc5434d140ecfc3c1b8502173136e652", to = "gerber/48V-5V Buck.GD1" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GG1", size = 4273, blob = "fb4fac5603c24758d9d19a2642c34e2d5525e484", to = "gerber/48V-5V Buck.GG1" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GKO", size = 271, blob = "88a13b9546e09f2029846e181b377d4e35dc110c", to = "gerber/48V-5V Buck.GKO" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GM", size = 514, blob = "0f814fdd9e211c7b69956f604b319f665c7e2871", to = "gerber/48V-5V Buck.GM" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GM1", size = 3689, blob = "4881d665e4f7cd97be7998217262a369c75170b2", to = "gerber/48V-5V Buck.GM1" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GM13", size = 1015, blob = "3406cf9b5ee62bb9ef6bc107aa57cc5383d6e0c6", to = "gerber/48V-5V Buck.GM13" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GM15", size = 1213, blob = "68415b6b3f4c3ec3e7812d9b749d2ffcd23d6450", to = "gerber/48V-5V Buck.GM15" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GM2", size = 270, blob = "acf834b06f9800f4336338d66a94977f63d6b608", to = "gerber/48V-5V Buck.GM2" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GM4", size = 709, blob = "dfb45fb2cf28fb22990d545a87482763a3c31a56", to = "gerber/48V-5V Buck.GM4" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GM6", size = 270, blob = "acf834b06f9800f4336338d66a94977f63d6b608", to = "gerber/48V-5V Buck.GM6" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GP1", size = 5054, blob = "613d029f53dfcb0d85e32242e7e1eff81a2fa3c3", to = "gerber/48V-5V Buck.GP1" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GP2", size = 5052, blob = "0730cb8dfed1bcd138b9f3a69d6b3444623ae279", to = "gerber/48V-5V Buck.GP2" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GPB", size = 689, blob = "238c62ff13bf5a3a3e3a40badecba0183b5f5225", to = "gerber/48V-5V Buck.GPB" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GPT", size = 4114, blob = "12d27a16a985fd5e1d915f25e90baa2702739265", to = "gerber/48V-5V Buck.GPT" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GTL", size = 26719, blob = "4da4a629553d2d61eb8bf3a64820a21232340f55", to = "gerber/48V-5V Buck.GTL" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GTO", size = 811436, blob = "5e4d17638aa0beebdcb933859d3031626a16d5f9", to = "gerber/48V-5V Buck.GTO" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GTP", size = 3804, blob = "a1932409759ac47862d392933fd4ab59540c450b", to = "gerber/48V-5V Buck.GTP" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.GTS", size = 5183, blob = "2091148bd854a07a71d7852678598a9453cf4a54", to = "gerber/48V-5V Buck.GTS" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.LDP", size = 215, blob = "270f45e08135ad189393d61d8a0c6ce5b227a4b0", to = "gerber/48V-5V Buck.LDP" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.RUL", size = 393, blob = "b165077db3f8aa388f7defa73d56244bbc5bbbbf", to = "gerber/48V-5V Buck.RUL" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.TXT", size = 830, blob = "a90baab720040763131ea843c8731bafc353cf28", to = "gerber/48V-5V Buck.TXT" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/48V-5V Buck.apr", size = 3408, blob = "6f28c93b5e6bb88bc176f0c6c5a3206131f4e405", to = "gerber/48V-5V Buck.apr" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/Design Rule Check - 48V-5V Buck.drc", size = 3033, blob = "5ac7d0200bd436bb2771b7289ebe8510153f46b4", to = "gerber/Design Rule Check - 48V-5V Buck.drc" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/Design Rule Check - 48V-5V Buck.html", size = 16757, blob = "b7d580132dd9af73e64b5376b6bffaf52d7ee4f8", to = "gerber/Design Rule Check - 48V-5V Buck.html" },
+  { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/Status Report.Txt", size = 284, blob = "a6cb7216259aeeb78114e4e229b6a0c5a623c8c1", to = "gerber/Status Report.Txt" },
 ]
 
 [case.expect]
-format_version = "Release 20.0"
-copper_ids = [1, 2, 40, 32]
-copper_names = ["TOP", "PWR", "GND", "BOT"]
+format_version = "Release 23.6"
+copper_ids = [1, 39, 40, 32]
+copper_names = ["L1-TOP", "L2-GND", "L3-GND", "L4-BOT"]
 codepage = "cp1252"
-strings = ["RES_2.2kΩ_0805_5%"]
+precheck = "pass"
+strings = ["RES_150Ω_0805_5%"]
 
 [case.expect.counts]
-nets = 31
-components = 82
-pads = 185
-through_hole_pads = 17
-pins = 179
-vias = 154
-tracks = 744
-arcs = 20
-texts = 164
-fills = 0
-regions = 551
-polygons = 22
-rules = 42
+nets = 14
+components = 40
+pads = 75
+through_hole_pads = 16
+pins = 75
+vias = 52
+tracks = 200
+arcs = 14
+texts = 84
+fills = 4
+regions = 777
+polygons = 8
+rules = 38
 classes = 15
 differential_pairs = 0
 
@@ -168,6 +179,7 @@ format_version = "Release 24.4"
 copper_ids = [1, 39, 2, 41, 40, 32]
 copper_names = ["Top Layer", "Int1 (GND)", "Int2 (Sign)", "Int3 (PWR)", "Int4 (GND)", "Bottom Layer"]
 codepage = "cp1252"
+precheck = "pass"
 strings = ["RES 499kΩ ±1% 0.063W 0402"]
 
 [case.expect.counts]
@@ -207,6 +219,7 @@ format_version = "Release 23.6"
 copper_ids = [1, 2, 3, 4, 5, 32]
 copper_names = ["SIG1", "GND1", "SIG2", "PWR", "GND2", "SIG3"]
 codepage = "gbk"
+precheck = "skip"
 strings = ["排针_P2_2.54", "拆开干嘛？", "0.8单槽板对板公母座合高5.0，母座，60PIN"]
 
 [case.expect.counts]

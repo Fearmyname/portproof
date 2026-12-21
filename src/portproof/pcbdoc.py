@@ -35,6 +35,7 @@ from .ir import (
     Polygon,
     Region,
     Rule,
+    SmartUnion,
     StorageInfo,
     Text,
     Track,
@@ -76,6 +77,7 @@ FRAMING: dict[str, tuple[str, int, int]] = {
     "Classes6": (_PROPS, 0, 0),
     "Polygons6": (_PROPS, 0, 0),
     "DifferentialPairs6": (_PROPS, 0, 0),
+    "SmartUnions": (_PROPS, 0, 0),
     "Rules6": (_RULE, 0, 0),
     "Arcs6": (_BINARY, 0x01, 1),
     "Pads6": (_BINARY, 0x02, 6),
@@ -725,6 +727,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                 width,
                 border,
                 bool(s[2] & 0x02),
+                (struct.unpack_from("<I", s, 36)[0] or None) if len(s) >= 40 else None,
             )
         )
 
@@ -751,6 +754,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                 struct.unpack_from("<i", s, 41)[0],
                 border,
                 bool(s[2] & 0x02),
+                (struct.unpack_from("<I", s, 48)[0] or None) if len(s) >= 52 else None,
             )
         )
 
@@ -771,6 +775,10 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
     ]
     if "Regions6" in records and len(records["Regions6"]) != len(regions):
         warnings.append(f"Regions6 有 {len(records['Regions6'])} 条，ShapeBasedRegions6 有 {len(regions)} 条，两者应当一一对应")
+    unions = [
+        SmartUnion(p.int("UNIONINDEX", 0), p.int("UNIONTYPE", 0), p.text("NETNAME", cp), layer_from_v7(p.text("LAYER", cp)))
+        for p in (Props(r) for r in records.get("SmartUnions", []))
+    ]
     rules = [_rule(Props(r), cp) for r in records.get("Rules6", [])]
     classes = [_object_class(Props(r), cp) for r in records.get("Classes6", [])]
     net_index = {n.name: n.index for n in nets}
@@ -806,4 +814,5 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         fills=fills,
         regions=regions,
         polygons=polygons,
+        unions=unions,
     )

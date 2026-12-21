@@ -18,6 +18,9 @@ KiCad 导入时有几种已知的转换，比对前先按迁证读出的数据�
   · 属于器件的顶层、底层铜皮区域，变成封装里的异形焊盘（C3 有 16 块）
   · 非金属化孔的焊盘号被清空，变成封装里不编号的孔，所以不参与网表比对；
     本来就没有编号的焊盘（例如基准点）同样不参与
+  · 等长调节图案（SmartUnions 类型 4）里的走线和圆弧由 KiCad 重新生成，段数不同，
+    两边都扣掉再比（C3 有 14 个图案，含 136 条走线、118 段圆弧）
+  · 不属于铺铜和器件的铜皮区域变成铺铜区域（C4 有 518 块）；没有网络、也没灌出铜皮的铺铜不导入（C1 有 1 个）
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from pathlib import Path
 import pcbnew
 
 from portproof.cases import default_data_dir, load_cases
-from portproof.ir import Board, is_copper
+from portproof.ir import UNION_TUNING, Board, is_copper
 from portproof.pcbdoc import read_pcbdoc
 
 REQUIRED = ("nets", "pads", "vias", "netlist")
@@ -56,6 +59,21 @@ def load_with_kicad(path: Path):
     return board
 
 
+def generator_items(board) -> tuple[int, int, int] | None:
+    """KiCad 等长调节图案（PCB_GENERATOR）的个数，以及其中的走线、圆弧段数；读不到时返回 None。"""
+    try:
+        generators = list(board.Generators())
+        tracks = arcs = 0
+        for generator in generators:
+            for item in generator.GetItems():
+                kind = item.Type()
+                tracks += kind == pcbnew.PCB_TRACE_T
+                arcs += kind == pcbnew.PCB_ARC_T
+        return len(generators), tracks, arcs
+    except Exception:  # noqa: BLE001 —— 不同版本的 KiCad 接口不一，读不到就只报原始数
+        return None
+
+
 def kicad_side(board) -> tuple[dict, dict]:
     tracks = arcs = vias = 0
     for item in board.GetTracks():
@@ -73,7 +91,11 @@ def kicad_side(board) -> tuple[dict, dict]:
         for pad in fp.Pads():
             pins.setdefault((reference, str(pad.GetNumber())), set()).add(str(pad.GetNetname()) or None)
     zones = list(board.Zones())
+    generators = generator_items(board)
     counts = {
+        "tuning_patterns": generators[0] if generators else None,
+        "tuning_tracks": generators[1] if generators else None,
+        "tuning_arcs": generators[2] if generators else None,
         "nets": board.GetNetCount() - 1,  # 0 号网络是“无网络”
         "footprints": len(footprints),
         "pads": sum(len(fp.Pads()) for fp in footprints),
@@ -87,9 +109,14 @@ def kicad_side(board) -> tuple[dict, dict]:
 
 
 def our_side(board: Board) -> dict:
+    tuning = {u.index for u in board.unions if u.kind == UNION_TUNING}
+
     def free_copper(item) -> bool:
         return (is_copper(item.layer) and item.component is None and item.polygon is None
-                and not item.plane_border and not item.keepout)
+                and not item.plane_border and not item.keepout and item.union not in tuning)
+
+    def in_tuning(item) -> bool:
+        return item.union in tuning and is_copper(item.layer)
 
     vias_to_pads = sum(1 for v in board.vias if v.component is not None and v.net is not None)
     regions_to_pads = sum(
@@ -106,7 +133,18 @@ def our_side(board: Board) -> dict:
         "tracks": sum(1 for t in board.tracks if free_copper(t)),
         "arcs": sum(1 for a in board.arcs if free_copper(a)),
         "keepout_tracks": sum(1 for t in board.tracks if t.keepout) + sum(1 for a in board.arcs if a.keepout),
+        "tuning_patterns": len({i.union for i in (*board.tracks, *board.arcs) if in_tuning(i)}),
+        "tuning_tracks": sum(1 for t in board.tracks if in_tuning(t)),
+        "tuning_arcs": sum(1 for a in board.arcs if in_tuning(a)),
         "polygons": len(board.polygons),
+        "free_copper_regions": sum(
+            1 for r in board.regions
+            if r.polygon is None and r.component is None and is_copper(r.layer) and not r.keepout and r.kind == 0
+        ),
+        "unpoured_polygons": sum(
+            1 for p in board.polygons
+            if p.net is None and p.hatch and not any(r.polygon == p.index for r in board.regions)
+        ),
     }
 
 
@@ -144,6 +182,12 @@ def compare_netlist(board: Board, kicad_pins: dict) -> dict:
     }
 
 
+def kicad_free(theirs: dict, key: str):
+    """KiCad 的走线或圆弧数，扣掉等长调节图案里重新生成的；读不到调节图案时原样返回。"""
+    inside = theirs.get(f"tuning_{key}")
+    return theirs[key] - inside if inside is not None else theirs[key]
+
+
 def check_case(case_id: str, path: Path) -> dict:
     board = read_pcbdoc(path)
     ours = our_side(board)
@@ -158,9 +202,11 @@ def check_case(case_id: str, path: Path) -> dict:
         ("vias", vias_label, ours["vias"] - ours["vias_to_pads"], theirs["vias"]),
         ("netlist", "焊盘级网表的引脚（不含非金属化孔）", netlist["pins"], netlist["kicad_pins"]),
         ("footprints", "器件（含自由焊盘）", ours["components"] + ours["free_pads"], theirs["footprints"]),
-        ("tracks", "铜层走线（不含器件、铺铜内的）", ours["tracks"], theirs["tracks"]),
-        ("arcs", "铜层圆弧（同上）", ours["arcs"], theirs["arcs"]),
-        ("zones", "铺铜", ours["polygons"], theirs["zones"]),
+        ("tracks", "铜层走线（不含器件、铺铜、等长调节图案里的）", ours["tracks"], kicad_free(theirs, "tracks")),
+        ("arcs", "铜层圆弧（同上）", ours["arcs"], kicad_free(theirs, "arcs")),
+        ("tuning", "等长调节图案", ours["tuning_patterns"], theirs["tuning_patterns"]),
+        ("zones", "铺铜区域（含 KiCad 由铜皮区域转成的，不含空铺铜）",
+         ours["polygons"] + ours["free_copper_regions"] - ours["unpoured_polygons"], theirs["zones"]),
     ]
     result = {"case": case_id, "file": str(path), "ours": ours, "kicad": theirs, "netlist": netlist, "rows": []}
     for key, label, a, b in rows:

@@ -240,6 +240,7 @@ class Track:
     width: int
     plane_border: bool = False  # 内电层边界线：铺铜索引为 0xFFFE，只出现在内电层上
     keepout: bool = False  # 禁止布线用的线，不输出到制造文件；标志位与区域相同（第 2 字节的 0x02）
+    union: int | None = None  # 所属联合体（SmartUnions 的 UNIONINDEX），例如等长调节图案
 
 
 @dataclass(frozen=True)
@@ -257,6 +258,7 @@ class Arc:
     width: int
     plane_border: bool = False  # 同 Track.plane_border
     keepout: bool = False  # 同 Track.keepout
+    union: int | None = None  # 同 Track.union
 
 
 @dataclass(frozen=True)
@@ -335,6 +337,20 @@ class Polygon:
     settings: dict[str, str] = field(default_factory=dict)  # GRIDSIZE、TRACKWIDTH、REMOVEDEAD 等原文
 
 
+# SmartUnions 的 UNIONTYPE。4 已核对：C3 的 14 个都在 USB 差分线网络上，KiCad 把它们导入为等长调节图案
+UNION_TUNING = 4
+
+
+@dataclass(frozen=True)
+class SmartUnion:
+    """联合体：把一组图元绑在一起的对象，例如等长调节图案（kind 4）。成员通过 Track.union 等指回来。"""
+
+    index: int
+    kind: int
+    net_name: str
+    layer: int | None
+
+
 @dataclass(frozen=True)
 class Rule:
     """一条设计规则。params 是规则自己的参数，值保留原文，例如 {"GAP": "6mil"}。"""
@@ -403,6 +419,7 @@ class Board:
     fills: list[Fill] = field(default_factory=list)
     regions: list[Region] = field(default_factory=list)
     polygons: list[Polygon] = field(default_factory=list)
+    unions: list[SmartUnion] = field(default_factory=list)
 
     def region_net(self, region: Region) -> int | None:
         if region.net is not None or region.polygon is None:

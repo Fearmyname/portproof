@@ -96,6 +96,20 @@ def layer_from_v7(name: str) -> int | None:
     return base + n if 1 <= n <= limit else None
 
 
+def signed_sweep(v, nxt) -> float:
+    """顶点 v 到下一个顶点 nxt 这段圆弧的扫过角（度）：逆时针为正，顺时针为负。
+
+    圆弧本身总是从 start_angle 逆时针到 end_angle；轮廓走向可能与之相反，
+    这时从 v 出发要顺时针走才能到 nxt。v 不是圆弧顶点时返回 0。
+    """
+    if not v.arc or v.radius <= 0:
+        return 0.0
+    sweep = (v.end_angle - v.start_angle) % 360 or 360
+    a0 = math.atan2(v.y - v.cy, v.x - v.cx)
+    a1 = math.atan2(nxt.y - v.cy, nxt.x - v.cx)
+    return sweep if abs((a1 - a0) % (2 * math.pi) - math.radians(sweep)) < 1e-3 else -sweep
+
+
 def flatten(outline, step_degrees: float = 2.0) -> list[tuple[float, float]]:
     """把带圆弧的顶点序列展开成折线。arc 为真的顶点表示：从它到下一个顶点是一段圆弧，
     圆心 (cx, cy)、半径 radius，覆盖 start_angle 到 end_angle（逆时针，度）这一段。
@@ -105,16 +119,13 @@ def flatten(outline, step_degrees: float = 2.0) -> list[tuple[float, float]]:
     n = len(outline)
     for k, v in enumerate(outline):
         points.append((v.x, v.y))
-        if not v.arc or v.radius <= 0:
+        sweep = signed_sweep(v, outline[(k + 1) % n])
+        if not sweep:
             continue
-        nxt = outline[(k + 1) % n]
         a0 = math.atan2(v.y - v.cy, v.x - v.cx)
-        a1 = math.atan2(nxt.y - v.cy, nxt.x - v.cx)
-        sweep = math.radians((v.end_angle - v.start_angle) % 360 or 360)
-        direction = 1 if abs((a1 - a0) % (2 * math.pi) - sweep) < 1e-3 else -1
-        steps = max(1, math.ceil(sweep / math.radians(step_degrees)))
+        steps = max(1, math.ceil(abs(sweep) / step_degrees))
         for i in range(1, steps):
-            a = a0 + direction * sweep * i / steps
+            a = a0 + math.radians(sweep) * i / steps
             points.append((v.cx + v.radius * math.cos(a), v.cy + v.radius * math.sin(a)))
     return points
 
@@ -173,6 +184,8 @@ class Component:
     footprint_description: str = ""
     library_reference: str = ""
     source_designator: str = ""  # 原理图里的位号（SOURCEDESIGNATOR），可能与板上的不同
+    name_on: bool = True  # 位号文字是否显示（NAMEON）
+    comment_on: bool = False  # 注释文字是否显示（COMMENTON）
 
 
 @dataclass(frozen=True)
@@ -275,6 +288,9 @@ class Text:
     is_comment: bool
     source: str  # "unicode"：取自 WideStrings6；"legacy"：8 位副本按代码页解码
     legacy_lossy: bool  # 8 位副本与 UTF-16 副本不一致（例如 Ω 被写成 O）
+    mirrored: bool = False  # C1–C4 里底层丝印上的文字都是镜像的
+    stroke_width: int = 0  # 笔画宽度；TrueType 文字也有这个值，但不参与绘制
+    font_type: int = 0  # 0 笔画字体，1 TrueType，2 条形码
 
 
 @dataclass(frozen=True)
@@ -420,6 +436,7 @@ class Board:
     regions: list[Region] = field(default_factory=list)
     polygons: list[Polygon] = field(default_factory=list)
     unions: list[SmartUnion] = field(default_factory=list)
+    origin: tuple[int, int] = (0, 0)  # 用户原点（ORIGINX、ORIGINY）：Altium 界面上显示的坐标以它为零点
 
     def region_net(self, region: Region) -> int | None:
         if region.net is not None or region.polygon is None:

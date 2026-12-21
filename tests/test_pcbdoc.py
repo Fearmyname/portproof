@@ -64,6 +64,10 @@ def test_reads_sample_board():
     designator, chinese = board.texts
     assert (designator.text, designator.is_designator, designator.component) == ("R1", True, 0)
     assert (chinese.text, chinese.source, chinese.legacy_lossy) == ("排针", "unicode", False)
+    assert (designator.mirrored, designator.stroke_width, designator.font_type) == (False, 10 * MIL, 0)
+    assert (chinese.layer, chinese.mirrored, chinese.stroke_width, chinese.font_type) == (34, True, 4 * MIL, 1)
+    assert board.origin == (100 * MIL, 50 * MIL)
+    assert (r1.name_on, r1.comment_on) == (True, False)
 
     assert (board.codepage, board.codepage_source) == ("gbk", "detected")
     assert board.counts() == {

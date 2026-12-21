@@ -527,6 +527,11 @@ def _texts(text_records: list, wide: dict[int, str], cp: str, n_comps: int) -> l
                 is_comment=flags and sub1[40] != 0,
                 source=source,
                 legacy_lossy=lossy,
+                # 35 镜像、36 笔画宽度、43 字体类型：C1–C4 里底层丝印的文字 35 都为 1，
+                # 笔画宽度多为 10 mil，TrueType 文字（43 为 1）多为 0.1 mm
+                mirrored=len(sub1) > 35 and sub1[35] != 0,
+                stroke_width=struct.unpack_from("<i", sub1, 36)[0] if len(sub1) >= 40 else 0,
+                font_type=sub1[43] if flags else 0,
             )
         )
     return texts
@@ -648,6 +653,8 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
             footprint_description=p.text("FOOTPRINTDESCRIPTION", cp),
             library_reference=p.text("SOURCELIBREFERENCE", cp),
             source_designator=p.text("SOURCEDESIGNATOR", cp),
+            name_on=p.bool("NAMEON", True),
+            comment_on=p.bool("COMMENTON", False),
         )
         for i, p in enumerate(comp_props)
     ]
@@ -815,4 +822,5 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         regions=regions,
         polygons=polygons,
         unions=unions,
+        origin=(board.length("ORIGINX"), board.length("ORIGINY")),
     )

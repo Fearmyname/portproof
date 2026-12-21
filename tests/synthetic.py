@@ -232,14 +232,18 @@ def arc_record(*, net: int, layer: int, center: tuple[int, int], radius: int, an
     return binary_record(0x01, bytes(s))
 
 
-def text_record(legacy: bytes, *, wide_index: int | None, component: int = 0xFFFF, designator: bool = False) -> bytes:
+def text_record(legacy: bytes, *, wide_index: int | None, component: int = 0xFFFF, designator: bool = False,
+                layer: int = 33, mirrored: bool = False, stroke: int = 10 * MIL, font: int = 0) -> bytes:
     s = bytearray(252 if wide_index is not None else 40)
-    s[0] = 33  # 顶层丝印
+    s[0] = layer  # 默认顶层丝印
     struct.pack_into("<H", s, 7, component)
     struct.pack_into("<3i", s, 13, 100 * MIL, 200 * MIL, 60 * MIL)
     struct.pack_into("<d", s, 27, 0.0)
+    s[35] = int(mirrored)
+    struct.pack_into("<i", s, 36, stroke)
     if wide_index is not None:
         s[41] = int(designator)
+        s[43] = font
         struct.pack_into("<I", s, 115, wide_index)
     return binary_record(0x05, bytes(s), bytes([len(legacy)]) + legacy)
 
@@ -317,6 +321,8 @@ def sample_pcbdoc(**replace: bytes) -> dict[str, bytes]:
             "VY2": "25.4mm",
             "VX3": "0mil",
             "VY3": "1000mil",
+            "ORIGINX": "100mil",
+            "ORIGINY": "50mil",
         }
     )
     component = prop_record(
@@ -327,6 +333,8 @@ def sample_pcbdoc(**replace: bytes) -> dict[str, bytes]:
             "X": "1000mil",
             "Y": "500mil",
             "ROTATION": "90.000",
+            "NAMEON": "TRUE",
+            "COMMENTON": "FALSE",
             "SOURCEDESCRIPTION": RESISTOR_DESCRIPTION.encode("gbk"),
             "UNICODE": "EXISTS",
             "UNICODE__SOURCEDESCRIPTION": codepoints(RESISTOR_DESCRIPTION),
@@ -364,7 +372,7 @@ def sample_pcbdoc(**replace: bytes) -> dict[str, bytes]:
             "Texts6",
             [
                 text_record(b"R1", wide_index=0, component=0, designator=True),
-                text_record("排针".encode("gbk"), wide_index=1),
+                text_record("排针".encode("gbk"), wide_index=1, layer=34, mirrored=True, stroke=4 * MIL, font=1),
             ],
         )
     )

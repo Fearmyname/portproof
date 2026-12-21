@@ -204,17 +204,19 @@ def pad_record(
     return binary_record(0x02, bytes([len(name_bytes)]) + name_bytes, b"", b"", b"", bytes(s5), sub6)
 
 
-def via_record(*, net: int, x: int, y: int, diameter: int, hole: int) -> bytes:
+def via_record(*, net: int, x: int, y: int, diameter: int, hole: int, component: int = 0xFFFF) -> bytes:
     s = bytearray(74)
-    struct.pack_into("<H", s, 3, net)
+    struct.pack_into("<3H", s, 3, net, 0xFFFF, component)
     struct.pack_into("<4i", s, 13, x, y, diameter, hole)
     s[29], s[30] = 1, 32
     return binary_record(0x03, bytes(s))
 
 
-def track_record(*, net: int, layer: int, start: tuple[int, int], end: tuple[int, int], width: int, polygon: int = 0xFFFF) -> bytes:
+def track_record(*, net: int, layer: int, start: tuple[int, int], end: tuple[int, int], width: int, polygon: int = 0xFFFF,
+                 keepout: bool = False) -> bytes:
     s = bytearray(49)
     s[0] = layer
+    s[2] = 0x02 if keepout else 0
     struct.pack_into("<3H", s, 3, net, polygon, 0xFFFF)
     struct.pack_into("<5i", s, 13, *start, *end, width)
     return binary_record(0x04, bytes(s))

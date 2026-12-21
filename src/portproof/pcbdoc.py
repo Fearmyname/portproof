@@ -700,7 +700,8 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         _need(s, 31, where)
         x, y, diameter, hole = struct.unpack_from("<4i", s, 13)
         vias.append(
-            Via(i, _index(struct.unpack_from("<H", s, 3)[0], n_nets, "网络", where), x, y, diameter, hole, s[29], s[30])
+            Via(i, _index(struct.unpack_from("<H", s, 3)[0], n_nets, "网络", where), x, y, diameter, hole, s[29], s[30],
+                _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where))
         )
 
     tracks = []
@@ -723,6 +724,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                 y2,
                 width,
                 border,
+                bool(s[2] & 0x02),
             )
         )
 
@@ -748,6 +750,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                 end_angle,
                 struct.unpack_from("<i", s, 41)[0],
                 border,
+                bool(s[2] & 0x02),
             )
         )
 

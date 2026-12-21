@@ -223,6 +223,7 @@ class Via:
     hole: int
     layer_start: int
     layer_end: int
+    component: int | None = None  # 属于器件的过孔，例如芯片散热焊盘下的过孔
 
 
 @dataclass(frozen=True)
@@ -238,6 +239,7 @@ class Track:
     y2: int
     width: int
     plane_border: bool = False  # 内电层边界线：铺铜索引为 0xFFFE，只出现在内电层上
+    keepout: bool = False  # 禁止布线用的线，不输出到制造文件；标志位与区域相同（第 2 字节的 0x02）
 
 
 @dataclass(frozen=True)
@@ -254,6 +256,7 @@ class Arc:
     end_angle: float
     width: int
     plane_border: bool = False  # 同 Track.plane_border
+    keepout: bool = False  # 同 Track.keepout
 
 
 @dataclass(frozen=True)

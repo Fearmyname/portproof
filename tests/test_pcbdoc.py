@@ -9,6 +9,8 @@ from synthetic import (
     codepoints,
     fill_record,
     pad_record,
+    track_record,
+    via_record,
     pad_sub6,
     wide_strings,
     prop_record,
@@ -50,7 +52,7 @@ def test_reads_sample_board():
     assert board.pads[2].component is None and board.pads[2].hole == 100 * MIL
 
     via = board.vias[0]
-    assert (via.net, via.diameter, via.hole, via.layer_start, via.layer_end) == (0, 24 * MIL, 12 * MIL, 1, 32)
+    assert (via.net, via.diameter, via.hole, via.layer_start, via.layer_end, via.component) == (0, 24 * MIL, 12 * MIL, 1, 32, None)
     assert round(mm(via.hole), 4) == 0.3048
 
     signal, border = board.tracks
@@ -147,6 +149,14 @@ def test_region_record_with_trailing_bytes_is_an_error():
     struct.pack_into("<I", record, 1, len(record) - 5)  # 子记录长度跟着改
     with pytest.raises(PcbDocError, match="还剩 4 字节"):
         read(sample_pcbdoc(**storage("ShapeBasedRegions6", [bytes(record)])))
+
+
+def test_component_vias_and_keepout_tracks():
+    vias = [via_record(net=0, x=0, y=0, diameter=24 * MIL, hole=12 * MIL, component=0)]
+    tracks = [track_record(net=0xFFFF, layer=1, start=(0, 0), end=(MIL, 0), width=MIL, keepout=True)]
+    board = read(sample_pcbdoc(**storage("Vias6", vias), **storage("Tracks6", tracks)))
+    assert board.vias[0].component == 0  # 例如芯片散热焊盘下的过孔
+    assert board.tracks[0].keepout and not board.tracks[0].plane_border
 
 
 def test_v7_layer_names():

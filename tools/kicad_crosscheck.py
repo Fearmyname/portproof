@@ -9,8 +9,15 @@ KiCad 只作为独立的参照，不随迁证分发，也不复用它的代码�
 对照的项目：
   必须一致  网络、焊盘、过孔的数量，以及焊盘级网表（位号 + 焊盘号 → 网络）
   只作记录  器件（KiCad 会把不属于器件的焊盘各自包成一个封装）、铜层走线和圆弧
-            （只算不属于器件、不属于铺铜、不是内电层边界线的），以及铺铜
+            （只算不属于器件、不属于铺铜、不是内电层边界线、不是禁止布线用的），以及铺铜
 必须一致的项目有出入时退出码为 1。
+
+KiCad 导入时有几种已知的转换，比对前先按迁证读出的数据算进去（C1–C4 上实测）：
+  · 属于器件、接了网络的过孔，变成封装里的焊盘（C3 有 61 个，是芯片散热焊盘和安装孔周围的过孔；
+    C4 的 4 个定位孔没接网络，仍是过孔）
+  · 属于器件的顶层、底层铜皮区域，变成封装里的异形焊盘（C3 有 16 块）
+  · 非金属化孔的焊盘号被清空，变成封装里不编号的孔，所以不参与网表比对；
+    本来就没有编号的焊盘（例如基准点）同样不参与
 """
 
 from __future__ import annotations
@@ -81,28 +88,45 @@ def kicad_side(board) -> tuple[dict, dict]:
 
 def our_side(board: Board) -> dict:
     def free_copper(item) -> bool:
-        return is_copper(item.layer) and item.component is None and item.polygon is None and not item.plane_border
+        return (is_copper(item.layer) and item.component is None and item.polygon is None
+                and not item.plane_border and not item.keepout)
 
+    vias_to_pads = sum(1 for v in board.vias if v.component is not None and v.net is not None)
+    regions_to_pads = sum(
+        1 for r in board.regions if r.component is not None and r.layer in (1, 32) and not r.keepout and r.kind == 0
+    )
     return {
         "nets": len(board.nets),
         "components": len(board.components),
         "free_pads": sum(1 for p in board.pads if p.component is None),
         "pads": len(board.pads),
         "vias": len(board.vias),
+        "vias_to_pads": vias_to_pads,
+        "regions_to_pads": regions_to_pads,
         "tracks": sum(1 for t in board.tracks if free_copper(t)),
         "arcs": sum(1 for a in board.arcs if free_copper(a)),
+        "keepout_tracks": sum(1 for t in board.tracks if t.keepout) + sum(1 for a in board.arcs if a.keepout),
         "polygons": len(board.polygons),
     }
 
 
 def compare_netlist(board: Board, kicad_pins: dict) -> dict:
     """按位号 + 焊盘号比较网络。KiCad 若用原理图位号，先换算成板上的位号再比。"""
-    ours = board.pad_netlist()
+    # 非金属化孔的焊盘号在 KiCad 里被清空，两边都不参与比对
+    npth = {}
+    for pad in board.pads:
+        if pad.component is not None:
+            key = (board.components[pad.component].designator, pad.name)
+            npth[key] = npth.get(key, True) and pad.hole > 0 and not pad.plated
+    # 没有编号的焊盘（例如基准点 FD1）无法按焊盘号对照，同样排除
+    ours = {k: v for k, v in board.pad_netlist().items() if k[1] and not npth.get(k)}
     by_source = {c.source_designator: c.designator for c in board.components if c.source_designator != c.designator}
     designators = {c.designator for c in board.components}
     theirs: dict[tuple[str, str], str | None] = {}
     renamed = 0
     for (reference, number), nets in kicad_pins.items():
+        if not number:
+            continue  # 不编号的孔，以及由过孔、铜皮转成的焊盘
         if reference not in designators and reference in by_source:
             reference = by_source[reference]
             renamed += 1
@@ -125,11 +149,14 @@ def check_case(case_id: str, path: Path) -> dict:
     ours = our_side(board)
     theirs, pins = kicad_side(load_with_kicad(path))
     netlist = compare_netlist(board, pins)
+    converted = ours["vias_to_pads"] + ours["regions_to_pads"]
+    pads_label = "焊盘" + (f"（含 KiCad 由 {ours['vias_to_pads']} 个器件过孔、{ours['regions_to_pads']} 块器件铜皮转成的焊盘）" if converted else "")
+    vias_label = "过孔" + (f"（不含转成焊盘的 {ours['vias_to_pads']} 个）" if ours["vias_to_pads"] else "")
     rows = [
         ("nets", "网络", ours["nets"], theirs["nets"]),
-        ("pads", "焊盘", ours["pads"], theirs["pads"]),
-        ("vias", "过孔", ours["vias"], theirs["vias"]),
-        ("netlist", "焊盘级网表的引脚", netlist["pins"], netlist["kicad_pins"]),
+        ("pads", pads_label, ours["pads"] + converted, theirs["pads"]),
+        ("vias", vias_label, ours["vias"] - ours["vias_to_pads"], theirs["vias"]),
+        ("netlist", "焊盘级网表的引脚（不含非金属化孔）", netlist["pins"], netlist["kicad_pins"]),
         ("footprints", "器件（含自由焊盘）", ours["components"] + ours["free_pads"], theirs["footprints"]),
         ("tracks", "铜层走线（不含器件、铺铜内的）", ours["tracks"], theirs["tracks"]),
         ("arcs", "铜层圆弧（同上）", ours["arcs"], theirs["arcs"]),

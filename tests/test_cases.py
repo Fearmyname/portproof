@@ -1,6 +1,7 @@
 """在真实工程 C1–C4 上核对读取器和写入器。数据按 tests/cases.toml 下载：portproof fetch；未下载的用例跳过。"""
 
 import functools
+import math
 import os
 
 import pytest
@@ -8,10 +9,12 @@ import pytest
 from portproof import eprj3, readback
 from portproof.cases import check_expectations, default_data_dir, load_cases
 from portproof.cli import main
-from portproof.ir import BOTTOM_LAYER, TOP_LAYER
+from portproof.gerber import aperture_shape, parse_gerber
+from portproof.ir import BOTTOM_LAYER, TOP_LAYER, UNITS_PER_MIL, from_mm
 from portproof.pcbdoc import FRAMING, read_pcbdoc
-from portproof.precheck import load_sources, precheck
-from portproof.writer import convert
+from portproof.planes import plane_holes
+from portproof.precheck import _iter_files, load_sources, precheck
+from portproof.writer import LayerMap, convert
 
 CASES = load_cases()
 CORE = [c.id for c in CASES.values() if c.role == "core"]
@@ -89,3 +92,68 @@ def test_converts_to_eprj3_with_exact_readback(case_board):
     assert eprj3.check(docs) == []
     cmp = readback.compare(board, docs)
     assert cmp.ok, (cmp.net_diffs[:5], cmp.pads_missing, cmp.worst_offset)
+
+
+# 原厂内电层负片：用例 → {Altium 层编号: 文件名结尾}
+PLANES = {"C2": {39: ".GP1", 40: ".GP2"}, "C3": {39: "_Copper_Plane_1.gbr", 41: "_Copper_Plane_2.gbr", 40: "_Copper_Plane_3.gbr"}}
+
+
+def test_plane_holes_match_the_fab_negatives(case_board):
+    """按分区、网络和规则推出每个孔在内电层上的接法和挖掉的图案，与原厂负片上的闪光一一对应，不多不少。"""
+    case, board = case_board
+    assert (case.id in PLANES) == any(l.plane for l in board.layers)
+    if case.id not in PLANES:
+        return
+    folder = case.local_path(default_data_dir(), "gerber")
+    dx, dy = precheck(board, load_sources(folder)).gerber_offset
+    texts = {name: data.decode("latin-1") for name, data in _iter_files(folder)}
+    for layer, ending in PLANES[case.id].items():
+        gerber = parse_gerber(next(t for n, t in texts.items() if n.endswith(ending)), ending)
+        shapes = {code: aperture_shape(gerber, code) for code in gerber.apertures}
+        found = [h for h in plane_holes(board, layer) if h.connect != "direct"]
+        assert len(found) == len(gerber.flashes)
+        near = {}
+        for flash in gerber.flashes:
+            near.setdefault((round((flash.x + dx) / 5000), round((flash.y + dy) / 5000)), []).append(flash)
+        for h in found:
+            width, height = (h.outer + h.slot, h.outer) if round(h.angle) % 180 == 0 else (h.outer, h.outer + h.slot)
+
+            def same(flash):
+                shape = shapes[flash.aperture]
+                return ((shape.kind == "macro") == (h.connect == "relief") and math.hypot(flash.x + dx - h.x, flash.y + dy - h.y) <= from_mm(0.002)
+                        and abs(shape.width - width) <= from_mm(0.002) and abs(shape.height - height) <= from_mm(0.002))
+
+            cells = [near.get((round(h.x / 5000) + i, round(h.y / 5000) + j), []) for i in (-1, 0, 1) for j in (-1, 0, 1)]
+            cell, flash = next(((c, f) for c in cells for f in c if same(f)), (None, None))
+            assert flash is not None, (layer, h)
+            cell.remove(flash)  # 一个闪光只能配一个孔
+
+
+# 用例 → {内电层编号: (整层只有一个网络时的网络名, 接在这一层上的通孔焊盘数)}
+PLANE_PADS = {"C2": {39: ("GND", 6), 40: ("GND", 6)}, "C3": {39: ("GND", 18), 41: ("", 0), 40: ("GND", 18)}}
+
+
+def test_through_pads_are_hidden_only_on_planes_they_do_not_join(case_board):
+    """接着某个内电层的焊盘如果写成隐藏，导出的铜皮照样是对的，但客户端一重建内电层它就断开，DRC 也不报。"""
+    case, board = case_board
+    planes = [l for l in board.layers if l.plane]
+    assert {l.id: l.plane_net for l in planes} == {k: net for k, (net, _) in PLANE_PADS.get(case.id, {}).items()}
+    if not planes:
+        return
+    assert all(l.pullback == 20 * UNITS_PER_MIL for l in planes)
+    docs = convert(board).documents
+    pcb = next(d for d in docs if d.doc_type == "PCB")
+    layer_ids = LayerMap(board)
+    attr = {(r.body["parentId"], r.body["key"]): r.body["value"] for r in pcb.records if r.type == "ATTR"}
+    footprints = {d.uuid: [r.body for r in d.records if r.type == "PAD" and r.body["hole"]] for d in docs if d.doc_type == "FOOTPRINT"}
+    written = {(attr[parent, "Designator"], pad["num"]): pad for (parent, key), uuid in attr.items() if key == "Footprint" for pad in footprints[uuid]}
+    pads = {p.index: p for p in board.pads}
+    for layer in planes:
+        joined = 0
+        for hole in (h for h in plane_holes(board, layer.id) if h.kind == "pad"):
+            pad, code = pads[hole.index], layer_ids(layer.id)
+            body = written[board.components[pad.component].designator, pad.name]
+            assert (code in body["unusedInnerLayers"]) == (hole.connect == "clear"), (pad.name, hole)
+            assert (code in [s["startLayer"] for s in body["specialPad"]]) == (hole.connect != "clear"), (pad.name, hole)
+            joined += hole.connect != "clear"
+        assert joined == PLANE_PADS[case.id][layer.id][1]

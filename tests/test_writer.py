@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from portproof import eprj3, readback, writer
-from portproof.ir import Arc, Board, Component, Fill, Layer, Net, Pad, Region, Text, Track, Vertex, Via
+from portproof.ir import Arc, Board, Component, Fill, Layer, Net, Pad, Polygon, Region, Rule, Text, Track, Vertex, Via
 
 MIL = 10_000
 MS = 1_700_000_000_000
@@ -197,7 +197,7 @@ def test_degenerate_primitives_are_rewritten():
     assert len(keepouts) == 1 and keepouts[0].body["regionType"] == "PROHIBIT" and keepouts[0].body["layerId"] == 12
     notes = dict(conv.notes)
     assert notes["零长度走线写成圆形填充"] == 1 and notes["整圆拆成两段半圆弧"] == 1
-    assert notes["内电层上的分割线等图元未写出，内电层本身也还没有铜（留到 W5）"] == 1
+    assert notes["内电层没有分区，也没有网络，未写出铜"] == 1  # 这块合成板的内电层什么都没有
     assert not [r for r in records(docs, "PCB", "LINE") if r.body["layerId"] >= 15]
     assert notes["带孔的铜皮用零宽的缝把孔并进外轮廓"] == 1
 
@@ -290,7 +290,7 @@ def test_only_board_copper_is_written_as_line_or_arc():
     assert {r.body["layerId"] for r in records(docs, "PCB", "LINE")} == {1}
     assert [r.body["layerId"] for r in records(docs, "PCB", "ARC")] == [1]
     drawn = [r.body for r in records(docs, "PCB", "POLY") if r.body["polyType"] == "NORMAL"]
-    assert sorted((b["layerId"], b["path"][2]) for b in drawn) == [(3, "L"), (4, "ARC"), (14, "L")]
+    assert sorted((b["layerId"], b["path"][2]) for b in drawn) == [(3, "L"), (4, "ARC"), (14, "L"), (15, "L")]  # 15 是内电层上的分割线
     assert [10, 20, "ARC", 90, 0, 30] in [r.body["path"] for r in records(docs, "FOOTPRINT", "POLY")]
     assert eprj3.check(docs) == []
 
@@ -332,3 +332,51 @@ def test_truetype_text_gets_a_sensible_stroke():
     label = replace(text(1, "迁证", 50, 950), font_type=1, stroke_width=round(393.7 * MIL))
     _, _, docs = converted(make_board(texts=[label]))
     assert [r.body["strokeWidth"] for r in records(docs, "PCB", "STRING")] == [6]  # 字高 60 mil 的 1/10
+
+
+def test_plane_copper_and_split_lines():
+    """内电层：铜皮写进 LAYER_FILL，角度放大 10 倍；分割线、边框线写成 POLY；孔在内电层上没有焊环。"""
+    def zone(index, net, x0, x1):
+        corners = ((x0, 20), (x1, 20), (x1, 980), (x0, 980))
+        return Polygon(index, "", 39, net, "", 0, tuple(Vertex(*mils(x, y)) for x, y in corners))
+
+    board = make_board()
+    rules = [Rule("C", "PlaneConnect", True, 1, "All", params={"PLANECONNECTSTYLE": "Direct"}), Rule("G", "PlaneClearance", True, 1, "All", params={"CLEARANCE": "10mil"})]
+    split = [track(60, None, 39, (1000, 0), (1000, 1000), 20), track(61, None, 39, (0, 0), (2000, 0), 40, plane_border=True)]
+    _, _, docs = converted(make_board(polygons=[zone(0, 0, 20, 990), zone(1, 1, 1010, 1980)], rules=rules, tracks=board.tracks[:3] + split))
+    layer = records(docs, "PCB", "LAYER_FILL")
+    assert [r.id for r in layer] == ['["LAYER_FILL",15]'] and {f["netName"] for f in layer[0].body["fill"]} == {"GND", "VCC"}
+    paths = [p for f in layer[0].body["fill"] for p in f["path"]]
+    assert [80, 100, "ARC", 1800, 120, 100, "ARC", 1800, 80, 100] not in paths and [40, 100, "ARC", 1800, 160, 100, "ARC", 1800, 40, 100] in paths  # 安装孔 100 + 两边各 10
+    lines = [r.body for r in records(docs, "PCB", "POLY") if r.body["layerId"] == 15]
+    assert [(b["path"], b["width"]) for b in lines] == [([1000, 0, "L", 1000, 1000], 20), ([0, 0, "L", 2000, 0], 40)]
+    assert all(r.body["unusedInnerLayers"] == [15] for r in records(docs, "PCB", "VIA"))
+    assert eprj3.check(docs) == []
+    layer[0].body["fill"][0]["netName"] = "NOPE"
+    assert any("LAYER_FILL" in p and "NOPE" in p for p in eprj3.check(docs))
+
+
+def test_through_pads_tell_the_client_which_planes_they_join():
+    """接着内电层的焊盘写出它在这一层的形状，不接的隐藏。都隐藏的话，客户端重建内电层后 GND 引脚会断开。"""
+    whole = Polygon(0, "", 39, 1, "", 0, tuple(Vertex(*mils(x, y)) for x, y in ((20, 20), (1980, 20), (1980, 980), (20, 980))))  # 整层 VCC
+    relief = {"PLANECONNECTSTYLE": "Relief", "RELIEFEXPANSION": "8mil", "RELIEFAIRGAP": "10mil", "RELIEFCONDUCTORWIDTH": "10mil", "RELIEFENTRIES": "4"}
+    rules = [Rule("C", "PlaneConnect", True, 1, "All", params=relief), Rule("G", "PlaneClearance", True, 1, "All", params={"CLEARANCE": "10mil"})]
+    board = make_board()
+    # J2、J3 与 J1 同一种封装。J2 的 2 脚接 GND 而不是 VCC；J3 接法与 J1 相同，但 2 脚旁边有过孔，那圈铜只剩 4 mil
+    j1, offsets = board.components[3], {4: -900, 5: -450}
+    comps = board.components + [replace(j1, index=i, designator=f"J{i - 2}", x=j1.x + dx * MIL) for i, dx in offsets.items()]
+    pads = board.pads[:-1] + [replace(p, index=100 * i + p.index, component=i, x=p.x + dx * MIL, net=0 if i == 4 and p.name == "2" else p.net)
+                              for i, dx in offsets.items() for p in board.pads if p.component == 3]
+    near = Via(index=9, net=2, x=(1600 - 450 + 10 + 4 + 14) * MIL, y=800 * MIL, diameter=12 * MIL, hole=8 * MIL, layer_start=1, layer_end=32)
+    _, conv, docs = converted(make_board(components=comps, pads=pads, vias=[near], polygons=[whole], rules=rules))
+    assert conv.shared_footprints == {"CONN": 2}
+    names = {r.body["parentId"]: r.body["value"] for r in records(docs, "PCB", "ATTR") if r.body["key"] == "Designator"}
+    uuid = {names[r.body["parentId"]]: r.body["value"] for r in records(docs, "PCB", "ATTR") if r.body["key"] == "Footprint"}
+    assert uuid["J1"] == uuid["J3"] != uuid["J2"]
+    pad = {d.uuid: {r.body["num"]: r.body for r in d.records if r.type == "PAD"} for d in docs if d.doc_type == "FOOTPRINT"}
+    joined, cut = pad[uuid["J1"]]["2"], pad[uuid["J2"]]["2"]
+    # 槽孔 20 × 50，槽与焊盘的长边垂直；最窄的一圈是 J3 的 4 mil
+    assert joined["specialPad"] == [{"startLayer": 15, "endLayer": 15, "pad": {"padType": "OVAL", "width": 28, "height": 58}}]
+    assert joined["unusedInnerLayers"] == [] and joined["defaultPad"]["width"] == 80
+    assert cut["specialPad"] == [] and cut["unusedInnerLayers"] == [15]
+    assert pad[uuid["J1"]]["3"]["unusedInnerLayers"] == []  # 贴片焊盘与内电层无关

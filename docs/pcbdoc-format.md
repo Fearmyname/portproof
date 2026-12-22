@@ -184,6 +184,8 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同。
 
 **铜层叠层。** 从 `LAYER1NEXT` 开始，沿 `LAYER{n}NEXT` 一直走到编号 32（底层），途经的就是全部铜层。编号 1–32 是信号层（1 顶层，32 底层），39–54 是负片内电层。每层另有 `LAYER{n}NAME`（层名）和 `LAYER{n}COPTHICK`（铜厚，如 `1.4mil`）。C3 的叠层：1 Top Layer → 39 Int1 (GND) → 2 Int2 (Sign) → 41 Int3 (PWR) → 40 Int4 (GND) → 32 Bottom Layer。
 
+**内电层的网络和内缩。** `PLANE{n}NETNAME` 是整层只有一个网络时的网络名，n 为层编号减 38；分成几块时写着 `(Multiple Nets)` 之类带括号的说明，要看 Polygons6。`PLANE{n}PULLBACK` 是铜从板边内缩的距离，这里的 n 只是序号，属于哪一层要看同名的 `.LAYER` 键：C3 的第 2 条属于 PLANE3。
+
 **用户原点。** `ORIGINX`、`ORIGINY` 是 Altium 界面上显示坐标的零点，例如 C1 为 (3145 mil, 2925 mil)。写入器把它设为嘉立创EDA 画布的原点，两边显示的坐标一致。
 
 **板框。** 顶点依次为 `VX{i}`、`VY{i}`；`KIND{i}` 非 0 时该顶点带一段圆弧，圆心 `CX{i}`、`CY{i}`，半径 `R{i}`，起止角 `SA{i}`、`EA{i}`。圆弧与相邻顶点如何连接，留到写入器阶段用原厂 Gerber 核对。
@@ -211,7 +213,29 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同。
 
 用原厂 Gerber 的区域（G36/G37）核对过：C1–C3 顶层、底层共 106 块铜皮和 257 个孔洞，外接矩形和面积都对得上，面积偏差不超过 0.1%。Altium 输出时会把相互接触或重叠的同层铜皮合成一个轮廓（C2、C3 各有一处），孔洞输出为亮极性的区域。
 
-**Polygons6。** 铺铜的定义，属性记录：LAYER（V7 层名）、NET（网络序号）、NAME（按逗号分隔的字符码存放，例如 71,78,68 即 GND）、HATCHSTYLE、POURINDEX，外框顶点的键与 Board6 的板框相同（KIND、VX、VY、CX、CY、R、SA、EA）。C1–C4 共 159 块灌出来的铜皮都落在所属铺铜的外框里，层也一致。
+**Polygons6。** 铺铜的定义，属性记录：LAYER（V7 层名）、NET（网络序号）、NAME（按逗号分隔的字符码存放，例如 71,78,68 即 GND）、HATCHSTYLE、POURINDEX，外框顶点的键与 Board6 的板框相同（KIND、VX、VY、CX、CY、R、SA、EA）。C1–C4 共 159 块灌出来的铜皮都落在所属铺铜的外框里，层也一致。POLYGONTYPE 为 `Split Plane` 的不是铺铜，而是内电层的一个分区，见下节。
+
+## 内电层
+
+负片内电层（编号 39–54）在文件里没有铜皮，只有下面几样，铜皮要自己算：
+
+- **分区：** Polygons6 里 POLYGONTYPE 为 `Split Plane` 的记录，给出层、网络和外框。C2 的两层各 1 个分区，C3 的 Int1、Int4 各 1 个，Int3 有 8 个。
+- **分割线和边框线：** 画在内电层上的走线、圆弧。边框线的铺铜索引是 0xFFFE，见[坐标与索引](#坐标与索引)。分区的外框已经扣掉了这些线的宽度。
+- **规则：** `PlaneClearance` 的 CLEARANCE 是孔边到铜的间距；`PlaneConnect` 决定同网络的孔怎么连接。PlaneConnect 的参数在新版文件里分焊盘、过孔两套，前缀为 `PAD.`、`VIA.`；旧版只有一套，没有前缀。PLANECONNECTSTYLE 取 Direct（直接连接）、Relief（散热连接）或 NoConnect（不连接）。
+
+每个分区整片是铜，再按每个孔挖掉一块。孔所在的分区与孔的网络相同时按 PlaneConnect 连接，否则避让：
+
+| 情形 | 挖掉的图案 |
+|---|---|
+| 避让（网络不同、没有网络，或规则为 NoConnect） | 直径为 孔径 + 2 × CLEARANCE 的圆 |
+| 直接连接 | 不挖 |
+| 散热连接 | 孔边先留 RELIEFEXPANSION 宽的一圈铜，再挖 RELIEFAIRGAP 宽的一圈，由 RELIEFENTRIES 根 RELIEFCONDUCTORWIDTH 宽的连线接到整片铜上，方向是 45°、135° 等 |
+
+槽孔把圆换成两端半圆的跑道形，散热连接的连线从两端的圆心引出。内电层上没有焊环。
+
+规则按 PRIORITY 从小到大找第一条作用范围匹配的。C3 就需要这样判断：安装孔 MH1–MH4 有一条单独的 PlaneConnect 规则，写着直接连接，优先于对全部对象的散热连接。
+
+**核对。** C2、C3 的原厂内电层 Gerber 是负片，闪光就是挖掉的图案。5 个内电层推出 2624 个图案，位置、尺寸（都在 0.002 mm 以内）和种类与原厂的闪光一一对应，不多不少，这项核对在 `tests/test_cases.py` 里。算出的铜皮再与原厂相减，没有超过 25 µm 的差别。
 
 ## 规则、类别与差分对
 
@@ -229,6 +253,7 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同。
 
 - BoardRegions、ComponentBodies6、ShapeBasedComponentBodies6 的字段；区域属性 KIND 除 0 以外的取值；
 - Polygons6 的属性含义，以及 Rules6 各类别参数的完整含义；
+- 内电层上的几种情形，C1–C4 里都没有，转换时会提示：方孔的避让图案，连线不是 4 根的散热连接，没有存分区、只在 Board6 里有网络名的内电层，以及规则的作用范围里用到 InNet、InNetClass、InComponent、HasFootprint、IsPad、IsVia、All 之外的条件；
 - Pads6 的子记录 2–4，以及子记录 6 里 596 字节之后的部分（全叠层焊盘的各层尺寸）；
 - Dimensions6、Texts（无 6 后缀）等其他存储区。
 

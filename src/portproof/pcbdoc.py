@@ -383,9 +383,17 @@ def _format_version(cf: CompoundFile) -> str:
 def _layer_stack(board: Props, codepage: str, warnings: list[str]) -> list[Layer]:
     """从顶层（编号 1）沿 LAYER{n}NEXT 走到底层（编号 32），途经的都是铜层。"""
 
+    # PLANE{n}PULLBACK 的 n 只是序号，属于哪一层看同名的 .LAYER：C3 的第 2 条属于 PLANE3
+    pullback = {layer_from_v7(board.text(f"PLANE{n}PULLBACK.LAYER")): board.length(f"PLANE{n}PULLBACK") for n in range(1, 17)
+                if f"PLANE{n}PULLBACK" in board}
+
     def layer(layer_id: int) -> Layer:
         name = board.text(f"LAYER{layer_id}NAME", codepage) or default_layer_name(layer_id)
-        return Layer(layer_id, name, is_plane(layer_id), board.length(f"LAYER{layer_id}COPTHICK"))
+        thickness = board.length(f"LAYER{layer_id}COPTHICK")
+        if not is_plane(layer_id):
+            return Layer(layer_id, name, False, thickness)
+        net = board.text(f"PLANE{layer_id - 38}NETNAME", codepage).strip()
+        return Layer(layer_id, name, True, thickness, "" if net.startswith("(") else net, pullback.get(layer_id, 0))
 
     if f"LAYER{TOP_LAYER}NEXT" not in board:
         warnings.append("Board6 没有叠层信息，按两层板处理")

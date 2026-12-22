@@ -109,6 +109,9 @@ def test_check_reports_records_the_client_drops():
     fp.add("ARC", "e9", {"netName": "", "layerId": 3, "startX": 0, "startY": 0, "endX": 10, "endY": 0, "angle": 90, "width": 5})
     text = "\n".join(eprj3.check([fp, pcb]))
     assert "LINE cccccccccccccccc 在非铜层 3 上，客户端会丢弃" in text
+    pcb.add("LAYER", '["LAYER",15]', {"layerId": 15, "layerType": "PLANE"})
+    pcb.add("LINE", "dddddddddddddddd", {"netName": "", "layerId": 15, "startX": 0, "startY": 0, "endX": 10, "endY": 0, "width": 5})
+    assert any("LINE dddddddddddddddd 在内电层 15 上" in p for p in eprj3.check([fp, pcb]))
     assert "封装里有 ARC e9，客户端读到它会中断" in text
 
 

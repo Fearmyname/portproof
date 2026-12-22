@@ -45,6 +45,7 @@ class Document:
     head: dict
     records: list[Record] = field(default_factory=list)
     head_ticket: int | None = None
+    _seen: tuple[int, int] = field(default=(-1, 0), repr=False, compare=False)  # (算过的记录条数, 其中最大的 ticket)
 
     @property
     def doc_type(self) -> str:
@@ -55,15 +56,17 @@ class Document:
         return self.head.get("uuid", "")
 
     def next_ticket(self) -> int:
-        tickets = [r.ticket for r in self.records if r.ticket is not None]
-        if self.head_ticket is not None:
-            tickets.append(self.head_ticket)
-        return max(tickets, default=0) + 1
+        """最大的 ticket 加一。记住上次的结果，只在有人绕过 add() 改了 records 时才重新扫一遍。"""
+        if self._seen[0] != len(self.records):
+            highest = max((r.ticket for r in self.records if r.ticket is not None), default=0)
+            self._seen = len(self.records), max(highest, self.head_ticket or 0)
+        return self._seen[1] + 1
 
     def add(self, type_: str, id_: str, body: dict) -> Record:
         """追加一条记录，ticket 取当前文档里最大的加一。"""
         record = Record(type_, id_, body, self.next_ticket())
         self.records.append(record)
+        self._seen = len(self.records), record.ticket
         return record
 
     def find(self, type_: str) -> list[Record]:
@@ -170,11 +173,12 @@ class IdMaker:
         return self._make(32, parts)
 
 
-def ring_path(points: list[tuple[float, float, float]]) -> list:
+def ring_path(points, angle_scale: int = 1) -> list:
     """闭合环的路径：[x0, y0, "L", x1, y1, ..., "ARC", 角度, x, y, ...]，最后回到起点。
 
     points 的每项是 (x, y, sweep)：sweep 为从这个点到下一个点的圆弧扫过角（度，逆时针为正），
     0 表示直线。连续的直线共用一个 "L"，每段圆弧各写一个 "ARC" 和角度。
+    LAYER_FILL 里的角度放大 10 倍（angle_scale=10），这是客户端自己存盘的写法。
     """
     if not points:
         return []
@@ -184,7 +188,7 @@ def ring_path(points: list[tuple[float, float, float]]) -> list:
     for k in range(n):
         x, y, sweep = points[(k + 1) % n][0], points[(k + 1) % n][1], points[k][2]
         if sweep:
-            out += ["ARC", num(sweep, 6), num(x), num(y)]
+            out += ["ARC", num(sweep * angle_scale, 6), num(x), num(y)]
             mode = "ARC"
         else:
             if mode != "L":
@@ -290,14 +294,16 @@ def check(documents: list[Document]) -> list[str]:
 
 def _check_geometry(doc: Document, where: str) -> list[str]:
     problems = []
+    planes = {r.body.get("layerId") for r in doc.records if r.type == "LAYER" and r.body and r.body.get("layerType") == "PLANE"}
     for r in doc.records:
         b = r.body
         if not b:
             continue
         if r.type == "ARC" and doc.doc_type == "FOOTPRINT":
             problems.append(f"{where}：封装里有 ARC {r.id}，客户端读到它会中断，后面的器件全部丢失")
-        elif r.type in ("LINE", "ARC") and not is_copper(b.get("layerId", 0)):
-            problems.append(f"{where}：{r.type} {r.id} 在非铜层 {b.get('layerId')} 上，客户端会丢弃")
+        elif r.type in ("LINE", "ARC") and (not is_copper(b.get("layerId", 0)) or b.get("layerId") in planes):
+            what = "内电层" if b.get("layerId") in planes else "非铜层"
+            problems.append(f"{where}：{r.type} {r.id} 在{what} {b.get('layerId')} 上，客户端会丢弃")
         if r.type == "LINE" and "startX" in b:
             if math.hypot(b["endX"] - b["startX"], b["endY"] - b["startY"]) < 0.1:
                 problems.append(f"{where}：LINE {r.id} 长度不足 0.1 mil，客户端会丢弃")
@@ -368,6 +374,9 @@ def _check_pcb(doc: Document, footprints: dict[str, Document], devices: dict[str
             net = r.body.get("padNet" if r.type == "PAD_NET" else "net")
             if net and net not in nets:
                 problems.append(f"{where}：{r.type} {r.id} 的网络 {net} 没有定义")
+        if r.type == "LAYER_FILL" and r.body:
+            for name in sorted({f.get("netName") for f in r.body.get("fill", [])} - nets - {"", None}):
+                problems.append(f"{where}：LAYER_FILL {r.id} 的网络 {name} 没有定义")
         field_name = _NET_FIELDS.get(r.type)
         if field_name and r.body:
             net = r.body.get(field_name)

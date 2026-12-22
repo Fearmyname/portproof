@@ -22,6 +22,7 @@ from .cases import (
 from .cfb import CFBError
 from .ir import Board, mm
 from .pcbdoc import PcbDocError, read_pcbdoc
+from .planes import PlaneError
 from .precheck import PrecheckError, PrecheckReport, load_sources, precheck, same_offset
 from .writer import Conversion, convert
 
@@ -359,7 +360,7 @@ def render_conversion(report: dict) -> str:
     ]
     if report["footprint_variants"]:
         variants = "、".join(f"{k} {v} 种" for k, v in report["footprint_variants"].items())
-        lines.append(_row("封装变体", f"同名封装几何不同，分别写出：{variants}"))
+        lines.append(_row("封装变体", f"同名封装的几何或内电层接法不同，分别写出：{variants}"))
     if rb["ok"]:
         lines.append(_row("回读", f"焊盘级网表 {rb['pins']} 个引脚与源文件一致；焊盘 {rb['pads']} 个，位置最大偏差 {rb['worst_offset_mil']:.4f} mil"))
     else:
@@ -454,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         args.dir = default_data_dir()
     try:
         return args.func(args)
-    except (CFBError, PcbDocError, CaseError, FetchError, PrecheckError, eprj3.Eprj3Error, OSError) as exc:
+    except (CFBError, PcbDocError, CaseError, FetchError, PrecheckError, PlaneError, eprj3.Eprj3Error, OSError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     except LookupError as exc:

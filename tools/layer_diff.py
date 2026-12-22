@@ -6,14 +6,18 @@
     python tools/layer_diff.py C1 C2 C3
 
 两边都是制造文件，不经过本项目的 PcbDoc 解析器；读取器和写入器同时出错也会在这里露出来。
-“超差”指一边的铜超出另一边 25 µm 以上的部分。内电层还没有迁移，明确标为跳过，不算通过。
-依赖 shapely（BSD），只有这个脚本用到。
+“超差”指一边的铜超出另一边 25 µm 以上的部分。原厂的内电层是负片，先用板框减去画出来的部分还原成铜
+（边框线有 40 mil 宽，板框本身差几 mil 不影响结果）。
+
+内电层再多比一项：在客户端里重建内电层以后，原来接在这一层上的孔还是不是都接着。
+客户端按自己的规则重建，铜皮的形状会变，所以只比接没接上，不比面积。
 """
 
 from __future__ import annotations
 
 import argparse
 import math
+import os
 import re
 import sys
 import zipfile
@@ -23,13 +27,14 @@ from pathlib import Path
 from shapely import affinity, make_valid
 from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from portproof.cases import default_data_dir, load_cases  # noqa: E402
 from portproof.gerber import GerberError, _commands, _evaluate, is_gerber  # noqa: E402
-from portproof.ir import mm  # noqa: E402
+from portproof.ir import flatten, mm  # noqa: E402
 from portproof.pcbdoc import read_pcbdoc  # noqa: E402
 from portproof.precheck import load_sources, precheck  # noqa: E402
 
@@ -38,6 +43,7 @@ DRILL_TOLERANCE = 0.01  # mm
 DIAMETER_TOLERANCE = 0.0026  # mm：Altium 按英制写刀具直径，只到 0.0001 英寸，例如 1.000 mm 写成 0.0394 英寸
 SEGMENTS = 12  # 四分之一圆的段数：0.5 mm 的圆，弦与弧最多差 1 µm
 NOISE = 1e-5  # mm²，小于它的碎片是数值误差
+PLANE_SIZE = 10  # mm：外接矩形的长边超过它才算内电层的整片铜，免得把断开的焊盘自己那一圈也算作接着
 
 
 def _macro(primitives: list[list[str]], args: list[float]):
@@ -51,6 +57,12 @@ def _macro(primitives: list[list[str]], args: list[float]):
         if not prim[0] or prim[0][0] == "0":
             continue
         code, v = int(prim[0]), [_evaluate(x, variables) for x in prim[1:]]
+        if code == 7:  # 热焊盘：圆环去掉十字，没有曝光参数
+            centre, reach, half = Point(v[0], v[1]), v[2], v[4] / 2
+            piece = centre.buffer(v[2] / 2, quad_segs=SEGMENTS).difference(centre.buffer(v[3] / 2, quad_segs=SEGMENTS))
+            piece = piece.difference(box(v[0] - reach, v[1] - half, v[0] + reach, v[1] + half)).difference(box(v[0] - half, v[1] - reach, v[0] + half, v[1] + reach))
+            shape = shape.union(affinity.rotate(piece, v[5] if len(v) > 5 else 0, origin=(0, 0)))
+            continue
         if code == 1:
             piece, turn = Point(v[2], v[3]).buffer(v[1] / 2, quad_segs=SEGMENTS), v[4:5]
         elif code == 20:
@@ -201,17 +213,19 @@ def _texts(path: Path):
             yield child.name, child.read_bytes().decode("latin-1")
 
 
-def copper_layers(path: Path, count: int) -> dict[int, tuple[str, str]]:
-    """铜层序号（1 为顶层，count 为底层）→ (文件名, 内容)。先看 X2 文件属性，没有时按扩展名。"""
+def copper_layers(path: Path, board) -> dict[int, tuple[str, str]]:
+    """铜层序号（1 为顶层）→ (文件名, 内容)。先看 X2 文件属性，没有时按扩展名：GTL、GBL、Gn（中间层）、GPn（内电层）。"""
     layers = {}
+    by_extension = {"GTL": 1, "GBL": len(board.layers)}
+    for number, layer in enumerate(board.layers, 1):
+        by_extension.setdefault(f"GP{layer.id - 38}" if layer.plane else f"G{layer.id - 1}", number)
     for name, text in _texts(path):
         if not is_gerber(text):
             continue
         function = re.search(r"TF\.FileFunction,Copper,L(\d+)", text[:8192])
         inner = re.search(r"InnerLayer(\d+)\.G\d+$", name)  # 嘉立创EDA 的内层
         extension = name.rsplit(".", 1)[-1].upper()
-        number = (int(function[1]) if function else int(inner[1]) + 1 if inner
-                  else {"GTL": 1, "GBL": count}.get(extension))
+        number = int(function[1]) if function else int(inner[1]) + 1 if inner else by_extension.get(extension)
         if number is None:
             continue
         if number in layers:
@@ -224,25 +238,53 @@ def _pieces(shape) -> list:
     return sorted((p for p in getattr(shape, "geoms", [shape]) if p.area > NOISE), key=lambda p: -p.area)
 
 
+def _negative(name: str, text: str) -> bool:
+    return "TF.FilePolarity,Negative" in text[:8192] or re.search(r"\.GP\d+$", name, re.IGNORECASE) is not None
+
+
+def _copper(name: str, text: str, outline):
+    drawn = render(text, name)
+    return outline.difference(drawn) if _negative(name, text) else drawn
+
+
+def joined(copper, holes: list) -> list[bool]:
+    """每个孔有没有接在内电层的整片铜上：孔壁外 25 µm 处的一圈里，有没有属于整片铜的部分。"""
+    planes = [p for p in _pieces(copper) if max(p.bounds[2] - p.bounds[0], p.bounds[3] - p.bounds[1]) > PLANE_SIZE]
+    tree = STRtree(planes)
+    out = []
+    for (start, end), diameter, _ in holes:
+        wall = (LineString([start, end]) if start != end else Point(start)).buffer(diameter / 2 + TOLERANCE, quad_segs=SEGMENTS).exterior
+        out.append(sum(planes[k].intersection(wall).length for k in tree.query(wall)) > 0.02 * wall.length)
+    return out
+
+
 def compare(job: tuple) -> dict:
-    label, original, exported, shift = job
-    a, b = render(*reversed(original)), affinity.translate(render(*reversed(exported)), *shift)
+    label, original, exported, shift, outline, rebuilt, holes = job
+    a, b = _copper(*original, Polygon(outline)), affinity.translate(_copper(*exported, None), *shift)
     missing, extra = _pieces(a.difference(b.buffer(TOLERANCE))), _pieces(b.difference(a.buffer(TOLERANCE)))
-    return {"layer": label, "original": a.area, "client": b.area, "difference": a.symmetric_difference(b).area,
-            "missing": [(round(p.area, 4), [round(v, 2) for v in p.bounds]) for p in missing],
-            "extra": [(round(p.area, 4), [round(v, 2) for v in p.bounds]) for p in extra]}
+    report = {"layer": label, "original": a.area, "client": b.area, "difference": a.symmetric_difference(b).area,
+              "missing": [(round(p.area, 4), [round(v, 2) for v in p.bounds]) for p in missing],
+              "extra": [(round(p.area, 4), [round(v, 2) for v in p.bounds]) for p in extra]}
+    if rebuilt:
+        before, after = joined(a, holes), joined(affinity.translate(_copper(*rebuilt, None), *shift), holes)
+        report["joined"] = sum(before)
+        report["lost"] = [tuple(round(v, 2) for v in h[0][0]) for h, x, y in zip(holes, before, after) if x and not y]
+        report["gained"] = sum(1 for x, y in zip(before, after) if y and not x)
+    return report
+
+
+def drilled(sources, dx: float = 0.0, dy: float = 0.0) -> list[tuple]:
+    """钻孔文件里的全部孔：[(两个端点, 直径, 是否金属化)]，圆孔的两个端点相同。单位 mm。"""
+    out = []
+    for hit in (h for d in sources.drills for h in d.hits):
+        ends = sorted([(mm(hit.x) + dx, mm(hit.y) + dy), (mm(hit.end[0]) + dx, mm(hit.end[1]) + dy)] if hit.is_slot else [(mm(hit.x) + dx, mm(hit.y) + dy)] * 2)
+        out.append((ends, mm(hit.diameter), hit.plated))
+    return out
 
 
 def compare_drills(original, exported, shift) -> tuple[bool, str]:
     """逐孔一一配对。槽孔用两个端点比，方向不分先后。"""
-    def holes(sources, dx=0.0, dy=0.0):
-        out = []
-        for hit in (h for d in sources.drills for h in d.hits):
-            ends = sorted([(mm(hit.x) + dx, mm(hit.y) + dy), (mm(hit.end[0]) + dx, mm(hit.end[1]) + dy)] if hit.is_slot else [(mm(hit.x) + dx, mm(hit.y) + dy)] * 2)
-            out.append((ends, mm(hit.diameter), hit.plated))
-        return out
-
-    a, b = holes(original), holes(exported, *shift)
+    a, b = drilled(original), drilled(exported, *shift)
     near: dict[tuple, list[int]] = {}
     for k, (ends, _, _) in enumerate(b):
         near.setdefault((round(ends[0][0], 1), round(ends[0][1], 1)), []).append(k)
@@ -273,7 +315,7 @@ def main() -> int:
     parser.add_argument("cases", nargs="+", help="有原厂 Gerber 的用例，如 C1 C2 C3")
     parser.add_argument("--exported", type=Path, default=ROOT / "out" / "client-check", help="client_check.py 的输出目录")
     args = parser.parse_args()
-    jobs, skipped, drills, ok = [], [], [], True
+    jobs, drills, ok = [], [], True
     for case_id in map(str.upper, args.cases):
         case = load_cases()[case_id]
         board = read_pcbdoc(case.pcbdoc_path(default_data_dir()))
@@ -288,26 +330,32 @@ def main() -> int:
         same, text = compare_drills(*sources, shift)
         drills.append(f"{case_id} 钻孔：{text}")
         ok &= same
-        a, b = copper_layers(original, len(board.layers)), copper_layers(exported, len(board.layers))
+        a, b = copper_layers(original, board), copper_layers(exported, board)
+        rebuilt = exported.with_name("gerber-rebuilt")
+        c = copper_layers(rebuilt, board) if any(l.plane for l in board.layers) else {}
+        holes = drilled(sources[0])
+        outline = [(mm(x) - ours[0], mm(y) - ours[1]) for x, y in flatten(board.outline)]  # 换到原厂文件的坐标
         for number, layer in enumerate(board.layers, 1):
-            label = f"{case_id} 第 {number} 层 {layer.name}"
-            if layer.plane:
-                skipped.append(f"{label}：跳过，内电层还没有迁移")
-            elif number not in a or number not in b:
+            label = f"{case_id} 第 {number} 层 {layer.name}{'（内电层）' if layer.plane else ''}"
+            if number not in a or number not in b:
                 print(f"错误：{label} 缺文件（原厂 {number in a}，客户端 {number in b}）", file=sys.stderr)
                 return 2
             else:
-                jobs.append((label, a[number], b[number], shift))
-    with ProcessPoolExecutor() as pool:
+                jobs.append((label, a[number], b[number], shift, outline, c[number] if layer.plane else None, holes))
+    with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         for r in pool.map(compare, jobs):
             same = not r["missing"] and not r["extra"]
-            ok &= same
+            ok &= same and not r.get("lost")
             print(f"{r['layer']}：{'一致' if same else '不一致'}。原厂 {r['original']:.3f} mm²，客户端 {r['client']:.3f} mm²，"
                   f"两边共差 {r['difference']:.3f} mm²；超差：少 {len(r['missing'])} 处，多 {len(r['extra'])} 处")
             for what, items in (("少", r["missing"]), ("多", r["extra"])):
                 for area, bounds in items[:3]:
                     print(f"      {what} {area} mm²，范围 {bounds}")
-    for line in drills + skipped:
+            if "lost" in r:
+                print(f"      客户端重建内电层后：原来接在这一层的 {r['joined']} 个孔"
+                      + (f"断开了 {len(r['lost'])} 个，例如 {r['lost'][:3]}" if r["lost"] else "都还接着")
+                      + (f"，另有 {r['gained']} 个新接上" if r["gained"] else ""))
+    for line in drills:
         print(line)
     return 0 if ok else 1
 

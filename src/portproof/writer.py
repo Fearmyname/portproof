@@ -24,6 +24,7 @@ from pathlib import Path
 
 from . import eprj3
 from .eprj3 import Document, IdMaker, new_document, num, ring_path
+from .planes import Plane, solve_plane
 from .ir import (
     BOTTOM_LAYER,
     MULTI_LAYER,
@@ -116,6 +117,7 @@ class LayerMap:
     def __init__(self, board: Board) -> None:
         inner = [l for l in board.layers if l.id not in (TOP_LAYER, BOTTOM_LAYER)]
         self.inner = {l.id: (E_INNER1 + k, l) for k, l in enumerate(inner)}
+        self.planes = [E_INNER1 + k for k, l in enumerate(inner) if l.plane]
 
     def __call__(self, layer: int, flip: bool = False) -> int | None:
         if flip:
@@ -457,8 +459,38 @@ def _hole_def(pad: Pad) -> dict | None:
     return {"holeType": "ROUND", "width": d, "height": d}
 
 
-def pad_item(pad: Pad, frame: Frame, net: str) -> Item:
-    """焊盘。默认形状取本坐标系顶层那一面；另一面形状不同时写进 specialPad。"""
+def _plane_pad(pad: Pad, ring: int, relative: float) -> dict:
+    """通孔焊盘在它接着的内电层上的形状：孔加上四周 ring 宽的一圈，这一圈在铜皮里本来就是铜。"""
+    d = num(mil(pad.hole + 2 * ring))
+    if pad.hole_shape == "slot" and pad.slot_length > pad.hole and min(relative % 90, -relative % 90) < SAME_ANGLE_TOLERANCE:
+        long = num(mil(pad.slot_length + 2 * ring))
+        along = min(relative, 180 - relative) < 45  # 槽沿着焊盘的宽度方向
+        return {"padType": "OVAL", "width": long if along else d, "height": d if along else long}
+    return {"padType": "ELLIPSE", "width": d, "height": d}  # 斜放的槽孔取中间的圆，同样不超出那一圈铜
+
+
+def _plane_rings(board: Board, planes: dict[int, Plane]) -> dict[int, dict[int, int]]:
+    """内电层 → {接到这一层的通孔焊盘：孔边那圈铜的宽度}。同一封装的同一个焊盘统一取最窄的：
+    旁边的过孔不同，这一圈的宽窄就不同，不统一的话同一种封装会被拆成好几份。"""
+    pads = {p.index: p for p in board.pads}
+
+    def group(index: int) -> tuple:
+        pad = pads[index]
+        return (index,) if pad.component is None else (board.components[pad.component].footprint, pad.name)
+
+    narrowest: dict[tuple, int] = {}
+    for plane in planes.values():
+        for index, ring in plane.rings.items():
+            narrowest[group(index)] = min(ring, narrowest.get(group(index), ring))
+    return {layer: {index: narrowest[group(index)] for index in plane.rings} for layer, plane in planes.items()}
+
+
+def pad_item(pad: Pad, frame: Frame, net: str, rings: dict[int, dict[int, int]] | None = None) -> Item:
+    """焊盘。默认形状取本坐标系顶层那一面；另一面、内电层形状不同时写进 specialPad。rings 见 _plane_rings()。
+
+    Altium 的内电层上没有焊环，不接这一层的通孔焊盘在 unusedInnerLayers 里隐藏。接着的不能隐藏：
+    客户端重建内电层时会把隐藏的焊盘当成不接，四周挖空；它在别的层还连着时，DRC 也不会报。
+    """
     x, y = frame.xy(pad.x, pad.y)
     angle = frame.direction(pad.rotation)
     if pad.layer == MULTI_LAYER or pad.hole > 0:
@@ -476,6 +508,12 @@ def pad_item(pad: Pad, frame: Frame, net: str) -> Item:
     relative = 0.0
     if pad.hole_shape == "slot":
         relative = (-pad.slot_rotation if frame.flip else pad.slot_rotation) % 180
+    hidden = []
+    for inner, joined in (rings or {}).items() if pad.hole > 0 else ():
+        if pad.index in joined:
+            special.append({"startLayer": inner, "endLayer": inner, "pad": _plane_pad(pad, joined[pad.index], relative)})
+        else:
+            hidden.append(inner)
     body = {
         "groupId": 0,
         "netName": "",
@@ -500,7 +538,7 @@ def pad_item(pad: Pad, frame: Frame, net: str) -> Item:
         "spokeSpace": None,
         "spokeWidth": None,
         "spokeAngle": None,
-        "unusedInnerLayers": [],
+        "unusedInnerLayers": hidden,
         "padLen": 0,
         "propagationDelay": 0,
         "attrsMap": {},
@@ -509,10 +547,10 @@ def pad_item(pad: Pad, frame: Frame, net: str) -> Item:
 
 
 def _is_track(frame: Frame, layer: int) -> bool:
-    """能不能写成 LINE、ARC。这两种记录在客户端（4.1.128）里只表示板上的铜层走线：
-    写在非铜层上会被悄悄丢掉，导出的 Gerber 里也没有；封装里出现 ARC 更会让读入中断，
+    """能不能写成 LINE、ARC。这两种记录在客户端（4.1.128）里只表示板上信号层的走线：
+    写在非铜层、内电层上会被悄悄丢掉，导出的 Gerber 里也没有；封装里出现 ARC 更会让读入中断，
     这个器件和它后面的器件全部丢失。其余情形一律写成 POLY，编辑器自己也是这样写的。"""
-    return frame.placement is None and eprj3.is_copper(layer)
+    return frame.placement is None and eprj3.is_copper(layer) and layer not in frame.layers.planes
 
 
 def _poly(path: list, width: float, layer: int, net: str = "") -> Item:
@@ -567,6 +605,8 @@ class Converter:
         self.ids = ids
         self.layers = LayerMap(board)
         self.notes: Counter = Counter()
+        self.planes = {self.layers(l.id): solve_plane(board, l.id, self.notes) for l in board.layers if l.plane}
+        self.rings = _plane_rings(board, self.planes)
 
     def net(self, index: int | None) -> str:
         return self.board.net_name(index) or ""
@@ -575,16 +615,24 @@ class Converter:
         self.notes[text] += n
 
     def on_plane(self, p) -> bool:
-        """内电层是负片，画在上面的图元表示去掉铜（分割线、边界），不能当正片写出。"""
+        """内电层是负片，画在上面的填充、区域表示去掉铜，不能当正片写出。"""
         if not is_plane(p.layer):
             return False
-        self.note("内电层上的分割线等图元未写出，内电层本身也还没有铜（留到 W5）")
+        self.note("内电层上的填充或区域未写出")
         return True
+
+    def split_line(self, p, frame: Frame) -> bool:
+        """内电层上的线和圆弧（分割线、边框线）写成 POLY，其余情形不写。
+
+        铜皮已经由 LAYER_FILL 给出，这些线是留给以后编辑用的：客户端重建内电层时按它们分区。
+        没有分割线，C3 电源层的 8 个网络会被并成一个；没有边框线，铜会铺到离板边 10 mil 处。
+        """
+        return frame.placement is None and p.width > 0
 
     # ---- 各类图元 ----
 
     def track_items(self, t, frame: Frame) -> list[Item]:
-        if self.on_plane(t):
+        if is_plane(t.layer) and not self.split_line(t, frame):
             return []
         x1, y1 = frame.xy(t.x1, t.y1)
         x2, y2 = frame.xy(t.x2, t.y2)
@@ -614,7 +662,7 @@ class Converter:
         return [_keepout([_ring_tokens(_capsule(x1, y1, x2, y2, w / 2))], layer)]
 
     def arc_items(self, a, frame: Frame) -> list[Item]:
-        if self.on_plane(a):
+        if is_plane(a.layer) and not self.split_line(a, frame):
             return []
         sweep = (a.end_angle - a.start_angle) % 360 or 360.0
         r = mil(a.radius)
@@ -737,7 +785,8 @@ class Converter:
         return Item("VIA", {
             "groupId": 0, "netName": "", "ruleName": "", "centerX": num(x), "centerY": num(y),
             "holeDiameter": num(mil(v.hole)), "viaDiameter": num(mil(v.diameter)), "viaType": "NORMAL",
-            "topSolderExpansion": None, "bottomSolderExpansion": None, "unusedInnerLayers": [],
+            "topSolderExpansion": None, "bottomSolderExpansion": None,
+            "unusedInnerLayers": list(self.layers.planes),  # Altium 的内电层上没有焊环。过孔隐藏后重建照样接得上，与焊盘不同
         }, self.net(v.net))
 
     def text_body(self, t, frame: Frame, text: str) -> dict | None:
@@ -801,7 +850,7 @@ class Conversion:
     notes: Counter
     footprints: int
     devices: int
-    shared_footprints: dict[str, int] = field(default_factory=dict)  # 同名但几何不同的封装：名称 → 种数
+    shared_footprints: dict[str, int] = field(default_factory=dict)  # 同名但几何或内电层接法不同的封装：名称 → 种数
 
     def write(self, out_dir: str | Path) -> Path:
         root = Path(out_dir) / self.name
@@ -876,7 +925,7 @@ def convert(
     for comp in board.components:
         frame = Frame(conv.layers, Placement.of(comp))
         prims = owned[comp.index]
-        items: list[Item] = [pad_item(p, frame, conv.net(p.net)) for p in prims["pads"]]
+        items: list[Item] = [pad_item(p, frame, conv.net(p.net), conv.rings) for p in prims["pads"]]
         for t in prims["tracks"]:
             items += conv.track_items(t, frame)
         for a in prims["arcs"]:
@@ -976,7 +1025,7 @@ def convert(
 
     board_frame = Frame(conv.layers)
     for p in free["pads"]:
-        _add_item(pcb, ids, "pad", p.index, pad_item(p, board_frame, conv.net(p.net)))
+        _add_item(pcb, ids, "pad", p.index, pad_item(p, board_frame, conv.net(p.net), conv.rings))
     for v in free["vias"]:
         _add_item(pcb, ids, "via", v.index, conv.via_item(v, board_frame))
     for kind, fn in (("tracks", conv.track_items), ("arcs", conv.arc_items), ("fills", conv.fill_items), ("regions", conv.region_items)):
@@ -989,8 +1038,11 @@ def convert(
             _add_item(pcb, ids, "text", t.index, item)
     for index, item in board_strings:
         _add_item(pcb, ids, "text", index, item)
-    if board.polygons:
-        conv.note("铺铜定义未写出铺铜外框（保真模式；可编辑模式留到 W5）", len(board.polygons))
+    for layer, plane in conv.planes.items():
+        _plane_fill(pcb, layer, plane, ids, conv)
+    pours = [p for p in board.polygons if p.layer is None or not is_plane(p.layer)]
+    if pours:
+        conv.note("铺铜定义未写出铺铜外框（保真模式；可编辑模式留到 W5）", len(pours))
     if board.rules:
         conv.note("Altium 设计规则未迁移（规则映射留到 W5）", len(board.rules))
     if board.diff_pairs:
@@ -1015,6 +1067,23 @@ def convert(
         devices=len(devices),
         shared_footprints={t: len(g) for t, g in variants.items() if len(g) > 1},
     )
+
+
+def _plane_fill(pcb: Document, layer: int, plane: Plane, ids: IdMaker, conv: Converter) -> None:
+    """内电层的铜皮：LAYER_FILL，每片铜一项。客户端打开和导出时原样使用，不会重算。"""
+    fill = []
+    isolated = sum(1 for p in plane.pieces if p.isolated)
+    if isolated:
+        conv.note("内电层上的孤立铜皮，原设计如此（过孔阵列之间切出的碎块），客户端 DRC 会报未连接", isolated)
+    for k, piece in enumerate(plane.pieces):
+        fill.append({
+            "partitionId": "", "groupId": 0, "netName": piece.net or "", "layerId": layer, "width": 0,
+            "path": [eprj3.ring_path(ring.points, angle_scale=10) for ring in (piece.outline, *piece.holes)],
+            "locked": False, "zIndex": -1, "isBridgingCopper": False, "networkList": [], "refs": None, "specialColor": None,
+            "id": ids.hex16("plane", layer, k),
+        })
+    if fill:
+        pcb.add("LAYER_FILL", f'["LAYER_FILL",{layer}]', {"fill": fill})
 
 
 def _device_key(inst: _Instance) -> tuple[str, str, str]:

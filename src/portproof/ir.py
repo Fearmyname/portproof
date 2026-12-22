@@ -146,6 +146,8 @@ class Layer:
     name: str
     plane: bool  # True：负片内电层
     copper_thickness: int
+    plane_net: str = ""  # 内电层整层只有一个网络时的网络名（PLANE{n}NETNAME）；分成几块时为空，看 Polygon
+    pullback: int = 0  # 内电层的铜从板边内缩多少
 
 
 @dataclass(frozen=True)

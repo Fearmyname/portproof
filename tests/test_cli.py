@@ -1,4 +1,5 @@
 import json
+import sys
 
 from synthetic import SAMPLE_BOTTOM, SAMPLE_HOLES, SAMPLE_TOP, build_cfb, excellon_text, gerber_text, sample_pcbdoc
 
@@ -82,7 +83,7 @@ def test_convert_writes_project_and_reports_readback(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "回读　　  焊盘级网表 2 个引脚与源文件一致；焊盘 3 个，位置最大偏差 0.0000 mil" in text
     assert "自查　　  0 个问题" in text
-    assert "内电层上的分割线等图元未写出，内电层本身也还没有铜（留到 W5）：1" in text
+    assert "内电层没有分区，也没有网络，未写出铜：1" in text
     assert "lceda-pro format validate --file" in text
     project = out / "portproof"  # 文件名全是汉字，工程名退回默认值
     assert (project / "portproof.eprj3").is_file() and (project / "pcb" / "示例板.epcb2").is_file()
@@ -92,6 +93,12 @@ def test_convert_writes_project_and_reports_readback(tmp_path, capsys):
     assert report["readback"]["ok"] and report["self_check"] == []
     assert report["documents"] == {"footprints": 1, "devices": 1, "pcb": 1}
     assert report["records"]["PAD_NET"] == 2
+
+
+def test_convert_without_shapely_says_what_to_install(tmp_path, capsys, monkeypatch):
+    monkeypatch.setitem(sys.modules, "shapely.geometry", None)
+    assert main(["convert", str(write_sample(tmp_path)), "-o", str(tmp_path / "out")]) == 2  # 示例板有一个内电层
+    assert "pip install shapely" in capsys.readouterr().err
 
 
 def test_convert_rejects_bad_template(tmp_path, capsys):

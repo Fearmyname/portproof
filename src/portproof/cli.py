@@ -401,7 +401,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="portproof",
         description="迁证 PortProof：读取 Altium Designer 二进制 PcbDoc，迁移到嘉立创EDA 专业版，并出具等价证书。"
-        "当前版本提供读取器、测试工程管理、源一致性预检和 .eprj3 写入器草稿。",
+        "当前版本提供读取器、测试工程管理、源一致性预检和 .eprj3 写入器。",
     )
     parser.add_argument("--version", action="version", version=f"portproof {__version__}")
     common = argparse.ArgumentParser(add_help=False)
@@ -433,7 +433,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--codepage", default=None, help="8 位文本的代码页，例如 gbk；默认自动判定")
     p.set_defaults(func=cmd_precheck)
 
-    p = sub.add_parser("convert", parents=[common], help="转换为嘉立创EDA 专业版 .eprj3 工程（草稿：待客户端 format validate 核对）")
+    p = sub.add_parser("convert", parents=[common], help="转换为嘉立创EDA 专业版 .eprj3 工程")
     p.add_argument("target", metavar="文件或用例", help="PcbDoc 路径，或用例编号（如 C1）")
     p.add_argument("-o", "--out", type=Path, default=Path("out/eprj3"), help="输出目录，工程写在其下的 <工程名>/ 里；默认 out/eprj3")
     p.add_argument("--template", type=Path, default=None, help="客户端新建空工程里的 PCB 文件（.epcb2），沿用其中的层、规则等模板记录")

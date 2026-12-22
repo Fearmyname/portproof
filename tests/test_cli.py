@@ -82,7 +82,7 @@ def test_convert_writes_project_and_reports_readback(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "回读　　  焊盘级网表 2 个引脚与源文件一致；焊盘 3 个，位置最大偏差 0.0000 mil" in text
     assert "自查　　  0 个问题" in text
-    assert "内电层分割线未写出（内电层留到 W5）：1" in text
+    assert "内电层上的分割线等图元未写出，内电层本身也还没有铜（留到 W5）：1" in text
     assert "lceda-pro format validate --file" in text
     project = out / "portproof"  # 文件名全是汉字，工程名退回默认值
     assert (project / "portproof.eprj3").is_file() and (project / "pcb" / "示例板.epcb2").is_file()

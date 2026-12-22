@@ -1,5 +1,6 @@
 import json
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -34,16 +35,26 @@ def text(index, value, x, y, *, comp=None, layer=33, designator=False):
                 is_designator=designator, is_comment=False, source="unicode", legacy_lossy=False, stroke_width=10 * MIL)
 
 
+def altium_xy(x, y, angle, bottom, lx, ly):
+    """Altium 的放置：底层器件先左右翻转，再旋转，再平移。这里单独写一遍，不借用写入器的换算，否则公式错了也测不出来。"""
+    if bottom:
+        lx = -lx
+    a = math.radians(angle)
+    return x + lx * math.cos(a) - ly * math.sin(a), y + lx * math.sin(a) + ly * math.cos(a)
+
+
 def resistor(index, designator, x, y, angle, bottom, first_pad, nets):
-    """0402 电阻：封装坐标里焊盘在 (-20, 0)、(20, 0)，丝印一条线在 y=15。按放置方式算出板上坐标。"""
-    place = writer.Placement(x, y, angle, bottom)
+    """0402 电阻：封装坐标里焊盘在 (-20, 0)、(20, 0)，丝印一条线在 y=15。按 Altium 的放置算出板上坐标。"""
+    def place(lx, ly):
+        return altium_xy(x, y, angle, bottom, lx, ly)
+
     side = 32 if bottom else 1
     silk = 34 if bottom else 33
     pads = []
     for k, (name, lx) in enumerate((("1", -20), ("2", 20))):
-        bx, by = place.to_board(lx, 0)
+        bx, by = place(lx, 0)
         pads.append(pad(first_pad + k, name, index, nets[k], bx, by, layer=side, rotation=angle))
-    tracks = [track(100 + index, None, silk, place.to_board(-25, 15), place.to_board(25, 15), 5, comp=index)]
+    tracks = [track(100 + index, None, silk, place(-25, 15), place(25, 15), 5, comp=index)]
     comp = Component(index=index, designator=designator, footprint="R0402", layer="BOTTOM" if bottom else "TOP",
                      x=round(x * MIL), y=round(y * MIL), rotation=angle, library_reference="RES 10k")
     return comp, pads, tracks
@@ -108,8 +119,18 @@ def test_placement_round_trip(angle, bottom):
     for x, y in [(130.0, 50.0), (100.0, 80.0), (-20.5, 7.25)]:
         assert place.to_board(*place.local(x, y)) == pytest.approx((x, y))
     if angle == 0:
-        assert place.local(130, 50) == pytest.approx((-30 if bottom else 30, 0))  # 底层：封装坐标里左右镜像
-        assert place.direction(10) == pytest.approx(170 if bottom else 10)
+        assert place.local(100, 80) == pytest.approx((0, -30 if bottom else 30))  # 客户端的底层：上下翻转
+        assert place.direction(10) == pytest.approx(350 if bottom else 10)
+
+
+@pytest.mark.parametrize("rotation", [0, 45, 90, 180, 270])
+def test_bottom_components_match_altium(rotation):
+    """Altium 左右翻转、客户端上下翻转，差 180°：写出的角度要补上，否则对称器件的两个焊盘会对调。"""
+    comp = Component(index=0, designator="U1", footprint="F", layer="BOTTOM", x=1000 * MIL, y=2000 * MIL, rotation=float(rotation))
+    place = writer.Placement.of(comp)
+    assert place.angle == (rotation + 180) % 360
+    for lx, ly in [(-20, 0), (20, 0), (15, 40)]:
+        assert place.to_board(lx, ly) == pytest.approx(altium_xy(1000, 2000, rotation, True, lx, ly))
 
 
 def test_keyhole_square_with_square_hole():
@@ -137,7 +158,7 @@ def test_converts_synthetic_board_with_exact_readback():
     # R1、R2（转 90°）、R3（底层）是同一个封装
     assert conv.footprints == 2 and conv.devices == 2
     comps = {r.id: r.body for r in records(docs, "PCB", "COMPONENT")}
-    assert sorted(c["layerId"] for c in comps.values()) == [1, 1, 1, 2]
+    assert sorted((c["layerId"], c["angle"]) for c in comps.values()) == [(1, 0), (1, 0), (1, 90), (2, 180)]
     assert conv.name == "a" and conv.pcb_title == "样板 A"
     assert set(conv.files) == {"a.eprj3", "pcb/样板 A.epcb2"}
     index = json.loads(conv.files["a.eprj3"])
@@ -154,10 +175,11 @@ def test_pad_shapes_and_holes():
     slot = pads[("2", 12)]
     assert slot["defaultPad"] == {"padType": "OVAL", "width": 80, "height": 40}
     assert slot["hole"] == {"holeType": "SLOT", "width": 50, "height": 20} and slot["relativeAngle"] == 90
-    assert pads[("3", 1)]["defaultPad"] == {"padType": "RECT", "width": 40, "height": 20, "radius": 5}  # 50% × 短边的一半
+    assert pads[("3", 1)]["defaultPad"] == {"padType": "RECT", "width": 40, "height": 20, "radius": 50}  # 百分比，不是 mil
     octagon = pads[("4", 12)]
     assert octagon["defaultPad"]["padType"] == "POLYGON" and octagon["hole"]["holeType"] == "RECT"
-    assert len(eprj3.path_points(octagon["defaultPad"]["path"])) == 9
+    corners = eprj3.path_points(octagon["defaultPad"]["path"])  # J1 在 (1500, 800)，这个焊盘在 (1800, 800)
+    assert len(corners) == 9 and (min(x for x, _ in corners), max(x for x, _ in corners)) == (270, 330)  # 封装里的绝对坐标
     free = records(docs, "PCB", "PAD")
     assert [(p.body["num"], p.body["plated"], p.body["layerId"]) for p in free] == [("MH", False, 12)]
 
@@ -167,21 +189,22 @@ def test_degenerate_primitives_are_rewritten():
     arcs = records(docs, "PCB", "ARC")
     assert [a.body["angle"] for a in arcs] == [180, 180]  # 整圆拆成两段
     fills = [r.body for r in records(docs, "PCB", "FILL")]
-    dots = [f for f in fills if f["path"][0][0] == "CIRCLE"]
-    assert dots == [{**dots[0], "path": [["CIRCLE", 900, 900, 6]], "netName": "GND"}]  # 零长度走线 → 圆形填充
+    dots = [f for f in fills if f["path"][0] == [894, 900, "ARC", -180, 906, 900, "ARC", -180, 894, 900]]
+    assert [f["netName"] for f in dots] == ["GND"]  # 零长度走线 → 两段半圆围成的圆
     lines = [r.body for r in records(docs, "PCB", "LINE")]
     assert any(l["netName"] == "SIG" and l["layerId"] == 1 for l in lines)  # 扫过角 0.05° 的圆弧 → 直线
     keepouts = records(docs, "PCB", "REGION")
     assert len(keepouts) == 1 and keepouts[0].body["regionType"] == "PROHIBIT" and keepouts[0].body["layerId"] == 12
     notes = dict(conv.notes)
     assert notes["零长度走线写成圆形填充"] == 1 and notes["整圆拆成两段半圆弧"] == 1
-    assert notes["内电层分割线未写出（内电层留到 W5）"] == 1
+    assert notes["内电层上的分割线等图元未写出，内电层本身也还没有铜（留到 W5）"] == 1
+    assert not [r for r in records(docs, "PCB", "LINE") if r.body["layerId"] >= 15]
     assert notes["带孔的铜皮用零宽的缝把孔并进外轮廓"] == 1
 
 
 def test_region_with_hole_becomes_one_ring():
     _, _, docs = converted()
-    region = next(r.body for r in records(docs, "PCB", "FILL") if r.body["path"][0][0] != "CIRCLE" and r.body["netName"] == "GND")
+    region = next(r.body for r in records(docs, "PCB", "FILL") if "L" in r.body["path"][0] and r.body["netName"] == "GND")
     assert len(region["path"]) == 1  # 一个环，不靠填充规则挖孔
     points = eprj3.path_points(region["path"][0])
     assert (300, 500) in points and (100, 300) in points
@@ -255,3 +278,57 @@ def test_template_missing_inner_layer_gets_one():
     inner = next(r.body for r in pcb.records if r.id == '["LAYER",15]')
     assert (inner["layerType"], inner["use"]) == ("PLANE", True)
     assert eprj3.check(docs) == []
+
+
+def test_only_board_copper_is_written_as_line_or_arc():
+    """客户端丢弃非铜层上的 LINE、ARC；封装里出现 ARC 时，这个器件和后面的器件都读不出来。"""
+    board = make_board()
+    silk = [track(50, None, 33, (10, 10), (90, 10)), track(51, None, 57, (10, 20), (90, 20))]
+    arcs = [arc(50, None, 33, (500, 520), 10, (0.0, 90.0), comp=0), arc(51, None, 34, (300, 900), 20, (0.0, 180.0)), arc(52, 2, 1, (300, 800), 20, (0.0, 180.0))]
+    _, _, docs = converted(make_board(tracks=board.tracks + silk, arcs=arcs))
+    assert not records(docs, "FOOTPRINT", "LINE") and not records(docs, "FOOTPRINT", "ARC")
+    assert {r.body["layerId"] for r in records(docs, "PCB", "LINE")} == {1}
+    assert [r.body["layerId"] for r in records(docs, "PCB", "ARC")] == [1]
+    drawn = [r.body for r in records(docs, "PCB", "POLY") if r.body["polyType"] == "NORMAL"]
+    assert sorted((b["layerId"], b["path"][2]) for b in drawn) == [(3, "L"), (4, "ARC"), (14, "L")]
+    assert [10, 20, "ARC", 90, 0, 30] in [r.body["path"] for r in records(docs, "FOOTPRINT", "POLY")]
+    assert eprj3.check(docs) == []
+
+
+def test_component_copper_with_a_net_is_written_on_the_board():
+    """客户端不认封装内图元的网络：散热焊盘下的过孔、加大焊盘的铜皮留在封装里就成了无网络的铜。"""
+    board = make_board()
+    vias = board.vias + [Via(index=1, net=0, x=500 * MIL, y=500 * MIL, diameter=20 * MIL, hole=10 * MIL, layer_start=1, layer_end=32, component=0),
+                         Via(index=2, net=None, x=510 * MIL, y=520 * MIL, diameter=20 * MIL, hole=10 * MIL, layer_start=1, layer_end=32, component=0)]
+    fills = [Fill(index=0, layer=1, net=1, component=0, x1=505 * MIL, y1=490 * MIL, x2=540 * MIL, y2=510 * MIL, rotation=0.0)]
+    _, conv, docs = converted(make_board(vias=vias, fills=fills))
+    assert sorted(r.body["netName"] for r in records(docs, "PCB", "VIA")) == ["GND", "GND"]
+    assert len(records(docs, "FOOTPRINT", "VIA")) == 1  # 没有网络的定位孔留在封装里
+    assert "VCC" in [r.body["netName"] for r in records(docs, "PCB", "FILL")] and not records(docs, "PCB", "FOOTPRINT_NET")
+    assert conv.notes["属于器件、带网络的铜皮和过孔写成板上的图元，移动器件时不会跟着走"] == 2
+
+
+def test_keepout_fill_is_not_copper():
+    fill = Fill(index=0, layer=1, net=None, component=None, x1=0, y1=0, x2=100 * MIL, y2=50 * MIL, rotation=0.0, keepout=True)
+    _, conv, docs = converted(make_board(fills=[fill], tracks=[], regions=[]))
+    assert not records(docs, "PCB", "FILL")
+    region = records(docs, "PCB", "REGION")[0].body
+    assert (region["layerId"], region["regionType"]) == (1, "PROHIBIT") and conv.notes["禁止布线填充写成禁止区域"] == 1
+
+
+def test_components_with_different_descriptions_keep_their_own():
+    board = make_board()
+    parts = [replace(c, description={"R1": "电阻 10kΩ", "R2": "电阻 10kΩ", "R3": "Resistor"}.get(c.designator, "")) for c in board.components]
+    _, conv, docs = converted(make_board(components=parts))
+    assert conv.footprints == 2 and conv.devices == 3  # 封装照样共用，R3 的描述不同，单独一个器件文档
+    described = {d.uuid: r.body["attributes"]["Description"] for d in docs if d.doc_type == "DEVICE" for r in d.records if r.type == "META"}
+    attrs = {(r.body["parentId"], r.body["key"]): r.body["value"] for r in records(docs, "PCB", "ATTR")}
+    names = {cid: v for (cid, key), v in attrs.items() if key == "Designator"}
+    assert {names[cid]: described[v] for (cid, key), v in attrs.items() if key == "Device"} == {"R1": "电阻 10kΩ", "R2": "电阻 10kΩ", "R3": "Resistor", "J1": ""}
+
+
+def test_truetype_text_gets_a_sensible_stroke():
+    """TrueType 文字的笔画宽度字段没有意义，C4 里 2 mm 高的字写着 10 mm。"""
+    label = replace(text(1, "迁证", 50, 950), font_type=1, stroke_width=round(393.7 * MIL))
+    _, _, docs = converted(make_board(texts=[label]))
+    assert [r.body["strokeWidth"] for r in records(docs, "PCB", "STRING")] == [6]  # 字高 60 mil 的 1/10

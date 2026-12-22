@@ -103,6 +103,15 @@ def test_check_reports_pad_net_problems():
     assert "没有板框" in text
 
 
+def test_check_reports_records_the_client_drops():
+    fp, pcb = two_docs()
+    pcb.add("LINE", "cccccccccccccccc", {"netName": "", "layerId": 3, "startX": 0, "startY": 0, "endX": 10, "endY": 0, "width": 5})
+    fp.add("ARC", "e9", {"netName": "", "layerId": 3, "startX": 0, "startY": 0, "endX": 10, "endY": 0, "angle": 90, "width": 5})
+    text = "\n".join(eprj3.check([fp, pcb]))
+    assert "LINE cccccccccccccccc 在非铜层 3 上，客户端会丢弃" in text
+    assert "封装里有 ARC e9，客户端读到它会中断" in text
+
+
 def test_component_ticket_must_precede_its_attributes():
     fp, pcb = two_docs()
     for r in pcb.records:

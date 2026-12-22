@@ -84,6 +84,11 @@ def new_document(doc_type: str, uuid: str, client: str, ms: int) -> Document:
     return Document(head, [], head_ticket=1)
 
 
+def is_copper(layer: int) -> bool:
+    """嘉立创EDA 的铜层编号：1 顶层，2 底层，15–46 内层。"""
+    return layer in (1, 2) or 15 <= layer <= 46
+
+
 def num(value: float, digits: int = 4) -> int | float:
     """写入用的数值：保留 digits 位小数（mil 下 4 位即 Altium 的内部精度），整数写成整数。"""
     rounded = round(float(value), digits)
@@ -289,6 +294,10 @@ def _check_geometry(doc: Document, where: str) -> list[str]:
         b = r.body
         if not b:
             continue
+        if r.type == "ARC" and doc.doc_type == "FOOTPRINT":
+            problems.append(f"{where}：封装里有 ARC {r.id}，客户端读到它会中断，后面的器件全部丢失")
+        elif r.type in ("LINE", "ARC") and not is_copper(b.get("layerId", 0)):
+            problems.append(f"{where}：{r.type} {r.id} 在非铜层 {b.get('layerId')} 上，客户端会丢弃")
         if r.type == "LINE" and "startX" in b:
             if math.hypot(b["endX"] - b["startX"], b["endY"] - b["startY"]) < 0.1:
                 problems.append(f"{where}：LINE {r.id} 长度不足 0.1 mil，客户端会丢弃")

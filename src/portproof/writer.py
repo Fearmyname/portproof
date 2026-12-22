@@ -9,8 +9,7 @@
 铜皮（FILL），不写铺铜外框，铜皮与原厂完全一致；只写外框、由客户端重新灌铜的可编辑模式留到 W5。
 
 封装从板上器件的实际图元反推：把属于器件的焊盘、走线、文字等换算到器件自己的坐标系，几何完全相同的
-器件共用一个封装文档。底层器件按“先在封装坐标系里左右镜像、再旋转、再平移”的约定反推，
-这一约定还没有用客户端核对（见 docs/eprj3-format.md 的待确认清单）。
+器件共用一个封装文档。底层器件的翻转约定见 Placement。
 """
 
 from __future__ import annotations
@@ -34,6 +33,8 @@ from .ir import (
     Component,
     Pad,
     Vertex,
+    is_copper,
+    is_plane,
     natural_key,
     signed_sweep,
 )
@@ -130,9 +131,12 @@ class LayerMap:
 
 @dataclass(frozen=True)
 class Placement:
-    """器件的放置：位置（mil）、旋转角（逆时针）、是否在底层。
+    """器件在嘉立创EDA 里的放置：位置（mil）、旋转角（逆时针）、是否在底层。
 
-    封装坐标 → 板上坐标：底层先 x 取反，再旋转 angle，再平移到 (x, y)。local() 是它的逆运算。
+    封装坐标 → 板上坐标：底层先上下翻转（y 取反），再旋转 angle，再平移到 (x, y)。local() 是它的逆运算。
+    这是客户端 4.1.128 的约定，用 C3 的 90 个、C4 的 2 个底层器件逐个引脚核对过。
+
+    Altium 的底层器件是先左右翻转（x 取反）再旋转，两者正好差 180°，见 of()。
     """
 
     x: float
@@ -142,24 +146,26 @@ class Placement:
 
     @classmethod
     def of(cls, comp: Component) -> "Placement":
-        return cls(mil(comp.x), mil(comp.y), comp.rotation % 360, comp.layer == "BOTTOM")
+        """Altium 器件的放置。底层器件的角度加 180°，这样反推出来的封装与顶层器件的朝向一致，可以共用。"""
+        bottom = comp.layer == "BOTTOM"
+        return cls(mil(comp.x), mil(comp.y), (comp.rotation + (180 if bottom else 0)) % 360, bottom)
 
     def local(self, x: float, y: float) -> tuple[float, float]:
         dx, dy = x - self.x, y - self.y
         a = math.radians(-self.angle)
         lx, ly = dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a)
-        return (-lx, ly) if self.bottom else (lx, ly)
+        return (lx, -ly) if self.bottom else (lx, ly)
 
     def to_board(self, lx: float, ly: float) -> tuple[float, float]:
         if self.bottom:
-            lx = -lx
+            ly = -ly
         a = math.radians(self.angle)
         return self.x + lx * math.cos(a) - ly * math.sin(a), self.y + lx * math.sin(a) + ly * math.cos(a)
 
     def direction(self, angle: float) -> float:
         """板上的方向角 → 封装坐标系里的方向角。"""
         a = angle - self.angle
-        return (180 - a) % 360 if self.bottom else a % 360
+        return -a % 360 if self.bottom else a % 360
 
     def sweep(self, sweep: float) -> float:
         return -sweep if self.bottom else sweep
@@ -414,19 +420,29 @@ def same_items(a: list[Item], b: list[Item]) -> bool:
     return len(a) == len(b) and all(x.type == y.type and x.num == y.num and _close(x.body, y.body) for x, y in zip(a, b))
 
 
-def _pad_def(shape: str, size: tuple[int, int], radius: int) -> dict:
+def _pad_def(pad: Pad, side: int, x: float, y: float, angle: float) -> dict:
+    """焊盘在 Altium 某一面（1 顶层 / 32 底层）的形状。(x, y) 和 angle 是焊盘在所写坐标系里的中心和转角。
+
+    RECT 的 radius 是圆角占短边一半的百分比（0–100），与 Altium 的存法相同。格式文档写的是 mil，
+    但用客户端 4.1.128 导出 Gerber 实测是百分比：40×20 mil 的焊盘写 25，圆角为 2.5 mil。
+    """
+    shape, size, _ = pad.on_side(side)
     w, h = mil(size[0]), mil(size[1])
     if shape == "round":
         if size[0] == size[1]:
             return {"padType": "ELLIPSE", "width": num(w), "height": num(h)}
         return {"padType": "OVAL", "width": num(w), "height": num(h)}
     if shape == "rounded_rect":
-        return {"padType": "RECT", "width": num(w), "height": num(h), "radius": num(mil(radius))}
+        percent = pad.corner_radius[1 if side == BOTTOM_LAYER else 0]
+        return {"padType": "RECT", "width": num(w), "height": num(h), "radius": num(percent)}
     if shape == "octagon":
+        # 多边形焊盘的路径是所在文档的绝对坐标，角度要先转好：客户端不会再按 centerX、centerY、padAngle 变换它
         c = min(w, h) / 4  # 倒角取短边的 1/4：沿用常见做法，尚未与 Gerber 的八边形光圈核对
         hw, hh = w / 2, h / 2
         corners = [(-hw + c, -hh), (hw - c, -hh), (hw, -hh + c), (hw, hh - c), (hw - c, hh), (-hw + c, hh), (-hw, hh - c), (-hw, -hh + c)]
-        return {"padType": "POLYGON", "path": eprj3.polyline_path(corners + corners[:1])}
+        cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        placed = [(x + px * cos - py * sin, y + px * sin + py * cos) for px, py in corners]
+        return {"padType": "POLYGON", "path": eprj3.polyline_path(placed + placed[:1])}
     return {"padType": "RECT", "width": num(w), "height": num(h), "radius": 0}
 
 
@@ -444,17 +460,17 @@ def _hole_def(pad: Pad) -> dict | None:
 def pad_item(pad: Pad, frame: Frame, net: str) -> Item:
     """焊盘。默认形状取本坐标系顶层那一面；另一面形状不同时写进 specialPad。"""
     x, y = frame.xy(pad.x, pad.y)
+    angle = frame.direction(pad.rotation)
     if pad.layer == MULTI_LAYER or pad.hole > 0:
         layer = E_MULTI
         top_side = frame.side(TOP_LAYER)  # 本坐标系的顶层对应 Altium 的哪一面
-        default = _pad_def(*pad.on_side(top_side))
-        other = _pad_def(*pad.on_side(_FLIP[top_side]))
+        default = _pad_def(pad, top_side, x, y, angle)
+        other = _pad_def(pad, _FLIP[top_side], x, y, angle)
         special = [] if other == default else [{"startLayer": E_BOTTOM, "endLayer": E_BOTTOM, "pad": other}]
     else:
         layer = E_TOP if frame.side(pad.layer) == TOP_LAYER else E_BOTTOM
-        default = _pad_def(*pad.on_side(pad.layer))
+        default = _pad_def(pad, pad.layer, x, y, angle)
         special = []
-    angle = frame.direction(pad.rotation)
     if default.get("padType") != "POLYGON":
         angle %= 180  # 这几种形状转 180° 不变
     relative = 0.0
@@ -492,11 +508,26 @@ def pad_item(pad: Pad, frame: Frame, net: str) -> Item:
     return Item("PAD", body, net, pad.name)
 
 
-def _line(x1, y1, x2, y2, width, layer, net="") -> Item:
+def _is_track(frame: Frame, layer: int) -> bool:
+    """能不能写成 LINE、ARC。这两种记录在客户端（4.1.128）里只表示板上的铜层走线：
+    写在非铜层上会被悄悄丢掉，导出的 Gerber 里也没有；封装里出现 ARC 更会让读入中断，
+    这个器件和它后面的器件全部丢失。其余情形一律写成 POLY，编辑器自己也是这样写的。"""
+    return frame.placement is None and eprj3.is_copper(layer)
+
+
+def _poly(path: list, width: float, layer: int, net: str = "") -> Item:
+    return Item("POLY", {
+        "groupId": 0, "netName": "", "layerId": layer, "width": num(width), "path": path, "polyType": "NORMAL",
+    }, net)
+
+
+def _line(x1, y1, x2, y2, width, layer, net="", track: bool = True) -> Item:
     """直线。两个端点按坐标排序：Altium 旋转器件时会调换走线的起点和终点，排序后同一封装的
-    各个实例才能写成同样的记录。"""
+    各个实例才能写成同样的记录。track 为假时写成 POLY（见 _is_track）。"""
     if (round(x2, 3), round(y2, 3)) < (round(x1, 3), round(y1, 3)):
         x1, y1, x2, y2 = x2, y2, x1, y1
+    if not track:
+        return _poly([num(x1), num(y1), "L", num(x2), num(y2)], width, layer, net)
     return Item("LINE", {
         "groupId": 0, "netName": "", "layerId": layer,
         "startX": num(x1), "startY": num(y1), "endX": num(x2), "endY": num(y2),
@@ -511,9 +542,14 @@ def _fill(path: list, layer: int, net: str = "") -> Item:
     }, net)
 
 
+def _circle(x: float, y: float, r: float) -> list:
+    """圆的路径：两段半圆。不用 ["CIRCLE", …]：客户端导出 Gerber 时会把那种写法的圆加粗 0.2 mil。"""
+    return _ring_tokens([(x - r, y, -180.0, x, y), (x + r, y, -180.0, x, y)])
+
+
 def _dot(x, y, width, layer, net="") -> Item:
     """零长度的线：客户端会丢弃，改写成同样大小的圆形填充。"""
-    return _fill([["CIRCLE", num(x), num(y), num(width / 2)]], layer, net)
+    return _fill([_circle(x, y, width / 2)], layer, net)
 
 
 def _keepout(path: list, layer: int) -> Item:
@@ -538,11 +574,17 @@ class Converter:
     def note(self, text: str, n: int = 1) -> None:
         self.notes[text] += n
 
+    def on_plane(self, p) -> bool:
+        """内电层是负片，画在上面的图元表示去掉铜（分割线、边界），不能当正片写出。"""
+        if not is_plane(p.layer):
+            return False
+        self.note("内电层上的分割线等图元未写出，内电层本身也还没有铜（留到 W5）")
+        return True
+
     # ---- 各类图元 ----
 
     def track_items(self, t, frame: Frame) -> list[Item]:
-        if t.plane_border:
-            self.note("内电层分割线未写出（内电层留到 W5）")
+        if self.on_plane(t):
             return []
         x1, y1 = frame.xy(t.x1, t.y1)
         x2, y2 = frame.xy(t.x2, t.y2)
@@ -559,7 +601,7 @@ class Converter:
         if math.hypot(x2 - x1, y2 - y1) < MIN_LINE:
             self.note("零长度走线写成圆形填充")
             return [_dot((x1 + x2) / 2, (y1 + y2) / 2, w, layer, self.net(t.net))]
-        return [_line(x1, y1, x2, y2, w, layer, self.net(t.net))]
+        return [_line(x1, y1, x2, y2, w, layer, self.net(t.net), _is_track(frame, layer))]
 
     def _keepout_line(self, layer_id, frame, x1, y1, x2, y2, w) -> list[Item]:
         layer = E_MULTI if layer_id == KEEPOUT else frame.layer(layer_id)
@@ -568,12 +610,11 @@ class Converter:
             return []
         self.note("禁止布线线条写成禁止区域")
         if math.hypot(x2 - x1, y2 - y1) < MIN_LINE:
-            return [_keepout([["CIRCLE", num((x1 + x2) / 2), num((y1 + y2) / 2), num(w / 2)]], layer)]
+            return [_keepout([_circle((x1 + x2) / 2, (y1 + y2) / 2, w / 2)], layer)]
         return [_keepout([_ring_tokens(_capsule(x1, y1, x2, y2, w / 2))], layer)]
 
     def arc_items(self, a, frame: Frame) -> list[Item]:
-        if a.plane_border:
-            self.note("内电层分割线未写出（内电层留到 W5）")
+        if self.on_plane(a):
             return []
         sweep = (a.end_angle - a.start_angle) % 360 or 360.0
         r = mil(a.radius)
@@ -610,7 +651,7 @@ class Converter:
                 self.note("极小圆弧写成圆形填充")
                 return [_dot((x1 + x2) / 2, (y1 + y2) / 2, w, layer, net)]
             self.note(f"扫过角小于 {MIN_SWEEP}° 的圆弧写成直线")
-            return [_line(x1, y1, x2, y2, w, layer, net)]
+            return [_line(x1, y1, x2, y2, w, layer, net, _is_track(frame, layer))]
         pieces = [(a.start_angle, sweep)]
         if sweep > FULL_SWEEP:
             self.note("整圆拆成两段半圆弧")
@@ -621,6 +662,9 @@ class Converter:
             s = frame.sweep(s)
             if s < 0:  # 统一写成逆时针，底层器件镜像后的圆弧也一样
                 x1, y1, x2, y2, s = x2, y2, x1, y1, -s
+            if not _is_track(frame, layer):
+                items.append(_poly([num(x1), num(y1), "ARC", num(s, 6), num(x2), num(y2)], w, layer, net))
+                continue
             items.append(Item("ARC", {
                 "groupId": 0, "layerId": layer, "netName": "",
                 "startX": num(x1), "startY": num(y1), "endX": num(x2), "endY": num(y2),
@@ -629,6 +673,8 @@ class Converter:
         return items
 
     def fill_items(self, f, frame: Frame) -> list[Item]:
+        if self.on_plane(f):
+            return []
         cx, cy = (f.x1 + f.x2) / 2, (f.y1 + f.y2) / 2
         a = math.radians(f.rotation)
         corners = []
@@ -637,9 +683,13 @@ class Converter:
             by = cy + (x - cx) * math.sin(a) + (y - cy) * math.cos(a)
             corners.append((*frame.xy(bx, by), 0.0, 0.0, 0.0))
         ring = _ring_tokens(_oriented(corners, clockwise=True))
-        if f.layer == KEEPOUT:
+        if f.keepout or f.layer == KEEPOUT:
+            layer = E_MULTI if f.layer == KEEPOUT else frame.layer(f.layer)
+            if layer is None:
+                self.note("禁止布线填充未写出（层无法对应）")
+                return []
             self.note("禁止布线填充写成禁止区域")
-            return [_keepout([ring], E_MULTI)]
+            return [_keepout([ring], layer)]
         layer = frame.layer(f.layer)
         if layer is None:
             self.note(f"Altium 第 {f.layer} 层没有对应的层，填充未写出")
@@ -647,6 +697,8 @@ class Converter:
         return [_fill([ring], layer, self.net(f.net))]
 
     def region_items(self, r, frame: Frame) -> list[Item]:
+        if self.on_plane(r):
+            return []
         if r.kind != 0:
             self.note(f"KIND={r.kind} 的区域（铺铜挖空等）未写出：灌好的铜皮已经避开了它")
             return []
@@ -695,9 +747,12 @@ class Converter:
             return None
         x, y = frame.xy(t.x, t.y)
         height = mil(t.height)
-        stroke = mil(t.stroke_width) if t.stroke_width > 0 else height / 10
+        stroke = mil(t.stroke_width)
         if t.font_type != 0:
             self.note("TrueType 文字改用默认笔画字体")
+            stroke = 0  # 笔画宽度对 TrueType 文字没有意义，C4 里有 10 mm 的
+        if stroke <= 0:
+            stroke = height / 10
         return {
             "layerId": layer, "x": num(x), "y": num(y), "fontFamily": "default",
             "fontSize": num(height), "strokeWidth": num(stroke), "bold": 0, "italic": 0,
@@ -757,6 +812,15 @@ class Conversion:
         return root
 
 
+def _netted_copper(board: Board, kind: str, p) -> bool:
+    """器件里除焊盘以外、带网络的铜：散热焊盘下的过孔、加大焊盘的铜皮等。"""
+    if kind == "vias":
+        return p.net is not None
+    if kind in ("tracks", "arcs", "fills", "regions") and is_copper(p.layer) and not p.keepout:
+        return (board.region_net(p) if kind == "regions" else p.net) is not None
+    return False
+
+
 def project_name(stem: str) -> str:
     """工程名：只用小写字母、数字和连字符（与客户端 createProject 的要求一致）。"""
     name = re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-")
@@ -796,7 +860,14 @@ def convert(
     for kind in free:
         for p in getattr(board, kind):
             comp = getattr(p, "component", None)
-            (owned[comp][kind] if comp is not None and comp in owned else free[kind]).append(p)
+            if comp is None or comp not in owned:
+                free[kind].append(p)
+            elif _netted_copper(board, kind, p):
+                # 客户端 4.1.128 不认封装内图元的网络（FOOTPRINT_NET 没有效果），留在封装里会变成无网络的铜
+                free[kind].append(p)
+                conv.note("属于器件、带网络的铜皮和过孔写成板上的图元，移动器件时不会跟着走")
+            else:
+                owned[comp][kind].append(p)
 
     # ---- 封装：每个器件的图元换算到封装坐标系，几何相同的共用一个封装文档
     instances: list[_Instance] = []
@@ -853,11 +924,11 @@ def convert(
         fp.count += 1
         inst.footprint = fp
 
-    # ---- 器件：库引用和封装都相同的器件共用一个 DEVICE 文档
-    devices: dict[tuple[str, str], tuple[str, str, Document]] = {}
+    # ---- 器件：库引用、封装和描述都相同的器件共用一个 DEVICE 文档
+    devices: dict[tuple[str, str, str], tuple[str, str, Document]] = {}
     device_titles: Counter = Counter()
     for inst in sorted(instances, key=lambda i: natural_key(i.comp.designator)):
-        key = (inst.comp.library_reference or inst.comp.footprint, inst.footprint.uuid)
+        key = _device_key(inst)
         if key in devices:
             continue
         device_titles[key[0]] += 1
@@ -900,7 +971,7 @@ def convert(
         conv.note("板框不足 2 个顶点，未写出")
 
     for k, inst in enumerate(sorted(instances, key=lambda i: i.comp.index), 1):
-        dev_uuid, dev_title, _ = devices[(inst.comp.library_reference or inst.comp.footprint, inst.footprint.uuid)]
+        dev_uuid, dev_title, _ = devices[_device_key(inst)]
         _component_block(pcb, inst, texts_of[inst.comp.index], k, ids, conv, dev_uuid, dev_title)
 
     board_frame = Frame(conv.layers)
@@ -944,6 +1015,11 @@ def convert(
         devices=len(devices),
         shared_footprints={t: len(g) for t, g in variants.items() if len(g) > 1},
     )
+
+
+def _device_key(inst: _Instance) -> tuple[str, str, str]:
+    """描述也要算进去：C4 的 R8 与别的电阻库引用、封装都相同，描述不同。"""
+    return inst.comp.library_reference or inst.comp.footprint, inst.footprint.uuid, inst.comp.description
 
 
 def _add_item(doc: Document, ids: IdMaker, kind: str, index: int, item: Item, part: int = 0) -> None:
@@ -1036,15 +1112,10 @@ def _component_block(pcb: Document, inst: _Instance, shown: dict, k: int, ids: I
     for attr_id, body in attrs:
         pcb.add("ATTR", attr_id, body)
     for j, item in enumerate(inst.items, 1):
-        if not item.net:
-            continue
-        if item.type == "PAD":
+        if item.type == "PAD" and item.net:
             pcb.add("PAD_NET", json.dumps(["PAD_NET", cid, item.num, f"e{j}"], ensure_ascii=False, separators=(",", ":")), {
                 "partitionId": "", "padNet": item.net, "padLen": None, "propagationDelay": None, "attrsMap": {},
             })
-        else:
-            pcb.add("FOOTPRINT_NET", json.dumps(["FOOTPRINT_NET", cid, f"e{j}"], ensure_ascii=False, separators=(",", ":")), {"net": item.net})
-            conv.note("封装里带网络的铜皮、走线或过孔用 FOOTPRINT_NET 记网络")
 
 
 # ---------------------------------------------------------------- PCB 文档的模板记录与工程索引

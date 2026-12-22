@@ -1,4 +1,4 @@
-"""命令行入口：portproof cases | fetch | inspect | precheck | convert。"""
+"""命令行入口：portproof migrate | verify | report | convert | inspect | precheck | cases | fetch。"""
 
 from __future__ import annotations
 
@@ -20,12 +20,15 @@ from .cases import (
     stale_files,
 )
 from .cfb import CFBError
+from .client import ClientError
+from .gerber import GerberError
 from .ir import Board, mm
-from .pcbdoc import PcbDocError, read_pcbdoc
 from .masks import MaskError
+from .pcbdoc import PcbDocError, read_pcbdoc
 from .planes import PlaneError
-from .scope import RuleError
 from .precheck import PrecheckError, PrecheckReport, load_sources, precheck, same_offset
+from .project import read_record, sha256, write_record
+from .scope import RuleError
 from .writer import Conversion, convert
 
 _LABEL_WIDTH = 4  # 标签按 4 个汉字宽度对齐，不足处补全角空格
@@ -334,7 +337,7 @@ def _conversion_report(conv: Conversion, root: Path, problems: list[str], cmp: r
         "documents": {"footprints": conv.footprints, "devices": conv.devices, "pcb": 1},
         "records": dict(conv.counts.most_common()),
         "footprint_variants": conv.shared_footprints,
-        "notes": [{"note": n, "count": c} for n, c in conv.notes.most_common()],
+        "notes": conv.notes.to_list(),
         "self_check": problems,
         "readback": {
             "ok": cmp.ok,
@@ -386,6 +389,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
     template = args.template.read_text(encoding="utf-8") if args.template else None
     conv = convert(board, name=args.name, template=template)
     root = conv.write(args.out)
+    write_record(root, path, conv.notes.to_list())
     documents = conv.documents
     problems = eprj3.check(eprj3.loads(conv.files[f"pcb/{conv.pcb_title}.epcb2"]))
     cmp = readback.compare(board, documents)
@@ -397,6 +401,88 @@ def cmd_convert(args: argparse.Namespace) -> int:
     return 0 if not problems and cmp.ok else 1
 
 
+# ---- migrate、verify、report ----
+
+_EXIT = {"PASS": 0, "FAIL": 1, "REVIEW": 3, "INCOMPLETE": 3}
+
+
+def _progress(text: str) -> None:
+    print(f"… {text}", file=sys.stderr, flush=True)
+
+
+def _fab_folder(args: argparse.Namespace, path: Path, case: Case | None, board: Board) -> Path | None:
+    """原厂制造文件：命令行指定的；用例自带的；否则在 PcbDoc 附近找。"""
+    from .migrate import find_fab
+
+    if args.no_gerber:
+        return None
+    if args.gerber is not None:
+        if not args.gerber.exists():
+            raise PrecheckError(f"找不到制造文件：{args.gerber}")
+        return args.gerber
+    if case is not None:
+        folder = case.local_path(args.dir, "gerber")
+        return folder if folder.exists() else None
+    _progress("找原厂制造文件")
+    found, others = find_fab(path, board)
+    if found:
+        _progress(f"找到 {_display(found)}，与 PcbDoc 是同一版本")
+    else:
+        seen = f"附近的 {'、'.join(_display(p) for p in others[:3])} 与 PcbDoc 对不上，没有采用；" if others else "附近没有原厂制造文件，"
+        _progress(seen + "改用 PcbDoc 的读取结果作参照")
+    return found
+
+
+def _finish(cert_json: Path, cert_html: Path, as_json: bool, extra: list[str]) -> int:
+    from .certificate import to_text
+
+    data = json.loads(cert_json.read_text(encoding="utf-8"))
+    print(json.dumps(data, ensure_ascii=False, indent=2) if as_json else "\n".join([to_text(data), "", *extra, f"证书：{_display(cert_html)}"]))
+    return _EXIT[data["verdict"]]
+
+
+def cmd_migrate(args: argparse.Namespace) -> int:
+    from . import migrate
+
+    path, case = _resolve_target(args)
+    _progress("读取 PcbDoc")
+    board = read_pcbdoc(path, codepage=args.codepage)
+    out = args.out or (Path("out/migrate") / case.id if case else path.resolve().parent / f"{path.stem}-portproof")
+    result = migrate.run(board, path, out, fab=_fab_folder(args, path, case, board), client=args.client, show=not args.no_open, progress=_progress)
+    extra = [f"工程：{_display(result.project)}" + ("（已在嘉立创EDA 里打开）" if result.opened else "")]
+    return _finish(result.json, result.html, args.json, extra)
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    from . import certificate, client as eda
+    from .verify import verify
+
+    record = read_record(args.project)
+    if args.source is None and record is None:
+        raise PrecheckError("请用 --source 指定源 PcbDoc")
+    args.target = args.source or record["source"]
+    path, case = _resolve_target(args)
+    board = read_pcbdoc(path, codepage=args.codepage)
+    notes = record["notes"] if record and record.get("sha256") == sha256(path) else None
+    with eda.Client(args.client) as app:
+        cert = verify(board, path, args.project, fab=_fab_folder(args, path, case, board), client=app, notes=notes, progress=_progress)
+    data, page = certificate.write(cert, args.out or args.project.parent)
+    return _finish(data, page, args.json, [])
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    from .certificate import to_text
+
+    path = args.certificate / "certificate.json" if args.certificate.is_dir() else args.certificate
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        text = to_text(data)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise PrecheckError(f"{path} 不是 PortProof 的证书") from exc
+    print(json.dumps(data, ensure_ascii=False, indent=2) if args.json else text)
+    return _EXIT[data["verdict"]]
+
+
 # ---- 入口 ----
 
 
@@ -404,13 +490,39 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="portproof",
         description="迁证 PortProof：读取 Altium Designer 二进制 PcbDoc，迁移到嘉立创EDA 专业版，并出具等价证书。"
-        "当前版本提供读取器、测试工程管理、源一致性预检和 .eprj3 写入器。",
+        "多数情况下只需要 migrate：一条命令完成转换、核对和出证书。",
     )
     parser.add_argument("--version", action="version", version=f"portproof {__version__}")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--cases-file", type=Path, default=None, help="测试工程清单，默认 tests/cases.toml")
     common.add_argument("--dir", type=Path, default=None, help="测试数据目录，默认 cases/，也可设环境变量 PORTPROOF_DATA")
     sub = parser.add_subparsers(dest="command", required=True, metavar="命令")
+
+    def fab_options(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--gerber", type=Path, default=None, help="原厂 Gerber 与钻孔文件所在的目录或 .zip；默认在 PcbDoc 附近自动找")
+        p.add_argument("--no-gerber", action="store_true", help="不用原厂制造文件，只与 PcbDoc 的读取结果核对")
+        p.add_argument("--client", type=Path, default=None, help="嘉立创EDA 专业版的可执行文件；默认自动查找")
+        p.add_argument("--json", action="store_true", help="输出证书的 JSON")
+        p.add_argument("--codepage", default=None, help="8 位文本的代码页，例如 gbk；默认自动判定")
+
+    p = sub.add_parser("migrate", parents=[common], help="一条命令完成迁移：转换、在客户端里核对、出等价证书、打开工程")
+    p.add_argument("target", metavar="文件或用例", help="PcbDoc 路径，或用例编号（如 C1）")
+    p.add_argument("-o", "--out", type=Path, default=None, help="输出目录；默认在 PcbDoc 旁边新建 <文件名>-portproof")
+    p.add_argument("--no-open", action="store_true", help="做完后不打开工程")
+    fab_options(p)
+    p.set_defaults(func=cmd_migrate)
+
+    p = sub.add_parser("verify", parents=[common], help="核对已有的 .eprj3 工程与源 PcbDoc 是否等价，出证书；别的工具转换的工程也可以")
+    p.add_argument("project", type=Path, metavar="工程目录", help="放着 .eprj3 文件的目录")
+    p.add_argument("--source", default=None, metavar="文件或用例", help="源 PcbDoc 或用例编号；由本工具转换的工程可以不写")
+    p.add_argument("-o", "--out", type=Path, default=None, help="证书写到哪个目录；默认与工程目录并列")
+    fab_options(p)
+    p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("report", help="读证书，打印结论、差异和未迁移的对象")
+    p.add_argument("certificate", type=Path, metavar="证书", help="certificate.json，或它所在的目录")
+    p.add_argument("--json", action="store_true", help="原样输出 JSON")
+    p.set_defaults(func=cmd_report)
 
     p = sub.add_parser("cases", parents=[common], help="列出测试工程")
     p.set_defaults(func=cmd_cases)
@@ -453,11 +565,11 @@ def main(argv: list[str] | None = None) -> int:
         if reconfigure is not None:
             reconfigure(errors="replace")  # Windows 西文代码页的控制台也不会因中文报错
     args = build_parser().parse_args(argv)
-    if args.dir is None:
+    if getattr(args, "dir", None) is None:
         args.dir = default_data_dir()
     try:
         return args.func(args)
-    except (CFBError, PcbDocError, CaseError, FetchError, PrecheckError, MaskError, PlaneError, RuleError, eprj3.Eprj3Error, OSError) as exc:
+    except (CFBError, PcbDocError, CaseError, FetchError, PrecheckError, MaskError, PlaneError, RuleError, GerberError, ClientError, eprj3.Eprj3Error, OSError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     except LookupError as exc:

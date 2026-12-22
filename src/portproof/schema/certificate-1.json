@@ -1,0 +1,486 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Fearmyname/portproof/main/src/portproof/schema/certificate-1.json",
+  "title": "迁证 PortProof 等价证书，第 1 版",
+  "description": "字段只增不改；含义变了就换一个版本号，写在 schema 字段里。长度单位 mm，面积单位 mm²。",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "portproof/certificate/1"
+    },
+    "tool": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "created": {
+      "type": "string",
+      "description": "ISO 8601，带时区"
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "PASS",
+        "FAIL",
+        "REVIEW",
+        "INCOMPLETE"
+      ],
+      "description": "PASS 通过；FAIL 有差异；REVIEW 各项一致，但有对象没有迁移或按推测处理，又没有原厂制造文件对照；INCOMPLETE 必做的检查没有做完"
+    },
+    "conclusion": {
+      "type": "string"
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "format": {
+          "type": "string",
+          "description": "Altium 文件格式版本"
+        }
+      },
+      "required": [
+        "file",
+        "sha256",
+        "format"
+      ]
+    },
+    "project": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "工程文件夹全部文件的摘要"
+        }
+      },
+      "required": [
+        "name",
+        "digest"
+      ]
+    },
+    "board": {
+      "type": "object",
+      "properties": {
+        "copper_layers": {
+          "type": "integer"
+        },
+        "components": {
+          "type": "integer"
+        },
+        "pads": {
+          "type": "integer"
+        },
+        "nets": {
+          "type": "integer"
+        },
+        "vias": {
+          "type": "integer"
+        },
+        "width_mm": {
+          "type": "number"
+        },
+        "height_mm": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "copper_layers",
+        "components",
+        "pads",
+        "nets",
+        "vias",
+        "width_mm",
+        "height_mm"
+      ]
+    },
+    "reference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "fab",
+            "pcbdoc"
+          ],
+          "description": "fab：以原厂制造文件为准；pcbdoc：由 PcbDoc 的读取结果推出"
+        },
+        "note": {
+          "type": "string"
+        },
+        "files": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "precheck": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "检查项的编号，例如 netlist、copper"
+              },
+              "title": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pass",
+                  "fail",
+                  "skip"
+                ]
+              },
+              "summary": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object"
+              },
+              "examples": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "key",
+              "title",
+              "status",
+              "summary",
+              "details",
+              "examples"
+            ]
+          },
+          "description": "源一致性预检：原厂制造文件与 PcbDoc 是不是同一版本"
+        }
+      },
+      "required": [
+        "kind",
+        "note",
+        "files",
+        "precheck"
+      ]
+    },
+    "client": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "netlist": {
+      "type": "object",
+      "properties": {
+        "pads": {
+          "type": "integer"
+        },
+        "mismatch": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "null 表示没有核对"
+        }
+      },
+      "required": [
+        "pads",
+        "mismatch"
+      ]
+    },
+    "drill": {
+      "type": "object",
+      "properties": {
+        "holes": {
+          "type": "integer"
+        },
+        "mismatch": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "holes",
+        "mismatch"
+      ]
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "检查项的编号，例如 netlist、copper"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "skip"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object"
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "status",
+          "summary",
+          "details",
+          "examples"
+        ]
+      }
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "layer": {
+            "type": "integer",
+            "description": "Altium 层编号"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "copper",
+              "plane",
+              "solder",
+              "paste",
+              "silk"
+            ]
+          },
+          "tolerance_mm": {
+            "type": "number"
+          },
+          "reference_mm2": {
+            "type": "number"
+          },
+          "client_mm2": {
+            "type": "number"
+          },
+          "deviation_mm2": {
+            "type": "number",
+            "description": "两边不重合的总面积"
+          },
+          "differences": {
+            "type": "integer"
+          },
+          "rounded_corners": {
+            "type": "integer",
+            "description": "客户端把直角开窗做成圆角的处数，不算差异"
+          },
+          "text_mm2": {
+            "type": "number",
+            "description": "文字笔画的出入，不算差异"
+          }
+        },
+        "required": [
+          "layer",
+          "title",
+          "kind",
+          "tolerance_mm",
+          "reference_mm2",
+          "client_mm2",
+          "deviation_mm2",
+          "differences",
+          "rounded_corners",
+          "text_mm2"
+        ]
+      }
+    },
+    "differences": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "layer": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "extra"
+            ],
+            "description": "missing：参照里有、工程里没有"
+          },
+          "area_mm2": {
+            "type": "number"
+          },
+          "at_mm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "相对用户原点，与 Altium、嘉立创EDA 界面上显示的坐标相同"
+          },
+          "size_mm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "conversion",
+              "source"
+            ],
+            "description": "conversion：转换或客户端造成；source：与 PcbDoc 的读取结果一致，但与原厂文件不同"
+          },
+          "source": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "PcbDoc 里的图元类别"
+                },
+                "index": {
+                  "type": "integer",
+                  "description": "在该类别里的序号，从 0 开始"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "net": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "index",
+                "label",
+                "net"
+              ]
+            },
+            "description": "差异落在哪些源图元上"
+          }
+        },
+        "required": [
+          "layer",
+          "title",
+          "side",
+          "area_mm2",
+          "at_mm",
+          "size_mm",
+          "cause",
+          "source"
+        ]
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "lost",
+              "assumed",
+              "pending",
+              "changed"
+            ],
+            "description": "lost：没有迁移，可能影响制造；assumed：按推测处理；pending：没有迁移，不影响制造；changed：换了写法，结果等价"
+          }
+        },
+        "required": [
+          "note",
+          "count",
+          "effect"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "tool",
+    "created",
+    "verdict",
+    "conclusion",
+    "source",
+    "project",
+    "board",
+    "reference",
+    "client",
+    "netlist",
+    "drill",
+    "checks",
+    "layers",
+    "differences",
+    "exceptions"
+  ]
+}

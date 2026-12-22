@@ -156,7 +156,8 @@ def _without_duplicates(drills: list[DrillFile], warnings: list[str]) -> list[Dr
     keep = []
     for k, drill in enumerate(drills):
         hits = {(h.x, h.y, h.diameter, h.end) for h in drill.hits}
-        inside = [o for j, o in enumerate(drills) if j != k and hits < {(h.x, h.y, h.diameter, h.end) for h in o.hits}]
+        others = [(j, o, {(h.x, h.y, h.diameter, h.end) for h in o.hits}) for j, o in enumerate(drills) if j != k]
+        inside = [o for j, o, theirs in others if hits < theirs or hits == theirs and j < k]  # 板上只有过孔时两份完全相同，留前一份
         if hits and inside:
             warnings.append(f"{drill.name}：{len(drill.hits)} 个孔都已包含在 {inside[0].name} 里，忽略这个文件")
         else:

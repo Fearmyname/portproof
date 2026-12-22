@@ -101,13 +101,17 @@ def signed_sweep(v, nxt) -> float:
 
     圆弧本身总是从 start_angle 逆时针到 end_angle；轮廓走向可能与之相反，
     这时从 v 出发要顺时针走才能到 nxt。v 不是圆弧顶点时返回 0。
+
+    角度由两个端点和圆心算出，起止角只用来判断走哪一边：两者有时差百分之几度，大圆弧按起止角画，
+    圆心会偏几十微米。
     """
     if not v.arc or v.radius <= 0:
         return 0.0
     sweep = (v.end_angle - v.start_angle) % 360 or 360
     a0 = math.atan2(v.y - v.cy, v.x - v.cx)
     a1 = math.atan2(nxt.y - v.cy, nxt.x - v.cx)
-    return sweep if abs((a1 - a0) % (2 * math.pi) - math.radians(sweep)) < 1e-3 else -sweep
+    turn = math.degrees(a1 - a0) % 360
+    return min((turn, turn - 360), key=lambda s: abs(abs(s) - sweep))
 
 
 def flatten(outline, step_degrees: float = 2.0) -> list[tuple[float, float]]:
@@ -119,15 +123,28 @@ def flatten(outline, step_degrees: float = 2.0) -> list[tuple[float, float]]:
     n = len(outline)
     for k, v in enumerate(outline):
         points.append((v.x, v.y))
-        sweep = signed_sweep(v, outline[(k + 1) % n])
+        nxt = outline[(k + 1) % n]
+        sweep = signed_sweep(v, nxt)
         if not sweep:
             continue
         a0 = math.atan2(v.y - v.cy, v.x - v.cx)
-        steps = max(1, math.ceil(abs(sweep) / step_degrees))
-        for i in range(1, steps):
+        steps = max(1, math.ceil(abs(sweep) / min(step_degrees, arc_step(v.radius))))
+        # 两端的顶点不在圆周上时，圆弧仍照圆心和半径画，圆周上的端点也要算进来
+        first, last = (int(abs(math.hypot(p.x - v.cx, p.y - v.cy) - v.radius) > 0.2 * UNITS_PER_MIL) for p in (v, nxt))
+        for i in range(1 - first, steps + last):
             a = a0 + math.radians(sweep) * i / steps
             points.append((v.cx + v.radius * math.cos(a), v.cy + v.radius * math.sin(a)))
     return points
+
+
+def arc_step(radius: float) -> float:
+    """圆弧展开成折线时每段多少度，使弦与弧最多差 1 µm。radius 为内部单位。"""
+    return max(0.1, math.degrees(2 * math.acos(max(0.0, 1 - 394 / radius)))) if radius > 394 else 90.0
+
+
+def encloses(outline) -> bool:
+    """顶点能不能围成一块：至少 3 个，或者带圆弧（圆形可以只有一两个顶点）。"""
+    return len(outline) >= 3 or any(v.arc for v in outline)
 
 
 def polygon_area(points) -> float:
@@ -319,6 +336,7 @@ class Text:
     mirrored: bool = False  # C1–C4 里底层丝印上的文字都是镜像的
     stroke_width: int = 0  # 笔画宽度；TrueType 文字也有这个值，但不参与绘制
     font_type: int = 0  # 0 笔画字体，1 TrueType，2 条形码
+    box: tuple[int, int] = (0, 0)  # 文字框的宽和高；没有时为 0
 
 
 @dataclass(frozen=True)
@@ -366,6 +384,7 @@ class Region:
     outline: tuple[Vertex, ...]
     holes: tuple[tuple[tuple[int, int], ...], ...] = ()
     name: str = ""
+    cutout: bool = False  # 板内开槽（ISBOARDCUTOUT）：把这一块板子挖掉，例如连接器的定位孔
 
 
 @dataclass(frozen=True)

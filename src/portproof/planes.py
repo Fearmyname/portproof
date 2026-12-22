@@ -16,10 +16,10 @@ Altium 的内电层只存分区（Polygons6 里的 Split Plane，带网络和外
 from __future__ import annotations
 
 import math
-from collections import Counter
 from dataclasses import dataclass
 
-from .ir import UNITS_PER_MIL, Board, flatten
+from .ir import UNITS_PER_MIL, Board, encloses, flatten
+from .notes import ASSUMED, LOST, Notes
 from .scope import first_match, rule_length, rules_of, subject
 
 
@@ -67,6 +67,21 @@ class Ring:
 
     points: tuple[tuple[float, float, float], ...]
 
+    def polyline(self, step: float = 4.0) -> list[tuple[float, float]]:
+        """圆弧按 step 度一段展开成折线。"""
+        out = []
+        for k, (x, y, sweep) in enumerate(self.points):
+            out.append((x, y))
+            if not sweep:
+                continue
+            nx, ny, _ = self.points[(k + 1) % len(self.points)]
+            half = math.tan(math.radians(sweep / 2))  # 圆心在弦的中垂线上，距弦中点 弦长/2/tan(扫过角/2)
+            t = 0.0 if abs(half) > 1e9 else 0.5 / half
+            cx, cy = (x + nx) / 2 - (ny - y) * t, (y + ny) / 2 + (nx - x) * t
+            r, start, n = math.hypot(x - cx, y - cy), math.atan2(y - cy, x - cx), max(2, math.ceil(abs(sweep) / step))
+            out += [(cx + r * math.cos(start + math.radians(sweep) * i / n), cy + r * math.sin(start + math.radians(sweep) * i / n)) for i in range(1, n)]
+        return out
+
 
 @dataclass(frozen=True)
 class Piece:
@@ -87,33 +102,33 @@ class Plane:
     rings: dict[int, int]
 
 
-def zones(board: Board, layer: int, notes: Counter | None = None) -> list[tuple[int | None, object]]:
+def zones(board: Board, layer: int, notes: Notes | None = None) -> list[tuple[int | None, object]]:
     """这一层的分区：[(网络序号, 多边形)]。"""
     try:
         from shapely.geometry import Polygon
     except ImportError as exc:
         raise PlaneError("转换含内电层的板子需要 shapely：python -m pip install shapely") from exc
 
-    found = [(p.net, Polygon(flatten(p.outline)).buffer(0)) for p in board.polygons if p.layer == layer and len(p.outline) >= 3]
+    found = [(p.net, Polygon(flatten(p.outline)).buffer(0)) for p in board.polygons if p.layer == layer and encloses(p.outline)]
     if found:
         return found
     info = next((l for l in board.layers if l.id == layer), None)
     net = next((n.index for n in board.nets if info and n.name == info.plane_net), None)
-    if net is None or len(board.outline) < 3:
+    if net is None or not encloses(board.outline):
         if notes is not None:
-            notes["内电层没有分区，也没有网络，未写出铜"] += 1
+            notes.add(LOST, "内电层没有分区，也没有网络，未写出铜")
         return []
     if notes is not None:
-        notes["内电层没有存分区，按整层一个网络、从板边内缩处理（没有样本核对过）"] += 1
+        notes.add(ASSUMED, "内电层没有存分区，按整层一个网络、从板边内缩处理（没有样本核对过）")
     return [(net, Polygon(flatten(board.outline)).buffer(-info.pullback, join_style="mitre"))]
 
 
-def plane_holes(board: Board, layer: int, notes: Counter | None = None) -> list[PlaneHole]:
+def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[PlaneHole]:
     """这一层上每个孔的接法。
 
     盲孔、埋孔也按穿过每一层处理：写入器目前把它们写成通孔，内电层上不避让就会短路。
     """
-    notes = Counter() if notes is None else notes
+    notes = Notes() if notes is None else notes
     areas = zones(board, layer)  # 没装 shapely 时在这里报错，下面再导入
     from shapely.geometry import Point
     from shapely.prepared import prep
@@ -128,13 +143,13 @@ def plane_holes(board: Board, layer: int, notes: Counter | None = None) -> list[
         if kind == "pad" and obj.hole_shape == "slot" and obj.slot_length > obj.hole:
             slot, angle = obj.slot_length - obj.hole, (obj.rotation + obj.slot_rotation) % 180
         elif kind == "pad" and obj.hole_shape == "square":
-            notes["方孔在内电层上按圆孔处理（没有样本核对过）"] += 1
+            notes.add(ASSUMED, "方孔在内电层上按圆孔处理（没有样本核对过）")
         centre = Point(obj.x, obj.y)
         place = (kind, obj.index, obj.x, obj.y, obj.hole, slot, angle)
         if obj.net is not None and any(net == obj.net and zone.contains(centre) for net, zone in regions):
             rule = first_match(connect, item, notes)
             if rule is None:
-                notes["没有适用的内电层连接规则的孔，按直接连接处理"] += 1
+                notes.add(ASSUMED, "没有适用的内电层连接规则的孔，按直接连接处理")
                 out.append(PlaneHole(*place, "direct"))
                 continue
             prefix = "PAD." if kind == "pad" else "VIA."  # 新版 Altium 焊盘、过孔分开设，旧版只有一套
@@ -147,12 +162,12 @@ def plane_holes(board: Board, layer: int, notes: Counter | None = None) -> list[
                 relief = Relief(rule_length(rule, prefix + "RELIEFEXPANSION", "RELIEFEXPANSION"), rule_length(rule, prefix + "RELIEFAIRGAP", "RELIEFAIRGAP"),
                                 rule_length(rule, prefix + "RELIEFCONDUCTORWIDTH", "RELIEFCONDUCTORWIDTH"), int(entries))
                 if relief.entries != 4:
-                    notes["连线不是 4 根的散热连接，连线方向没有核对过"] += 1
+                    notes.add(ASSUMED, "连线不是 4 根的散热连接，连线方向没有核对过")
                 out.append(PlaneHole(*place, "relief", relief=relief))
                 continue
         rule = first_match(clearance, item, notes)
         if rule is None:
-            notes["没有适用的内电层间距规则的孔，按 20 mil 处理"] += 1
+            notes.add(ASSUMED, "没有适用的内电层间距规则的孔，按 20 mil 处理")
         out.append(PlaneHole(*place, "clear", clearance=rule_length(rule, "CLEARANCE") if rule else 20 * UNITS_PER_MIL))
     return out
 
@@ -212,7 +227,7 @@ def _ring(coordinates, clockwise: bool) -> Ring:
 DIRECT_RING = 10 * UNITS_PER_MIL  # 直接连接的焊盘在内电层上取多宽的一圈：四周本来就是整片铜，大小不影响结果
 
 
-def solve_plane(board: Board, layer: int, notes: Counter | None = None) -> Plane:
+def solve_plane(board: Board, layer: int, notes: Notes | None = None) -> Plane:
     """这一层的全部铜皮，以及哪些通孔焊盘接在这一层上。
 
     互不接触的避让圆保留精确圆弧，相互重叠或碰到分区边界的合并成折线。
@@ -222,6 +237,14 @@ def solve_plane(board: Board, layer: int, notes: Counter | None = None) -> Plane
     from shapely.ops import unary_union
     from shapely.strtree import STRtree
 
+    from .shapes import copper_shape
+
+    # 内电层是负片，画在上面的线、填充、区域都表示去掉铜。分割线已经让出了位置，减不减都一样；边框线在分区以外
+    drawn = [copper_shape(kind, o, segments=SEGMENTS) for kind in ("tracks", "arcs", "fills", "regions") for o in getattr(board, kind)
+             if o.layer == layer and not o.keepout and not getattr(o, "plane_border", False)]
+    voids = unary_union([s for s in drawn if s is not None and any(area.intersection(s).area > UNITS_PER_MIL ** 2 for _, area in areas)])
+    if not voids.is_empty:
+        areas = [(net, area.difference(voids)) for net, area in areas]
     holes_here = plane_holes(board, layer, notes)
     cuts = [h for h in holes_here if h.connect != "direct"]
     shapes = [_shape(c) for c in cuts]

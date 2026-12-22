@@ -20,6 +20,8 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from .ir import UNITS_PER_MIL
+
 SEPARATOR = "|\n"
 EDIT_VERSION = "2.3.0"  # 官方示例工程里每个 DOCHEAD 都是这个值
 
@@ -290,6 +292,23 @@ def check(documents: list[Document]) -> list[str]:
     if not any(d.doc_type == "PCB" for d in documents):
         problems.append("没有 PCB 文档")
     return problems
+
+
+def text_size(t) -> tuple[float, float, float, float]:
+    """文字在客户端里的 (字号, 笔画宽度, 要抬高多少, 要往书写方向挪多少)，单位 mil，使大写字母与原来一样高、底边和起笔对齐。
+
+    客户端 4.1.128 的默认字体，字号 f、笔画宽 s 时，大写字母连笔画高 0.655 f + 0.35 s，底边在锚点上方 0.219 f − 0.22 s。
+    Altium 的笔画字体，字高 h 是大写字母笔画中心线的高度，底边在锚点下方半个笔画；TrueType 字体的大写字母高约 0.66 h，底边就在锚点上。
+    两边都是用原厂丝印和小试验量出来的。
+    """
+    h, s = t.height / UNITS_PER_MIL, t.stroke_width / UNITS_PER_MIL
+    if t.font_type == 0:
+        s = s if s > 0 else h / 10
+        f, bottom, start = (h + 0.65 * s) / 0.655, -s / 2, -s / 2
+    else:  # 笔画宽度对 TrueType 文字没有意义，C4 里有 10 mm 的
+        f = 0.66 * h / 0.69
+        s, bottom, start = f / 10, 0.0, 0.0
+    return f, s, bottom - (0.219 * f - 0.22 * s), start
 
 
 _EXPANSIONS = {"PAD": ("topSolderExpansion", "bottomSolderExpansion", "topPasteExpansion", "bottomPasteExpansion"),

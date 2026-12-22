@@ -8,10 +8,10 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass, field
 
 from .ir import UNITS_PER_MIL, Board, Rule
+from .notes import ASSUMED, Notes
 
 
 class ScopeError(ValueError):
@@ -120,14 +120,14 @@ def rules_of(board: Board, kind: str) -> list[Rule]:
     return sorted((r for r in board.rules if r.kind == kind and r.enabled), key=lambda r: r.priority)
 
 
-def first_match(rules: list[Rule], item: Subject, notes: Counter) -> Rule | None:
+def first_match(rules: list[Rule], item: Subject, notes: Notes) -> Rule | None:
     """第一条作用范围匹配的规则。范围判断不了的跳过，并记进 notes。"""
     for rule in rules:
         try:
             if matches(rule.scope1, item):
                 return rule
         except ScopeError as exc:
-            notes[f"规则 {rule.name} 没有采用：{exc}"] += 1
+            notes.add(ASSUMED, f"规则 {rule.name} 没有采用：{exc}")
     return None
 
 

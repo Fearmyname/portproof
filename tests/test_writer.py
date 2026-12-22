@@ -217,8 +217,9 @@ def test_designator_and_nets():
     _, _, docs = converted()
     attrs = {(r.body["parentId"], r.body["key"]): r.body for r in records(docs, "PCB", "ATTR")}
     designators = {b["value"]: b for (_, key), b in attrs.items() if key == "Designator"}
-    assert designators["R1"]["valueVisible"] and (designators["R1"]["x"], designators["R1"]["y"]) == (480, 540)
-    assert designators["R1"]["fontSize"] == 60 and designators["R1"]["strokeWidth"] == 10
+    shown = designators["R1"]  # 位号文字的位置和字号与板上文字同一套换算，见 test_texts_read_the_same_way_as_in_altium
+    assert shown["valueVisible"] and (shown["x"], shown["y"]) == pytest.approx((475, 514.966), abs=1e-3)
+    assert shown["fontSize"] == pytest.approx(101.527, abs=1e-3) and shown["strokeWidth"] == 10
     assert not designators["R2"]["valueVisible"]  # 没有位号文字
     pad_nets = {tuple(json.loads(r.id)[2:3]) + (r.body["padNet"],) for r in records(docs, "PCB", "PAD_NET")}
     assert ("1", "GND") in pad_nets and ("2", "VCC") in pad_nets
@@ -280,6 +281,46 @@ def test_template_missing_inner_layer_gets_one():
     assert eprj3.check(docs) == []
 
 
+def client_text(body):
+    """客户端 4.1.128 怎样放置一条文字：(起点, 书写方向, 朝上方向)。用小试验量出的约定，与写入器的公式分开写。
+
+    顶面各层：不镜像时照常，镜像时书写方向反过来；底面各层正好相反。角度 φ 的镜像文字，书写方向是 (−cos φ, sin φ)。
+    """
+    a = math.radians(body["angle"])
+    if body["mirror"] == (body["layerId"] in (2, 4, 6, 8)):
+        return (body["x"], body["y"]), (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
+    return (body["x"], body["y"]), (-math.cos(a), math.sin(a)), (math.sin(a), math.cos(a))
+
+
+@pytest.mark.parametrize("layer, mirrored", [(33, False), (34, True), (33, True), (34, False)])
+@pytest.mark.parametrize("rotation", [0, 90, 200])
+def test_texts_read_the_same_way_as_in_altium(layer, mirrored, rotation):
+    """底层文字在客户端里会自动镜像，再写 mirror 就成了反字。按 Altium 的约定（先翻转再旋转）另算一遍来核对。"""
+    t = replace(text(50, "R1", 800, 600, layer=layer), rotation=float(rotation), mirrored=mirrored, height=40 * MIL, stroke_width=8 * MIL)
+    _, _, docs = converted(make_board(texts=[t]))
+    (body,) = [r.body for r in records(docs, "PCB", "STRING")]
+    (x, y), run, up = client_text(body)
+    a = math.radians(rotation)
+    want_run, want_up = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
+    if mirrored:
+        want_run = (-want_run[0], -want_run[1])
+    assert run == pytest.approx(want_run, abs=1e-6) and up == pytest.approx(want_up, abs=1e-6)
+    # 大写字母的底边在锚点下方半个笔画，顶边在字高加半个笔画；起笔在锚点外半个笔画
+    f, s = body["fontSize"], body["strokeWidth"]
+    bottom = (x - 800) * up[0] + (y - 600) * up[1] + 0.219 * f - 0.22 * s
+    start = (x - 800) * run[0] + (y - 600) * run[1]
+    assert (bottom, bottom + 0.655 * f + 0.35 * s, start) == pytest.approx((-4, 44, -4), abs=0.01)
+
+
+def test_text_inside_a_bottom_footprint_reads_normally():
+    """封装总是按顶层画，底层器件里的镜像文字在封装里是正字，由客户端放到底面时翻过去。"""
+    comp = Component(index=0, designator="U9", footprint="F", layer="BOTTOM", x=500 * MIL, y=500 * MIL, rotation=30.0)
+    t = replace(text(5, "A", 520, 540, comp=0, layer=34), rotation=30.0, mirrored=True, height=40 * MIL, stroke_width=8 * MIL)
+    _, _, docs = converted(make_board(components=[comp], pads=[pad(0, "1", 0, 0, 500, 500, layer=32)], texts=[t], tracks=[], arcs=[], fills=[], regions=[]))
+    (body,) = [r.body for r in records(docs, "FOOTPRINT", "STRING")]
+    assert (body["layerId"], body["mirror"], body["angle"]) == (3, False, 0)
+
+
 def test_only_board_copper_is_written_as_line_or_arc():
     """客户端丢弃非铜层上的 LINE、ARC；封装里出现 ARC 时，这个器件和后面的器件都读不出来。"""
     board = make_board()
@@ -331,7 +372,7 @@ def test_truetype_text_gets_a_sensible_stroke():
     """TrueType 文字的笔画宽度字段没有意义，C4 里 2 mm 高的字写着 10 mm。"""
     label = replace(text(1, "迁证", 50, 950), font_type=1, stroke_width=round(393.7 * MIL))
     _, _, docs = converted(make_board(texts=[label]))
-    assert [r.body["strokeWidth"] for r in records(docs, "PCB", "STRING")] == [6]  # 字高 60 mil 的 1/10
+    assert [r.body["strokeWidth"] for r in records(docs, "PCB", "STRING")] == [pytest.approx(5.739, abs=1e-3)]  # 字号的 1/10
 
 
 def test_plane_copper_and_split_lines():
@@ -438,3 +479,48 @@ def test_openings_set_on_copper_become_shapes_on_the_mask_layers():
     assert track["width"] == 11 and track["path"] == [520, 500, "L", 800, 480]  # 线宽 10，两边各扩 0.5
     (own,) = on("FOOTPRINT", "FILL", 5)
     assert sorted({v for v in own["path"][0] if not isinstance(v, str)}) == [-11, 4, 11, 41]
+
+
+def outline_arcs(path):
+    """路径里的圆弧：[(起点, 扫过角, 终点)]，由端点和扫过角倒推出圆心和半径，和客户端的算法一样。"""
+    out, point, k = [], (path[0], path[1]), 2
+    mode = "L"
+    while k < len(path):
+        if isinstance(path[k], str):
+            mode, k = path[k], k + 1
+            continue
+        if mode == "ARC":
+            sweep, x, y = path[k:k + 3]
+            half = math.radians(sweep) / 2
+            t = 0.5 / math.tan(half) if abs(math.sin(half)) < 1 else 0.0
+            centre = (point[0] + x) / 2 - (y - point[1]) * t, (point[1] + y) / 2 + (x - point[0]) * t
+            out.append((centre, math.dist(centre, point), sweep))
+            point, k = (x, y), k + 3
+        else:
+            point, k = (path[k], path[k + 1]), k + 2
+    return out
+
+
+def test_board_outline_arc_whose_end_is_off_the_circle():
+    """大圆弧的终点离圆周 1 mil：Altium 照圆心和半径画。直接用端点倒推，圆心会偏，整段弧都不对。"""
+    r, cx, cy = 700.0, 1000.0, 800.0
+    on = lambda angle, radius: (cx + radius * math.cos(math.radians(angle)), cy + radius * math.sin(math.radians(angle)))
+    (x0, y0), (x1, y1) = on(60, r), on(120, r + 1)
+    outline = [Vertex(*mils(x0, y0), arc=True, cx=round(cx * MIL), cy=round(cy * MIL), radius=round(r * MIL), start_angle=120.0, end_angle=60.0), Vertex(*mils(x1, y1)), Vertex(*mils(cx, cy + 900))]
+    _, _, docs = converted(make_board(outline=outline))
+    (path,) = [r.body["path"] for r in records(docs, "PCB", "POLY") if r.body["polyType"] == "BOARD_OUTLINE"]
+    (centre, radius, sweep), = outline_arcs(path)
+    assert centre == pytest.approx((cx, cy), abs=0.01) and radius == pytest.approx(r, abs=0.01) and sweep == pytest.approx(-300, abs=0.01)
+
+
+def test_round_cutout_is_two_half_circles_on_the_multi_layer():
+    """板内开槽写成多层上的填充，客户端当成槽孔。整圆的起点和终点重合，要拆成两段，否则客户端会丢掉。"""
+    ring = (Vertex(*mils(540, 500), arc=True, cx=500 * MIL, cy=500 * MIL, radius=40 * MIL, start_angle=0.0, end_angle=360.0),)
+    hole = Region(index=7, layer=56, net=None, polygon=None, component=0, keepout=False, kind=0, outline=ring, cutout=True)
+    square = replace(hole, index=8, component=None, outline=tuple(Vertex(*mils(x, y)) for x, y in ((900, 100), (950, 100), (950, 150), (900, 150))))
+    _, _, docs = converted(make_board(regions=[hole, square]))
+    (inside,) = [r.body for r in records(docs, "FOOTPRINT", "FILL") if r.body["layerId"] == 12]
+    arcs = outline_arcs(inside["path"][0])
+    assert [round(abs(s)) for _, _, s in arcs] == [180, 180] and all(radius == pytest.approx(40) for _, radius, _ in arcs)
+    assert [len(r.body["path"][0]) for r in records(docs, "PCB", "FILL") if r.body["layerId"] == 12] == [11]
+    assert not [r for r in records(docs, "PCB", "REGION") if r.body["layerId"] == 12 and len(r.body["path"][0]) == 11]  # 不再当成禁止布线区

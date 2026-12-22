@@ -8,10 +8,10 @@ Altium 里焊盘和过孔要么按规则（SolderMaskExpansion、PasteMaskExpans
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass, replace
 
 from .ir import BOTTOM_LAYER, TOP_LAYER, Board, Pad, Region, Rule, Vertex, Via, flatten
+from .notes import ASSUMED, Notes
 from .scope import RuleError, first_match, rule_length, rules_of, subject
 
 _SIDES = (TOP_LAYER, BOTTOM_LAYER)
@@ -50,9 +50,9 @@ class Window:
 class Masks:
     """一块板的开窗。default 是对全部对象生效的规则；没有这样的规则时为 None，每个开窗都要单独写。"""
 
-    def __init__(self, board: Board, notes: Counter | None = None) -> None:
+    def __init__(self, board: Board, notes: Notes | None = None) -> None:
         self.board = board
-        self.notes = Counter() if notes is None else notes
+        self.notes = Notes() if notes is None else notes
         self._solder_rules, self._paste_rules = self._usable("SolderMaskExpansion"), self._usable("PasteMaskExpansion")
         solder, paste = (next((r for r in rules if r.scope1.strip().lower() in ("", "all")), None) for rules in (self._solder_rules, self._paste_rules))
         self.default = Opening(self._solder_of(solder), rule_length(paste, "EXPANSION")) if solder and paste else None
@@ -66,14 +66,14 @@ class Masks:
                 rule_length(rule, "EXPANSION")
                 rules.append(rule)
             except RuleError as exc:
-                self.notes[f"开窗{exc}，没有采用"] += 1
+                self.notes.add(ASSUMED, f"开窗{exc}，没有采用")
         return rules
 
     def _solder_of(self, rule: Rule) -> tuple[int | None, int | None]:
         value = rule_length(rule, "EXPANSION")
         tented = [rule.params.get(f"ISTENTING{side}", "").upper() == "TRUE" for side in ("TOP", "BOTTOM")]
         if any(tented):
-            self.notes["阻焊规则里的盖油选项没有样本核对过"] += 1
+            self.notes.add(ASSUMED, "阻焊规则里的盖油选项没有样本核对过")
         return (None if tented[0] else value, None if tented[1] else value)
 
     def opening(self, obj: Pad | Via) -> Opening | None:
@@ -101,7 +101,7 @@ class Masks:
         """(开窗, 是不是完全按默认规则)。"""
         setting = obj.mask
         if setting is None:
-            self.notes["焊盘、过孔的记录里没有开窗设置，按默认规则"] += 1
+            self.notes.add(ASSUMED, "焊盘、过孔的记录里没有开窗设置，按默认规则")
             return self.default, True
         pad = isinstance(obj, Pad)
         item = subject(self.board, obj, "pad" if pad else "via")

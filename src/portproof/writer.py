@@ -25,6 +25,7 @@ from pathlib import Path
 from . import eprj3
 from .eprj3 import Document, IdMaker, new_document, num, ring_path
 from .masks import Masks, Opening, grown
+from .notes import ASSUMED, CHANGED, LOST, PENDING, Notes
 from .planes import Plane, solve_plane
 from .ir import (
     BOTTOM_LAYER,
@@ -38,6 +39,7 @@ from .ir import (
     is_copper,
     is_plane,
     natural_key,
+    encloses,
     signed_sweep,
 )
 
@@ -190,6 +192,13 @@ class Frame:
     def direction(self, angle: float) -> float:
         return self.placement.direction(angle) if self.placement else angle % 360
 
+    def vector(self, x: float, y: float) -> tuple[float, float]:
+        """板上的方向向量 → 本坐标系里的。"""
+        if self.placement is None:
+            return x, y
+        (x0, y0), (x1, y1) = self.placement.local(self.placement.x, self.placement.y), self.placement.local(self.placement.x + x, self.placement.y + y)
+        return x1 - x0, y1 - y0
+
     def sweep(self, sweep: float) -> float:
         return self.placement.sweep(sweep) if self.placement else sweep
 
@@ -212,10 +221,28 @@ def _outline_ring(outline: list[Vertex] | tuple[Vertex, ...], frame: Frame) -> l
     n = len(outline)
     for k, v in enumerate(outline):
         x, y = frame.xy(v.x, v.y)
-        sweep = signed_sweep(v, outline[(k + 1) % n])
+        nxt = outline[(k + 1) % n]
+        sweep = signed_sweep(v, nxt)
         cx, cy = frame.xy(v.cx, v.cy) if sweep else (0.0, 0.0)
+        # 有的文件里，圆弧两端的顶点不在圆周上（盲测里见过差 21 µm 的）。Altium 照圆心和半径画，再用直线接上；
+        # 客户端由端点和扫过角倒推圆心，大圆弧会整个偏掉。所以端点取圆周上的，差出来的一小段用直线补
+        ends = [_on_circle(p, v) for p in (v, nxt)] if sweep else [None, None]
+        if ends[0] is not None:
+            ring.append((x, y, 0.0, 0.0, 0.0))
+            x, y = frame.xy(*ends[0])
         ring.append((x, y, frame.sweep(sweep), cx, cy))
+        if ends[1] is not None:
+            ring.append((*frame.xy(*ends[1]), 0.0, 0.0, 0.0))
     return _split_full_arcs(_dedupe(ring))
+
+
+def _on_circle(p: Vertex, arc: Vertex) -> tuple[float, float] | None:
+    """p 离 arc 的圆周超过 5 µm 时，给出圆周上同一方向的点。"""
+    distance = math.hypot(p.x - arc.cx, p.y - arc.cy)
+    if distance == 0 or abs(distance - arc.radius) <= 0.2 * UNITS_PER_MIL:
+        return None
+    scale = arc.radius / distance
+    return arc.cx + (p.x - arc.cx) * scale, arc.cy + (p.y - arc.cy) * scale
 
 
 def _split_full_arcs(ring: list[tuple]) -> list[tuple]:
@@ -604,11 +631,14 @@ def _dot(x, y, width, layer, net="") -> Item:
     return _fill([_circle(x, y, width / 2)], layer, net)
 
 
-def _keepout(path: list, layer: int) -> Item:
+def _keepout(path: list, layer: int, types: list[str] = KEEPOUT_TYPES) -> Item:
     return Item("REGION", {
-        "groupId": 0, "layerId": layer, "width": FILL_STROKE, "prohibitType": list(KEEPOUT_TYPES),
+        "groupId": 0, "layerId": layer, "width": FILL_STROKE, "prohibitType": list(types),
         "path": path, "regionType": "PROHIBIT", "name": "",
     })
+
+
+_BOTTOM_LAYERS = {2, 4, 6, 8, 10}  # 客户端里底面的铜层、丝印、阻焊、锡膏、装配层
 
 
 class Converter:
@@ -618,7 +648,7 @@ class Converter:
         self.board = board
         self.ids = ids
         self.layers = LayerMap(board)
-        self.notes: Counter = Counter()
+        self.notes = Notes()
         self.planes = {self.layers(l.id): solve_plane(board, l.id, self.notes) for l in board.layers if l.plane}
         self.rings = _plane_rings(board, self.planes)
         self.masks = Masks(board, self.notes)
@@ -627,8 +657,8 @@ class Converter:
     def net(self, index: int | None) -> str:
         return self.board.net_name(index) or ""
 
-    def note(self, text: str, n: int = 1) -> None:
-        self.notes[text] += n
+    def note(self, effect: str, text: str, n: int = 1) -> None:
+        self.notes.add(effect, text, n)
 
     def pad(self, p: Pad, frame: Frame) -> Item:
         return pad_item(p, frame, self.net(p.net), self.rings, self.masks.opening(p))
@@ -647,12 +677,12 @@ class Converter:
             items += [item for shape in shapes for item in dict(self.shapes)[kind](shape, frame)]
         return items
 
-    def on_plane(self, p) -> bool:
-        """内电层是负片，画在上面的填充、区域表示去掉铜，不能当正片写出。"""
-        if not is_plane(p.layer):
-            return False
-        self.note("内电层上的填充或区域未写出")
-        return True
+    def plane_void(self, path: list, layer: int | None) -> list[Item]:
+        """内电层是负片，画在上面的填充、区域表示去掉铜。LAYER_FILL 的铜皮里已经减掉，另写成禁止内电层的区域，客户端重建时才不会填回去。"""
+        if layer is None:
+            return []
+        self.note(CHANGED, "内电层上画的挖空写成禁止内电层的区域")
+        return [_keepout(path, layer, ["PLANE"])]
 
     def split_line(self, p, frame: Frame) -> bool:
         """内电层上的线和圆弧（分割线、边框线）写成 POLY，其余情形不写。
@@ -674,22 +704,22 @@ class Converter:
             return self._keepout_line(t.layer, frame, x1, y1, x2, y2, w)
         layer = frame.layer(t.layer)
         if layer is None:
-            self.note(f"Altium 第 {t.layer} 层没有对应的层，走线未写出")
+            self.note(PENDING, f"Altium 第 {t.layer} 层没有对应的层，走线未写出")
             return []
         if w <= 0:
-            self.note("线宽为 0 的走线未写出")
+            self.note(PENDING, "线宽为 0 的走线未写出")
             return []
         if math.hypot(x2 - x1, y2 - y1) < MIN_LINE:
-            self.note("零长度走线写成圆形填充")
+            self.note(CHANGED, "零长度走线写成圆形填充")
             return [_dot((x1 + x2) / 2, (y1 + y2) / 2, w, layer, self.net(t.net))]
         return [_line(x1, y1, x2, y2, w, layer, self.net(t.net), _is_track(frame, layer))]
 
     def _keepout_line(self, layer_id, frame, x1, y1, x2, y2, w) -> list[Item]:
         layer = E_MULTI if layer_id == KEEPOUT else frame.layer(layer_id)
         if layer is None or w <= 0:
-            self.note("禁止布线线条未写出（层或线宽无法对应）")
+            self.note(PENDING, "禁止布线线条未写出（层或线宽无法对应）")
             return []
-        self.note("禁止布线线条写成禁止区域")
+        self.note(CHANGED, "禁止布线线条写成禁止区域")
         if math.hypot(x2 - x1, y2 - y1) < MIN_LINE:
             return [_keepout([_circle((x1 + x2) / 2, (y1 + y2) / 2, w / 2)], layer)]
         return [_keepout([_ring_tokens(_capsule(x1, y1, x2, y2, w / 2))], layer)]
@@ -712,30 +742,30 @@ class Converter:
             layer = E_MULTI if a.layer == KEEPOUT else frame.layer(a.layer)
             band = _arc_band(cx, cy, r, a.start_angle, sweep, w / 2) if layer is not None else None
             if band is None:
-                self.note("禁止布线圆弧未写出（层或尺寸无法对应）")
+                self.note(PENDING, "禁止布线圆弧未写出（层或尺寸无法对应）")
                 return []
-            self.note("禁止布线圆弧写成禁止区域")
+            self.note(CHANGED, "禁止布线圆弧写成禁止区域")
             local = [(*tf(x, y), frame.sweep(s), *tf(ccx, ccy)) for x, y, s, ccx, ccy in band]
             return [_keepout([_ring_tokens(_oriented(local, clockwise=True))], layer)]
         layer = frame.layer(a.layer)
         if layer is None:
-            self.note(f"Altium 第 {a.layer} 层没有对应的层，圆弧未写出")
+            self.note(PENDING, f"Altium 第 {a.layer} 层没有对应的层，圆弧未写出")
             return []
         if w <= 0:
-            self.note("线宽为 0 的圆弧未写出")
+            self.note(PENDING, "线宽为 0 的圆弧未写出")
             return []
         net = self.net(a.net)
         start, end = at(a.start_angle), at(a.start_angle + sweep)
         if sweep < MIN_SWEEP or r <= 0:
             (x1, y1), (x2, y2) = tf(*start), tf(*end)
             if math.hypot(x2 - x1, y2 - y1) < MIN_LINE:
-                self.note("极小圆弧写成圆形填充")
+                self.note(CHANGED, "极小圆弧写成圆形填充")
                 return [_dot((x1 + x2) / 2, (y1 + y2) / 2, w, layer, net)]
-            self.note(f"扫过角小于 {MIN_SWEEP}° 的圆弧写成直线")
+            self.note(CHANGED, f"扫过角小于 {MIN_SWEEP}° 的圆弧写成直线")
             return [_line(x1, y1, x2, y2, w, layer, net, _is_track(frame, layer))]
         pieces = [(a.start_angle, sweep)]
         if sweep > FULL_SWEEP:
-            self.note("整圆拆成两段半圆弧")
+            self.note(CHANGED, "整圆拆成两段半圆弧")
             pieces = [(a.start_angle, sweep / 2), (a.start_angle + sweep / 2, sweep / 2)]
         items = []
         for a0, s in pieces:
@@ -754,8 +784,6 @@ class Converter:
         return items
 
     def fill_items(self, f, frame: Frame) -> list[Item]:
-        if self.on_plane(f):
-            return []
         cx, cy = (f.x1 + f.x2) / 2, (f.y1 + f.y2) / 2
         a = math.radians(f.rotation)
         corners = []
@@ -764,57 +792,61 @@ class Converter:
             by = cy + (x - cx) * math.sin(a) + (y - cy) * math.cos(a)
             corners.append((*frame.xy(bx, by), 0.0, 0.0, 0.0))
         ring = _ring_tokens(_oriented(corners, clockwise=True))
+        if is_plane(f.layer):
+            return self.plane_void([ring], frame.layer(f.layer))
         if f.keepout or f.layer == KEEPOUT:
             layer = E_MULTI if f.layer == KEEPOUT else frame.layer(f.layer)
             if layer is None:
-                self.note("禁止布线填充未写出（层无法对应）")
+                self.note(PENDING, "禁止布线填充未写出（层无法对应）")
                 return []
-            self.note("禁止布线填充写成禁止区域")
+            self.note(CHANGED, "禁止布线填充写成禁止区域")
             return [_keepout([ring], layer)]
         layer = frame.layer(f.layer)
         if layer is None:
-            self.note(f"Altium 第 {f.layer} 层没有对应的层，填充未写出")
+            self.note(PENDING, f"Altium 第 {f.layer} 层没有对应的层，填充未写出")
             return []
         return [_fill([ring], layer, self.net(f.net))]
 
     def region_items(self, r, frame: Frame) -> list[Item]:
-        if self.on_plane(r):
-            return []
         if r.kind != 0:
-            self.note(f"KIND={r.kind} 的区域（铺铜挖空等）未写出：灌好的铜皮已经避开了它")
+            self.note(CHANGED, f"KIND={r.kind} 的区域（铺铜挖空等）未写出：灌好的铜皮已经避开了它")
             return []
-        if len(r.outline) < 3:
-            self.note("顶点不足 3 个的区域未写出")
+        if not encloses(r.outline):
+            self.note(PENDING, "顶点不足 3 个的区域未写出")
             return []
         outer = _outline_ring(r.outline, frame)
         holes = [[frame.xy(x, y) for x, y in hole] for hole in r.holes]
         try:
             ring = keyhole(outer, holes) if holes else _oriented(outer, clockwise=True)
         except ValueError:
-            self.note("孔落在外轮廓之外的区域未写出")
+            self.note(LOST, "孔落在外轮廓之外的区域未写出")
             return []
         if holes:
-            self.note("带孔的铜皮用零宽的缝把孔并进外轮廓")
+            self.note(CHANGED, "带孔的铜皮用零宽的缝把孔并进外轮廓")
         path = [_ring_tokens(ring)]
+        if is_plane(r.layer):
+            return self.plane_void(path, frame.layer(r.layer))
+        if r.cutout:
+            return [_fill(path, E_MULTI)]  # 画在多层上的填充，客户端当成槽孔，把这一块板子挖掉
         if r.keepout or r.layer == KEEPOUT:
             layer = E_MULTI if r.layer == KEEPOUT else frame.layer(r.layer)
             if layer is None:
-                self.note("禁止布线区域未写出（层无法对应）")
+                self.note(PENDING, "禁止布线区域未写出（层无法对应）")
                 return []
-            self.note("禁止布线区域写成禁止区域")
+            self.note(CHANGED, "禁止布线区域写成禁止区域")
             return [_keepout(path, layer)]
         layer = frame.layer(r.layer)
         if layer is None:
-            self.note(f"Altium 第 {r.layer} 层没有对应的层，区域未写出")
+            self.note(PENDING, f"Altium 第 {r.layer} 层没有对应的层，区域未写出")
             return []
         if r.polygon is not None:
-            self.note("铺铜灌出的铜皮写成填充（保真模式）")
+            self.note(CHANGED, "铺铜灌出的铜皮写成填充（保真模式）")
         return [_fill(path, layer, self.net(self.board.region_net(r)))]
 
     def via_item(self, v, frame: Frame) -> Item:
         x, y = frame.xy(v.x, v.y)
         if (v.layer_start, v.layer_end) != (TOP_LAYER, BOTTOM_LAYER):
-            self.note("盲埋孔按通孔写出（盲埋孔规则留到 W5）")
+            self.note(LOST, "盲孔、埋孔写成了通孔")
         return Item("VIA", {
             "groupId": 0, "netName": "", "ruleName": "", "centerX": num(x), "centerY": num(y),
             "holeDiameter": num(mil(v.hole)), "viaDiameter": num(mil(v.diameter)), "viaType": "NORMAL",
@@ -825,21 +857,26 @@ class Converter:
     def text_body(self, t, frame: Frame, text: str) -> dict | None:
         layer = frame.layer(t.layer)
         if layer is None:
-            self.note(f"Altium 第 {t.layer} 层没有对应的层，文字未写出")
+            self.note(PENDING, f"Altium 第 {t.layer} 层没有对应的层，文字未写出")
             return None
+        if t.font_type == 2:
+            self.note(LOST, "条形码写成了普通文字")
+        elif t.font_type != 0:
+            self.note(PENDING, "TrueType 文字改用默认笔画字体")
+        size, stroke, rise, start = eprj3.text_size(t)
+        a = math.radians(t.rotation)
+        # Altium 的镜像文字先左右翻转再旋转：从锚点出发的书写方向反过来，朝上的方向不变
+        run, up = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
+        rx, ry = frame.vector(*(run if not t.mirrored else (-run[0], -run[1])))
+        ux, uy = frame.vector(*up)
         x, y = frame.xy(t.x, t.y)
-        height = mil(t.height)
-        stroke = mil(t.stroke_width)
-        if t.font_type != 0:
-            self.note("TrueType 文字改用默认笔画字体")
-            stroke = 0  # 笔画宽度对 TrueType 文字没有意义，C4 里有 10 mm 的
-        if stroke <= 0:
-            stroke = height / 10
+        mirrored = rx * uy - ry * ux < 0  # 在本坐标系里看是不是反字
         return {
-            "layerId": layer, "x": num(x), "y": num(y), "fontFamily": "default",
-            "fontSize": num(height), "strokeWidth": num(stroke), "bold": 0, "italic": 0,
-            "origin": "LEFT_BOTTOM", "angle": num(frame.direction(t.rotation), 6),
-            "reverse": False, "expansion": 0, "mirror": t.mirrored != frame.flip,
+            "layerId": layer, "x": num(x + start * rx + rise * ux), "y": num(y + start * ry + rise * uy), "fontFamily": "default",
+            "fontSize": num(size), "strokeWidth": num(stroke), "bold": 0, "italic": 0,
+            "origin": "LEFT_BOTTOM", "angle": num(round(math.degrees(math.atan2(ry, -rx if mirrored else rx)), 6) % 360, 6),
+            # 底面各层的文字客户端自己会镜像，mirror 是在这之上再翻一次
+            "reverse": False, "expansion": 0, "mirror": mirrored != (layer in _BOTTOM_LAYERS),
         }
 
     def string_item(self, t, frame: Frame, text: str) -> Item | None:
@@ -880,7 +917,7 @@ class Conversion:
     files: dict[str, str]
     documents: list[Document]
     counts: Counter
-    notes: Counter
+    notes: Notes
     footprints: int
     devices: int
     shared_footprints: dict[str, int] = field(default_factory=dict)  # 同名但几何或内电层接法不同的封装：名称 → 种数
@@ -947,7 +984,7 @@ def convert(
             elif _netted_copper(board, kind, p):
                 # 客户端 4.1.128 不认封装内图元的网络（FOOTPRINT_NET 没有效果），留在封装里会变成无网络的铜
                 free[kind].append(p)
-                conv.note("属于器件、带网络的铜皮和过孔写成板上的图元，移动器件时不会跟着走")
+                conv.note(CHANGED, "属于器件、带网络的铜皮和过孔写成板上的图元，移动器件时不会跟着走")
             else:
                 owned[comp][kind].append(p)
 
@@ -976,7 +1013,7 @@ def convert(
             if t.text.strip().lower() in _SPECIAL_STRINGS:
                 comment = shown.get("comment")
                 value = comp.designator if t.text.strip().lower() == ".designator" else (comment.text if comment else "")
-                conv.note("封装里的 .Designator、.Comment 换成实际文字，作为板上文字写出")
+                conv.note(CHANGED, "封装里的 .Designator、.Comment 换成实际文字，作为板上文字写出")
                 item = conv.string_item(t, Frame(conv.layers), value)
                 if item:
                     board_strings.append((t.index, item))
@@ -1035,20 +1072,20 @@ def convert(
     pcb = _pcb_preamble(board, conv.layers, pcb_uuid, board_uuid, pcb_title, client, ms, template)
     _mask_rules(pcb, conv.masks.default)
     if board.custom_mask_pads:
-        conv.note("焊盘另存的自定义开窗形状没有采用（含义没有核对过）", len(board.custom_mask_pads))
+        conv.note(ASSUMED, "焊盘另存的自定义开窗形状没有采用（含义没有核对过）", len(board.custom_mask_pads))
     for n in board.nets:
         pcb.add("NET", json.dumps(["NET", n.name], ensure_ascii=False, separators=(",", ":")), {
             "netType": None, "specialColor": None, "retLine": True,
             "differentialName": None, "isPositiveNet": False, "equalLengthGroupName": None,
         })
-    if len(board.outline) >= 2:
+    if encloses(board.outline):
         outline = _outline_ring(board.outline, Frame(conv.layers))
         pcb.add("POLY", ids.hex16("outline"), {
             "partitionId": "", "groupId": 0, "netName": "", "layerId": E_OUTLINE, "width": OUTLINE_WIDTH,
             "path": _ring_tokens(outline), "locked": False, "zIndex": -1, "polyType": "BOARD_OUTLINE",
         })
     else:
-        conv.note("板框不足 2 个顶点，未写出")
+        conv.note(LOST, "没有板框，或者板框围不成一块，未写出")
 
     for k, inst in enumerate(sorted(instances, key=lambda i: i.comp.index), 1):
         dev_uuid, dev_title, _ = devices[_device_key(inst)]
@@ -1073,11 +1110,11 @@ def convert(
         _plane_fill(pcb, layer, plane, ids, conv)
     pours = [p for p in board.polygons if p.layer is None or not is_plane(p.layer)]
     if pours:
-        conv.note("铺铜定义未写出铺铜外框（保真模式；可编辑模式留到 W5）", len(pours))
+        conv.note(PENDING, "铺铜写成灌好的铜皮，没有写出外框，改动布线后不会自动重灌", len(pours))
     if board.rules:
-        conv.note("Altium 设计规则未迁移（规则映射留到 W5）", len(board.rules))
+        conv.note(PENDING, "设计规则没有迁移，客户端用自己的默认规则", len(board.rules))
     if board.diff_pairs:
-        conv.note("差分对未迁移（留到 W5）", len(board.diff_pairs))
+        conv.note(PENDING, "差分对没有迁移", len(board.diff_pairs))
 
     documents = [fp.doc for fp in footprints] + [d for _, _, d in devices.values()] + [pcb]
     counts = Counter()
@@ -1118,7 +1155,7 @@ def _plane_fill(pcb: Document, layer: int, plane: Plane, ids: IdMaker, conv: Con
     fill = []
     isolated = sum(1 for p in plane.pieces if p.isolated)
     if isolated:
-        conv.note("内电层上的孤立铜皮，原设计如此（过孔阵列之间切出的碎块），客户端 DRC 会报未连接", isolated)
+        conv.note(CHANGED, "内电层上的孤立铜皮，原设计如此（过孔阵列之间切出的碎块），客户端 DRC 会报未连接", isolated)
     for k, piece in enumerate(plane.pieces):
         fill.append({
             "partitionId": "", "groupId": 0, "netName": piece.net or "", "layerId": layer, "width": 0,
@@ -1221,7 +1258,7 @@ def _component_block(pcb: Document, inst: _Instance, shown: dict, k: int, ids: I
         if text is not None:
             n = len(inst.items) + 3
             attrs.append(_attr(cid, f"e{n}", "Comment", comment.text, n, text, True))
-            conv.note("显示的注释文字写成器件属性 Comment")
+            conv.note(CHANGED, "显示的注释文字写成器件属性 Comment")
     for attr_id, body in attrs:
         pcb.add("ATTR", attr_id, body)
     for j, item in enumerate(inst.items, 1):

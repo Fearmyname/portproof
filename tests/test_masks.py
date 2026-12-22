@@ -1,6 +1,5 @@
 """阻焊、锡膏开窗。真实工程上的核对在 test_cases.py（与原厂的阻焊、锡膏 Gerber 逐个对照）。"""
 
-from collections import Counter
 from dataclasses import replace
 
 import pytest
@@ -9,6 +8,7 @@ from synthetic import MIL, build_cfb, codepoints, gerber_text, pad_record, prop_
 from portproof.cfb import CompoundFile
 from portproof.ir import CopperOpening, MaskSetting, Region, Rule, Vertex
 from portproof.masks import Masks, Opening, grown
+from portproof.notes import Notes
 from portproof.pcbdoc import read_compound
 from portproof.precheck import load_sources, precheck
 
@@ -56,7 +56,7 @@ def test_scope_that_cannot_be_judged_falls_back_to_the_stored_value():
     room = [Rule("Room", "SolderMaskExpansion", True, 1, "WithinRoom('R')", params={"EXPANSION": "9mil"}), RULES[1]]
     board = read(pads=[smd("1", 100)], rules=room)
     board = replace(board, pads=[replace(board.pads[0], mask=MaskSetting((3 * MIL, 3 * MIL), False))])
-    notes = Counter()
+    notes = Notes()
     masks = Masks(board, notes)
     assert masks.default is None and masks.opening(board.pads[0]) == Opening((3 * MIL, 3 * MIL), 0)
     assert any("Room 没有采用" in n and "WithinRoom" in n for n in notes)
@@ -64,7 +64,7 @@ def test_scope_that_cannot_be_judged_falls_back_to_the_stored_value():
 
 def test_rule_without_an_expansion_is_not_used():
     percent = Rule("Percent", "PasteMaskExpansion", True, 1, "All", params={"PERCENT": "80"})
-    notes = Counter()
+    notes = Notes()
     board = read(pads=[smd("1", 100)], rules=[RULES[0], percent])
     masks = Masks(board, notes)
     assert masks.default is None and masks.opening(board.pads[0]) == Opening((4 * MIL, 4 * MIL), 0)

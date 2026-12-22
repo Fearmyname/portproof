@@ -537,6 +537,7 @@ def _region(index: int, s: bytes, cp: str, n_nets: int, n_comps: int, n_polys: i
         outline=tuple(outline),
         holes=tuple(holes),
         name=props.text("NAME", cp).strip(),
+        cutout=props.bool("ISBOARDCUTOUT", False),
     )
 
 
@@ -591,6 +592,8 @@ def _texts(text_records: list, wide: dict[int, str], cp: str, n_comps: int) -> l
                 mirrored=len(sub1) > 35 and sub1[35] != 0,
                 stroke_width=struct.unpack_from("<i", sub1, 36)[0] if len(sub1) >= 40 else 0,
                 font_type=sub1[43] if flags else 0,
+                # 124、128 文字框的宽和高：C3 的 9 条可见文字与原厂丝印的笔画范围一致（差一个笔画宽度）
+                box=struct.unpack_from("<2i", sub1, 124) if len(sub1) >= 132 else (0, 0),
             )
         )
     return texts

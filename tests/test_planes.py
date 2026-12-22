@@ -7,6 +7,7 @@ from collections import Counter
 import pytest
 
 from portproof.ir import Board, Component, Layer, Net, Pad, Polygon, Rule, Vertex, Via
+from portproof.notes import Notes
 from portproof.planes import DIRECT_RING, PlaneError, Relief, plane_holes, solve_plane
 from portproof.scope import RuleError
 
@@ -115,14 +116,14 @@ def test_component_rule_overrides_and_unsupported_scope_is_reported():
     direct = Rule("MH", "PlaneConnect", True, 1, "InComponent('MH1')", params={"PLANECONNECTSTYLE": "Direct"})
     room = Rule("Room", "PlaneConnect", True, 0, "WithinRoom('R')", params={"PLANECONNECTSTYLE": "Direct"})
     b = board(components=[comp], pads=[pad(0, GND, 300, 300, comp=0), pad(1, GND, 600, 300)], rules=[*RULES, direct, room])
-    notes = Counter()
+    notes = Notes()
     assert [(h.x // MIL, h.connect) for h in plane_holes(b, 39, notes)] == [(300, "direct"), (600, "relief")]
     assert any("Room 没有采用" in n and "WithinRoom" in n for n in notes)
 
 
 def test_plane_without_zones_uses_its_net_and_pullback():
     layers = [Layer(1, "Top", False, 1), Layer(39, "GND", True, 1, plane_net="GND", pullback=20 * MIL), Layer(32, "Bottom", False, 1)]
-    notes = Counter()
+    notes = Notes()
     pieces = plane_pieces(board(polygons=[], layers=layers), 39, notes)
     assert [p.net for p in pieces] == ["GND"] and -area(pieces[0].outline) == pytest.approx(1960 * 960)
     assert any("没有样本核对过" in n for n in notes)

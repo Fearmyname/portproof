@@ -1,0 +1,32 @@
+"""转换说明：哪些对象没有照原样迁移，对制造结果有没有影响。证书据此判断结论。"""
+
+from __future__ import annotations
+
+from collections import Counter
+
+LOST = "lost"  # 没有写出，可能影响制造结果
+ASSUMED = "assumed"  # 按推测处理，没有真实工程核对过，可能影响制造结果
+PENDING = "pending"  # 没有迁移，但不影响制造出来的板子，例如设计规则
+CHANGED = "changed"  # 换了一种写法，结果等价
+
+EFFECTS = {LOST: "没有迁移，可能影响制造结果", ASSUMED: "按推测处理，没有样本核对过", PENDING: "没有迁移，不影响制造结果", CHANGED: "换了写法，结果等价"}
+
+
+class Notes(Counter):
+    """说明文字 → 次数。effects 记下每条的影响，没有标明的按 LOST 处理：宁可多提醒，不能漏掉。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.effects: dict[str, str] = {}
+
+    def add(self, effect: str, text: str, n: int = 1) -> None:
+        self[text] += n
+        self.effects[text] = effect
+
+    def effect(self, text: str) -> str:
+        return self.effects.get(text, LOST)
+
+    def to_list(self) -> list[dict]:
+        order = list(EFFECTS)
+        return [{"note": text, "count": n, "effect": self.effect(text)}
+                for text, n in sorted(self.items(), key=lambda kv: (order.index(self.effect(kv[0])), -kv[1], kv[0]))]

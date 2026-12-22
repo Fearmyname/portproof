@@ -50,7 +50,7 @@ jobs:
           portproof precheck C2
           portproof precheck C3
           portproof precheck C4
-      - name: 转换为 .eprj3（写入器草稿：自查与回读）
+      - name: 转换为 .eprj3（自查与回读）
         run: |
           portproof convert C1
           portproof convert C2

@@ -128,7 +128,8 @@ def test_regions_fills_and_polygons():
         **storage("ShapeBasedRegions6", regions),
         **storage("Regions6", [region_record(rounded, shape_based=False), region_record(hole, shape_based=False)]),
         **storage("Polygons6", [polygon]),
-        **storage("Fills6", [fill_record(layer=33, x1=0, y1=0, x2=10 * MIL, y2=40 * MIL, rotation=270.0, component=0)]),
+        **storage("Fills6", [fill_record(layer=33, x1=0, y1=0, x2=10 * MIL, y2=40 * MIL, rotation=270.0, component=0),
+                             fill_record(layer=1, x1=0, y1=0, x2=10 * MIL, y2=40 * MIL, keepout=True)]),
     )
     board = read(streams)
     pour, keepout = board.regions
@@ -143,6 +144,7 @@ def test_regions_fills_and_polygons():
     assert len(poly.outline) == 3 and poly.settings["REMOVEDEAD"] == "TRUE"
     fill = board.fills[0]
     assert (fill.layer, fill.component, fill.x2, fill.y2, fill.rotation) == (33, 0, 10 * MIL, 40 * MIL, 270.0)
+    assert [f.keepout for f in board.fills] == [False, True] and board.summary()["pours"]["keepout_fills"] == 1
     assert board.counts()["regions"] == 2 and board.warnings == []
 
 

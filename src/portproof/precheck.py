@@ -133,7 +133,21 @@ def load_sources(path: str | Path) -> Sources:
         except (ExcellonError, GerberError) as exc:
             raise PrecheckError(str(exc)) from exc
     sources.outlines = [layer for _, _, layer in sorted(outlines, key=lambda t: (t[0], _natural(t[1])))]
+    sources.drills = _without_duplicates(sources.drills, sources.warnings)
     return sources
+
+
+def _without_duplicates(drills: list[DrillFile], warnings: list[str]) -> list[DrillFile]:
+    """去掉内容完全包含在另一个文件里的钻孔文件。嘉立创EDA 除了总的 PTH 文件，还单独导出一份只有过孔的，孔是重复的。"""
+    keep = []
+    for k, drill in enumerate(drills):
+        hits = {(h.x, h.y, h.diameter, h.end) for h in drill.hits}
+        inside = [o for j, o in enumerate(drills) if j != k and hits < {(h.x, h.y, h.diameter, h.end) for h in o.hits}]
+        if hits and inside:
+            warnings.append(f"{drill.name}：{len(drill.hits)} 个孔都已包含在 {inside[0].name} 里，忽略这个文件")
+        else:
+            keep.append(drill)
+    return keep
 
 
 def _natural(name: str) -> list:
@@ -609,7 +623,7 @@ def _check_copper(board: Board, sources: Sources, offset) -> Check:
                     merged.update(inside)
                     totals["merged_contours"] += 1
         covered = {k for k in rest if k not in merged and any(_box_inside(shapes[k][1], c.bbox) for c in dark)}
-        fills = [_fill_box(f, dx, dy) for f in board.fills if f.layer == side]
+        fills = [_fill_box(f, dx, dy) for f in board.fills if f.layer == side and not f.keepout]
         for j, contour in enumerate(dark):
             if j not in used and any(_box_distance(box, contour.bbox) <= OUTLINE_TOLERANCE for box in fills):
                 used.add(j)

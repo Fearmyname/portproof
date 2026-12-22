@@ -62,9 +62,10 @@ _COORDS = re.compile(r"(?:X([-+]?[\d.]+))?(?:Y([-+]?[\d.]+))?")
 
 
 def is_excellon(text: str) -> bool:
+    """第一条不是注释的内容为 M48。嘉立创EDA 导出的文件在 M48 前面有几行注释。"""
     for line in text.splitlines():
         line = line.strip()
-        if line:
+        if line and not line.startswith(";"):
             return line == "M48"
     return False
 
@@ -72,8 +73,9 @@ def is_excellon(text: str) -> bool:
 def parse_excellon(text: str, name: str = "") -> DrillFile:
     lines = [line.strip() for line in text.splitlines()]
     lines = [line for line in lines if line]
-    if not lines or lines[0] != "M48":
+    if not is_excellon(text):
         raise ExcellonError(f"{name}：不是 Excellon 文件（第一行应为 M48）")
+    lines.remove("M48")  # M48 前面的注释留在文件头里，嘉立创EDA 把 ;TYPE=PLATED 写在那里
 
     units = zeros = None
     digits: tuple[int, int] | None = None
@@ -82,7 +84,7 @@ def parse_excellon(text: str, name: str = "") -> DrillFile:
     warnings: list[str] = []
 
     # ---- 文件头 ----
-    i = 1
+    i = 0
     while i < len(lines) and lines[i] not in ("%", "M95"):
         line = lines[i]
         i += 1

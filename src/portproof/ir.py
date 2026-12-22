@@ -321,6 +321,7 @@ class Fill:
     x2: int
     y2: int
     rotation: float
+    keepout: bool = False  # 同 Track.keepout：禁止布线区，不是铜
 
 
 @dataclass(frozen=True)
@@ -553,6 +554,7 @@ class Board:
                 "other_regions": sum(1 for r in self.regions if r.polygon is None),
                 "keepout_regions": sum(1 for r in self.regions if r.keepout),
                 "fills": len(self.fills),
+                "keepout_fills": sum(1 for f in self.fills if f.keepout),
             },
             "pad_shapes": dict(sorted(Counter(p.shape_top for p in self.pads).items())),
             "hole_shapes": dict(sorted(Counter(p.hole_shape for p in self.pads if p.hole > 0).items())),

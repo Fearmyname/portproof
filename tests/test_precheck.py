@@ -186,3 +186,14 @@ def test_outline_bbox_includes_arc_extremes():
     # 两个顶点之间是一段半圆（圆心 (0, 0)，半径 10，0° 到 180°），最高点 y = 10 不是顶点
     board = types.SimpleNamespace(outline=[Vertex(10, 0), Vertex(-10, 0, True, 0, 0, 10, 0.0, 180.0)])
     assert outline_bbox(board) == (-10, 0, 10, 10)
+
+
+def test_drill_file_repeated_inside_another_is_ignored(tmp_path):
+    """嘉立创EDA 除了总的钻孔文件，还单独导出一份只有过孔的，里面的孔是重复的。"""
+    (tmp_path / "all.drl").write_text(excellon_text(SAMPLE_HOLES), encoding="utf-8")
+    (tmp_path / "vias.drl").write_text(excellon_text(SAMPLE_HOLES[:1]), encoding="utf-8")
+    sources = load_sources(tmp_path)
+    assert [d.name for d in sources.drills] == ["all.drl"]
+    assert any("vias.drl：1 个孔都已包含在 all.drl 里" in w for w in sources.warnings)
+    (tmp_path / "vias.drl").write_text(excellon_text([(123 * MIL, 456 * MIL, 12 * MIL, True)]), encoding="utf-8")
+    assert len(load_sources(tmp_path).drills) == 2  # 孔不重复的文件要保留

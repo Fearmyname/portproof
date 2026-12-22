@@ -87,3 +87,14 @@ def test_rejects_broken_files():
         parse_excellon("M48\nINCH,LZ\nT1C0.01\n%\nG91\n")
     with pytest.raises(ExcellonError, match="文件头没有以 %"):
         parse_excellon("M48\nINCH,LZ\nT1C0.01\n")
+
+
+def test_easyeda_header_has_comments_before_m48():
+    """嘉立创EDA 导出的文件在 M48 前面写注释，金属化标记也在那里。"""
+    text = "\n".join([";TYPE=NON_PLATED", ";Layer: NPTH_Through", ";EasyEDA Pro Client v4.1.128", "M48", "METRIC,LZ,0000.00000",
+                      ";Hole size 1 = 0.90000 METRIC", "T01C0.90000", "%", "G05", "G90", "T01", "X10.58601Y46.355", "X15.62Y7.915G85X15.62Y7.315", "M30"])
+    assert is_excellon(text)
+    drill = parse_excellon(text)
+    assert [(h.x, h.y, h.diameter, h.plated) for h in drill.hits] == [
+        (from_mm(10.58601), from_mm(46.355), from_mm(0.9), False), (from_mm(15.62), from_mm(7.915), from_mm(0.9), False)]
+    assert drill.hits[1].end == (from_mm(15.62), from_mm(7.315)) and not drill.warnings

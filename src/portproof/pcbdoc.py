@@ -774,7 +774,9 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         fills.append(
             Fill(i, s[0], _index(struct.unpack_from("<H", s, 3)[0], n_nets, "网络", where),
                  _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where), x1, y1, x2, y2,
-                 struct.unpack_from("<d", s, 29)[0])
+                 struct.unpack_from("<d", s, 29)[0],
+                 # 与走线、区域同一位。C3 铜层上的 120 个填充都带这个标志，原厂 Gerber 里都不是铜
+                 keepout=bool(s[2] & 0x02))
         )
     regions = [
         _region(i, s, cp, n_nets, n_comps, len(polygons))

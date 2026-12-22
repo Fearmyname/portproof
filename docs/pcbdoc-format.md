@@ -192,7 +192,7 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同。
 
 **层名。** 区域和铺铜用 V7 层名表示层：TOP 为 1，MID1–MID30 为 2–31，BOTTOM 为 32，TOPOVERLAY 33，BOTTOMOVERLAY 34，TOPPASTE 35，BOTTOMPASTE 36，TOPSOLDER 37，BOTTOMSOLDER 38，PLANE1–PLANE16 为 39–54，KEEPOUT 56，MECHANICAL1–16 为 57–72，MULTILAYER 74。C1–C4 里核对过 TOP、MID1–MID4、BOTTOM、TOPOVERLAY、TOPPASTE、KEEPOUT、MECHANICAL6、MECHANICAL15。
 
-**Fills6。** 1 个子记录，50 字节：层 @0，网络 u16 @3，器件 u16 @7，两个对角点 i32 @13、@17、@21、@25，旋转角 f64 @29。C3 顶层的填充在 Gerber 里是画线画出来的，没有逐个核对。
+**Fills6。** 1 个子记录，50 字节：层 @0，网络 u16 @3，器件 u16 @7，两个对角点 i32 @13、@17、@21、@25，旋转角 f64 @29。第 2 字节的 0x02 位是禁止布线标志，与走线、圆弧、区域相同：C3 铜层上的 120 个填充都带这个标志，原厂 Gerber 里都不是铜。读取器最初漏读了它，写出的工程在这些地方多出实心铜，是和原厂 Gerber 逐层相减时发现的。
 
 **ShapeBasedRegions6 与 Regions6。** 两者条数相同、一一对应，是同一批区域的两种存法：前者的顶点带圆弧，是精确几何；后者把顶点存成双精度、没有圆弧。读取器用前者。子记录的布局：
 

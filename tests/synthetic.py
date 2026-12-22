@@ -281,9 +281,11 @@ def region_record(outline, *, layer: int = 1, net: int = 0xFFFF, polygon: int = 
     return binary_record(0x0B, body)
 
 
-def fill_record(*, layer: int, x1: int, y1: int, x2: int, y2: int, rotation: float = 0.0, net: int = 0xFFFF, component: int = 0xFFFF) -> bytes:
+def fill_record(*, layer: int, x1: int, y1: int, x2: int, y2: int, rotation: float = 0.0, net: int = 0xFFFF, component: int = 0xFFFF,
+                keepout: bool = False) -> bytes:
     s = bytearray(50)
     s[0] = layer
+    s[2] = 0x02 if keepout else 0
     struct.pack_into("<3H", s, 3, net, 0xFFFF, component)
     struct.pack_into("<4i", s, 13, x1, y1, x2, y2)
     struct.pack_into("<d", s, 29, rotation)

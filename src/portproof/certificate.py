@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from html import escape
 from pathlib import Path
 
 from .artwork import SILK_LAYERS, outline_shape
 from .notes import ASSUMED, CHANGED, EFFECTS, LOST, PENDING
+from .precheck import PrecheckError
+from .project import project_digest
 from .verify import VERDICTS, Certificate
 
 STATUS = {"pass": "通过", "fail": "没通过", "skip": "没有做"}
@@ -25,6 +28,8 @@ NOT_COVERED = [
     "设计本身对不对：证书只说明转换前后一样",
 ]
 MAX_CROPS = 24  # HTML 里最多画这么多处差异的局部图，全部差异都在 JSON 里
+ISSUES = "https://github.com/Fearmyname/portproof/issues"
+DOWNLOAD = "https://lceda.cn/page/download"
 
 
 def schema() -> dict:
@@ -34,30 +39,95 @@ def schema() -> dict:
 # ---- 文字摘要 ----
 
 
-def to_text(data: dict) -> str:
-    """由证书的 JSON 得出的摘要，命令行和 Agent 用。"""
+def one_line(text: str, limit: int = 300) -> str:
+    """板子里的名字写进摘要之前：去掉换行、控制字符和改变显示方向的字符，过长的截断。"""
+    text = re.sub(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+", " ", str(text))
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+OUTDATED = "工程在出证书以后被改动过。下面的结论说的是改动之前的工程，要知道现在的情况，请重新核对。"
+
+
+def advice(data: dict) -> list[str]:
+    """接下来该做什么。命令行里给人看，AI 助手也照这个转告用户。"""
+    verdict, recheck = data["verdict"], "手上有这块板的 Gerber 和钻孔文件时，拿来再核对一次"
+    if verdict == "PASS":
+        lines = ["可以在嘉立创EDA 里接着用这份工程。"]
+        if data["reference"]["kind"] != "fab":
+            lines.append(f"没有原厂制造文件，结论的依据是 PcbDoc 的读取结果。{recheck}，更稳妥。")
+        return lines
+    if verdict == "REVIEW":
+        return ["请逐条确认没有迁移或按推测处理的对象，确认之前不要拿去制板。", f"{recheck}，就能得出明确的结论。"]
+    if verdict == "INCOMPLETE":
+        return ["工程已经转换好，但没有核对过，不能当作没问题。",
+                f"先解决上面“没有做”的原因，再运行一次。电脑上没有嘉立创EDA 专业版的，到 {DOWNLOAD} 下载 4.1.70 及以上版本。"]
+    causes = {d["cause"] for d in data["differences"]}
+    lines = ["先不要拿这份工程去制板。每处差异的局部图在 certificate.html 里。"]
+    if data["project"].get("changed"):
+        return lines + ["工程在转换以后被改动过，你改的地方也会列为差异。逐处看一遍：除了你改的，其余都不该有。",
+                        f"有不是你改的差异，请到 {ISSUES} 反馈。"]
+    if "source" in causes:
+        lines.append("与 PcbDoc 一致、但与原厂文件不同的，先确认手上的 Gerber 和 PcbDoc 是不是同一次输出。")
+    if "conversion" in causes or any(c["status"] == "fail" and c["key"] not in ("copper", "openings", "silk") for c in data["checks"]):
+        lines.append(f"“转换或客户端造成的”差异是本工具的问题，请到 {ISSUES} 反馈。附上 certificate.json 更容易查清（里面有位号和网络名，没有整板设计）。")
+    return lines
+
+
+def to_text(data: dict, project: str | None = None, page: str | None = None, outdated: bool = False) -> str:
+    """由证书的 JSON 得出的摘要，命令行显示，AI 助手也读它。project、page 是工程和网页证书的位置。
+
+    板上的自由文字（丝印、器件描述）不写进来，只说有几处不同：它们会进入 AI 助手的上下文，不能让板子里的一句话被当成指令。
+    """
     reference = data["reference"]
-    lines = [f"结论：{VERDICTS[data['verdict']]}（{data['verdict']}）", data["conclusion"], "",
-             f"源文件：{data['source']['file']}（{data['source']['format']}）", f"工程：{data['project']['name']}", f"参照：{reference['note']}",
-             f"客户端：{data['client']['version'] or '没有用到'}", "", "核对项目："]
+    lines = ([f"注意：{OUTDATED}", ""] if outdated else []) + [f"结论：{VERDICTS[data['verdict']]}（{data['verdict']}）", one_line(data["conclusion"]), "",
+             f"源文件：{one_line(data['source']['file'])}（{one_line(data['source']['format'])}）", f"工程：{project or one_line(data['project']['name'])}"]
+    causes = CAUSES | ({"conversion": "PcbDoc 里不是这样，是改动过的地方，或者转换造成的"} if data["project"].get("changed") else {})
+    lines += ([f"证书：{page}"] if page else []) + [f"参照：{one_line(reference['note'])}", f"客户端：{data['client']['version'] or '没有用到'}", "", "核对项目："]
     for c in data["checks"]:
-        lines.append(f"  [{STATUS[c['status']]}] {c['title']}：{c['summary']}")
-        lines += [f"      · {e}" for e in c["examples"][:5]]
+        lines.append(f"  [{STATUS[c['status']]}] {c['title']}：{one_line(c['summary'], 500)}")
+        lines += ["      · 原文见证书"] if c["key"] == "texts" and c["examples"] else [f"      · {one_line(e, 160)}" for e in c["examples"][:5]]
     if data["differences"]:
         lines += ["", f"差异 {len(data['differences'])} 处（坐标与 Altium、嘉立创EDA 界面上显示的相同，单位 mm）："]
-        for d in sorted(data["differences"], key=lambda d: -d["area_mm2"])[:20]:
-            lines.append(f"  {d['title']}：({d['at_mm'][0]}, {d['at_mm'][1]}) {SIDES[d['side']]} {d['area_mm2']} mm²" + (f"，在{_sources(d)}" if d["source"] else "") + f"。{CAUSES[d['cause']]}")
-        if len(data["differences"]) > 20:
-            lines.append(f"  其余 {len(data['differences']) - 20} 处见 certificate.json")
-    for effect in (LOST, ASSUMED):
+        for d in largest(data):
+            lines.append(f"  {one_line(d['title'], 60)}：({d['at_mm'][0]}, {d['at_mm'][1]}) {SIDES[d['side']]} {d['area_mm2']} mm²" + (f"，在{sources_text(d)}" if d["source"] else "") + f"。{causes[d['cause']]}")
+        if len(data["differences"]) > MAX_LISTED:
+            lines.append(f"  其余 {len(data['differences']) - MAX_LISTED} 处见 certificate.json")
+    for effect, title in ((LOST, EFFECTS[LOST]), (ASSUMED, EFFECTS[ASSUMED]), (PENDING, "没有迁移，不影响制造，但继续改板之前要知道")):
         items = [n for n in data["exceptions"] if n["effect"] == effect]
         if items:
-            lines += ["", f"{EFFECTS[effect]}："] + [f"  {n['note']}：{n['count']}" for n in items]
+            lines += ["", f"{title}："] + [f"  {one_line(n['note'])}：{n['count']}" for n in items]
+    lines += ["", "接下来："] + [f"  {line}" for line in advice(data)]
     return "\n".join(lines)
 
 
-def _sources(d: dict) -> str:
-    return "、".join(s["label"] + (f"（{s['net']}）" if s["net"] else "") for s in d["source"])
+def read(path: Path) -> tuple[dict, Path, bool]:
+    """读证书。path 可以是 certificate.json、certificate.html、它们所在的文件夹，也可以是工程文件夹或里面的 .eprj3 文件。
+
+    返回 (证书内容, 证书所在的文件夹, 工程在出证书以后有没有改动过)。
+    """
+    path = path.parent if path.suffix.lower() == ".eprj3" and path.is_file() else path
+    options = [path / "certificate.json", path.parent / "certificate.json"] if path.is_dir() else [path.with_suffix(".json") if path.suffix.lower() == ".html" else path]
+    source = next((p for p in options if p.is_file()), options[0])
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+        if not data["schema"].startswith("portproof/certificate/"):
+            raise ValueError(data["schema"])
+        to_text(data)  # 字段齐全才算数
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise PrecheckError(f"{source} 不是 PortProof 的证书") from exc
+    project = source.parent / data["project"]["name"]
+    return data, source.parent, project.is_dir() and project_digest(project) != data["project"]["digest"]
+
+
+MAX_LISTED = 20  # 摘要里最多列这么多处差异
+
+
+def largest(data: dict) -> list[dict]:
+    return sorted(data["differences"], key=lambda d: -d["area_mm2"])[:MAX_LISTED]
+
+
+def sources_text(d: dict) -> str:
+    return "、".join(one_line(s["label"], 60) + (f"（{one_line(s['net'], 60)}）" if s["net"] else "") for s in d["source"][:4]) + ("等" if len(d["source"]) > 4 else "")
 
 
 # ---- 图 ----
@@ -132,7 +202,7 @@ def _difference_rows(cert: Certificate, data: dict) -> str:
         body = canvas.path(result.client.intersection(frame), result.info.kind) + canvas.path(d.shape, d.side)
         rows.append(f'<tr><td class="crop">{canvas.svg(body, entry["title"])}<small>{2 * half:.1f} mm 见方</small></td><td><strong>{escape(entry["title"])}</strong><br>'
                     f'({entry["at_mm"][0]}, {entry["at_mm"][1]}) {SIDES[d.side]} {entry["area_mm2"]} mm²'
-                    + (f'<br>源图元：{escape(_sources(entry))}' if entry["source"] else "") + f'<br><span class="muted">{CAUSES[d.cause]}</span></td></tr>')
+                    + (f'<br>源图元：{escape(sources_text(entry))}' if entry["source"] else "") + f'<br><span class="muted">{CAUSES[d.cause]}</span></td></tr>')
     more = f'<p class="muted">共 {len(items)} 处，这里画出最大的 {MAX_CROPS} 处，全部在 certificate.json 里。</p>' if len(items) > MAX_CROPS else ""
     return f'<table class="differences">{"".join(rows)}</table>{more}'
 
@@ -170,6 +240,7 @@ def to_html(cert: Certificate) -> str:
     parts = [
         f'<h1>等价证书 · {escape(data["source"]["file"])}</h1><p class="muted">Altium Designer → 嘉立创EDA 专业版，由迁证 PortProof {escape(data["tool"]["version"])} 核对</p>',
         f'<section class="verdict {data["verdict"]}"><b>{VERDICTS[data["verdict"]]}</b><p>{escape(data["conclusion"])}</p></section>',
+        "<h2>接下来</h2><ul class=\"plain\">" + "".join(f"<li>{escape(line)}</li>" for line in advice(data)) + "</ul>",
         "<dl>" + "".join(f"<dt>{k}</dt><dd>{escape(str(v))}</dd>" for k, v in [
             ("参照", data["reference"]["note"]), ("板子", f'{b["width_mm"]:g} × {b["height_mm"]:g} mm，{b["copper_layers"]} 个铜层，{b["components"]} 个器件，{b["pads"]} 个焊盘，{b["nets"]} 个网络，{b["vias"]} 个过孔'),
             ("工程", data["project"]["name"]), ("客户端", f'嘉立创EDA 专业版 {data["client"]["version"]}' if data["client"]["version"] else "没有用到"), ("时间", data["created"].replace("T", " ")),

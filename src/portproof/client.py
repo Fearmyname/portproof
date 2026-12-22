@@ -11,18 +11,26 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
 MOVE = 100  # mil：保存重开检查里把器件移动多远
+_CLEANUP = {"session", "stop", "doctor"}  # 取消以后还要执行的命令：关掉自己打开的窗口
+_LET_FINISH = _CLEANUP | {"open"}  # 取消时不中断的命令：打开到一半就杀掉，会留下一个没人管的隐藏窗口
 
 
 class ClientError(RuntimeError):
     """找不到客户端，或者命令执行失败。"""
+
+
+class Cancelled(Exception):
+    """用户中途取消。不是 ClientError：不能当作“客户端有问题”去出证书。"""
 
 
 def _candidates() -> list[Path]:
@@ -36,45 +44,110 @@ def _candidates() -> list[Path]:
 
 def find_client(given: str | Path | None = None) -> Path:
     """可执行文件：先看参数，再看环境变量 LCEDA_PRO、PATH，最后是默认安装位置。"""
+    if given and not Path(given).is_file():
+        raise ClientError(f"指定的嘉立创EDA 客户端不存在：{given}")
     for path in (given, os.environ.get("LCEDA_PRO"), shutil.which("lceda-pro"), shutil.which("easyeda-pro"), *_candidates()):
         if path and Path(path).is_file():
             return Path(path)
     raise ClientError("找不到嘉立创EDA 专业版。请先安装 4.1.70 及以上版本；装在别处的，用 --client 或环境变量 LCEDA_PRO 指定可执行文件")
 
 
-class Client:
-    """with Client(...) as client: 进入时确保客户端在运行，退出时恢复原状。"""
+def _environment() -> dict[str, str]:
+    """给客户端的环境变量。
 
-    def __init__(self, executable: str | Path | None = None) -> None:
+    客户端把连接点放在临时目录里。不少 AI 助手启动 MCP 服务时只传几个环境变量，不带 TMPDIR，或者换成自己的目录，
+    那样就连不上用户已经开着的客户端，另起一个又会互相卡住。所以在 macOS 上固定用系统分给每个用户的临时目录，
+    从程序坞打开的客户端用的就是它。
+    """
+    environment = dict(os.environ)
+    if sys.platform == "darwin":
+        try:
+            environment["TMPDIR"] = os.confstr(65537) or environment.get("TMPDIR", "/tmp")  # 65537：_CS_DARWIN_USER_TEMP_DIR
+        except (ValueError, OSError):
+            pass
+    return environment
+
+
+_ACTIVE: set["Client"] = set()  # 正在用的客户端，被迫提前退出时要靠它收尾
+
+
+def workspace() -> tempfile.TemporaryDirectory:
+    """临时工作目录。名字里带进程号：进程被强行结束以后，凭它认出哪些目录和窗口是自己留下的。"""
+    return tempfile.TemporaryDirectory(prefix=f"portproof-{os.getpid()}-", ignore_cleanup_errors=True)
+
+
+class Client:
+    """with Client(...) as client: 进入时确保客户端在运行，退出时恢复原状。
+
+    stop 被置位时，正在执行的命令立即中止并抛出 Cancelled，已经打开的隐藏窗口照样关掉。
+    """
+
+    def __init__(self, executable: str | Path | None = None, stop: threading.Event | None = None) -> None:
         self.executable = find_client(executable)
+        self.stop = stop or threading.Event()
         self.version = ""
         self._started: str | None = None  # 由我们启动时，那个隐藏窗口的会话编号
+        self._before: set[int] | None = None  # 由我们启动时，启动之前就有的客户端进程
+        self._processes: set[int] = set()  # 由我们启动的客户端进程
         self._keep = False
 
+    def _execute(self, args: tuple[str, ...], timeout: float) -> tuple[str, str]:
+        # stdin 不能让它继承：作为 MCP 服务运行时，标准输入上走的是协议数据
+        try:
+            process = subprocess.Popen([str(self.executable), *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       text=True, encoding="utf-8", errors="replace", env=_environment())
+        except OSError as exc:
+            raise ClientError(f"{self.executable} 运行不了：{exc.strerror or exc}") from exc
+        deadline = time.monotonic() + timeout
+        with process:
+            try:
+                while True:
+                    try:
+                        return process.communicate(timeout=0.2)
+                    except subprocess.TimeoutExpired:
+                        if self.stop.is_set() and args[0] not in _LET_FINISH:
+                            raise Cancelled() from None
+                        if time.monotonic() > deadline:
+                            raise ClientError(f"客户端没有在 {timeout:.0f} 秒内完成：{' '.join(args[:2])}") from None
+            except BaseException:
+                process.kill()
+                raise
+
     def call(self, *args: str, timeout: float = 150) -> dict:
+        if self.stop.is_set() and args[0] not in _CLEANUP:
+            raise Cancelled()
+        out, err = self._execute(args, timeout)
         try:
-            done = subprocess.run([str(self.executable), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            raise ClientError(f"客户端没有在 {timeout:.0f} 秒内完成：{' '.join(args[:2])}") from exc
-        try:
-            reply = json.loads(done.stdout)
+            reply = json.loads(out)
         except json.JSONDecodeError as exc:
-            raise ClientError(f"客户端的回答看不懂：{' '.join(args[:2])}：{(done.stdout + done.stderr).strip()[:300]}") from exc
+            raise ClientError(f"客户端的回答看不懂：{' '.join(args[:2])}：{(out + err).strip()[:300]}") from exc
         if not reply.get("ok"):
             raise ClientError(f"客户端报错：{' '.join(args[:2])}：{json.dumps(reply.get('error'), ensure_ascii=False)[:400]}")
         return reply["value"]
 
     def __enter__(self) -> "Client":
+        try:
+            return self._connect()
+        except BaseException:
+            self.__exit__()  # 启动到一半出错或被取消，也要关掉已经开了的窗口
+            raise
+
+    def _connect(self) -> "Client":
+        if self.stop.is_set():
+            raise Cancelled()
+        _ACTIVE.add(self)
         doctor = self.call("doctor")
         if not doctor.get("connected"):
+            self._before = self._running()
             for attempt in range(4):  # 刚退出的客户端要过一会儿才退完，这时启动会失败
                 try:
                     self._started = self.call("open", "--headless", "true")["sessionId"]
+                    self._processes = self._running() - self._before
                     break
                 except ClientError:
                     if attempt == 3:
                         raise
-                    time.sleep(5)
+                    self.stop.wait(5)
             doctor = self.call("doctor")
             if not doctor.get("connected"):
                 raise ClientError("嘉立创EDA 专业版没有启动成功，请手动打开它再试")
@@ -82,27 +155,59 @@ class Client:
         return self
 
     def __exit__(self, *exc) -> None:
+        try:
+            self._restore()
+        finally:
+            _ACTIVE.discard(self)
+
+    def _restore(self) -> None:
         if self._started is None:
             return
         try:
             self.call("session", "close", "--session", self._started, "--destroy")
             if not self._keep and not any(s.get("status") == "alive" for s in self.sessions()):
                 self.call("stop")
+                self._wait_until_gone()
         except ClientError:
             pass  # 收尾失败不影响结果
+
+    def _running(self) -> set[int]:
+        """正在运行的客户端主进程。只在 macOS、Linux 上做；路径里的中文在 ps 里可能被转义，所以只认程序名。"""
+        if os.name != "posix":
+            return set()
+        try:
+            listed = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return set()
+        return {int(line.split(None, 1)[0]) for line in listed.splitlines() if f"/{self.executable.name} " in line and " --owner" in line}
+
+    def _wait_until_gone(self, seconds: float = 6) -> None:
+        """等自己启动的进程退完，下一次才能马上启动。
+
+        电脑很忙时，它偶尔会卡在自己的退出流程里：窗口和连接都没了，进程一直留着占内存，普通的结束信号也不理。
+        只有这时才强制结束，而且只结束自己启动的那一个。
+        """
+        deadline = time.monotonic() + seconds
+        while left := self._processes & self._running():
+            if time.monotonic() > deadline:
+                if not self.call("doctor").get("connected"):
+                    for process in left:
+                        os.kill(process, signal.SIGKILL)
+                return
+            time.sleep(0.25)
 
     def sessions(self) -> list[dict]:
         value = self.call("session", "list")
         return value if isinstance(value, list) else value.get("sessions", [])
 
     def validate(self, pcb: Path) -> dict:
-        """format validate 的统计：{"error": n, "warning": n}。"""
-        return self.call("format", "validate", "--file", str(pcb.resolve()))["summary"]
+        """format validate 的结果：summary 是各类问题的个数，problems 是逐条明细。"""
+        return self.call("format", "validate", "--file", str(pcb.resolve()))
 
     def run(self, index: Path, source: str) -> dict:
         """在新的隐藏窗口里打开工程，执行一段脚本，然后关掉这个窗口。"""
         session = self.call("open", "--path", str(index.resolve()), "--headless", "true")["sessionId"]
-        with tempfile.TemporaryDirectory(prefix="portproof-", ignore_cleanup_errors=True) as folder:
+        with workspace() as folder:
             try:
                 script = Path(folder) / "script.js"
                 script.write_text(source, encoding="utf-8")
@@ -114,6 +219,68 @@ class Client:
         """在看得见的窗口里打开工程，留给用户。"""
         self.call("open", "--path", str(index.resolve()))  # 客户端的当前目录与我们不同，要给绝对路径
         self._keep = True
+
+
+# ---- 被迫提前退出 ----
+
+
+def own_command() -> list[str]:
+    """再启动一个本程序要用的命令。打包成单个程序时没有 python -m 可用。"""
+    return [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "portproof"]
+
+
+def hand_over() -> None:
+    """把收尾交给一个独立的进程，自己可以马上退出。
+
+    AI 助手退出时只给 MCP 服务半秒左右（Claude Code 在 macOS 上是 0.5 秒，Windows 上 0.3 秒），来不及关掉打开的隐藏窗口。
+    """
+    clients = [{"executable": str(c.executable), "started": c._started, "before": None if c._before is None else sorted(c._before), "keep": c._keep} for c in list(_ACTIVE)]
+    program = own_command()
+    detached = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    environment = dict(os.environ)
+    if program[1:]:  # 从源码目录运行时，新进程也要找得到这个包
+        environment["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).resolve().parents[1]), *filter(None, [environment.get("PYTHONPATH")])])
+    try:
+        subprocess.Popen([*program, "_clean-up", json.dumps({"process": os.getpid(), "clients": clients})], env=environment,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detached)
+    except OSError:
+        pass
+
+
+def clean_up(left: dict, patience: float = 4) -> None:
+    """替已经退出的进程收尾：关掉它打开的隐藏窗口，停掉它启动的客户端，删掉它的临时目录。用户自己的窗口一概不动。"""
+    mark = f"portproof-{left['process']}-"
+    for item in left["clients"]:
+        try:
+            app = Client(item["executable"])
+            app._keep, app._before = item["keep"], None if item["before"] is None else set(item["before"])
+            deadline = time.monotonic() + patience
+            while time.monotonic() < deadline:  # 正在打开的窗口过一会儿才出现，多看几眼
+                alive = [s for s in app.sessions() if s.get("status") == "alive"]
+                ours = [s for s in alive if mark in (s.get("path") or "") or s["sessionId"] == item["started"]
+                        or app._before is not None and s.get("headless") and s.get("origin") == "cli" and not s.get("path")]
+                for s in ours:
+                    app.call("session", "close", "--session", s["sessionId"], "--destroy")
+                time.sleep(0.5)
+            if app._before is not None and not app._keep and not any(s.get("status") == "alive" for s in app.sessions()):
+                app._processes = app._running() - app._before
+                app.call("stop")
+                app._wait_until_gone()
+        except ClientError:
+            pass
+    for folder in Path(tempfile.gettempdir()).glob(f"{mark}*"):
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def open_projects(executable: str | Path | None = None) -> list[Path]:
+    """客户端里正开着的工程。没有安装或没有运行时是空的，不会为了问这个去启动它。"""
+    try:
+        app = Client(executable)
+        if not app.call("doctor").get("connected"):
+            return []
+        return [Path(s["path"]) for s in app.sessions() if s.get("status") == "alive" and s.get("path")]
+    except ClientError:
+        return []
 
 
 # 等工程就绪，打开其中的 PCB，读出图元

@@ -4,18 +4,30 @@
 
 #嘉立创EDA AI生态热身赛 · 工具生态赛道 · MIT 协议
 
-> **当前进度（2026-12-22）：一条命令 `portproof migrate` 已经能用。** 它把 Altium 的 PcbDoc 转成嘉立创EDA 工程，在客户端里打开、导出、逐层核对，最后出一份等价证书。C1–C3 与原厂制造文件逐层一致，证书结论都是“通过”。目前只迁移 PCB，不含原理图；设计规则、网络类和差分对还没有迁移。各项进度见[目标验收表](#目标验收表)。
+> **当前进度（2026-12-22）：对 AI 助手说一句话，或者运行一条命令，就能完成迁移。** 它把 Altium 的 PcbDoc 转成嘉立创EDA 工程，在客户端里打开、导出、逐层核对，最后出一份等价证书。C1–C3 与原厂制造文件逐层一致，证书结论都是“通过”。目前只迁移 PCB，不含原理图；设计规则、网络类和差分对还没有迁移。各项进度见[目标验收表](#目标验收表)。
+
+## 对 AI 助手说一句话
+
+> 把 D:\项目\旧板子 里的板子转到嘉立创EDA
+
+助手会自己找到 PcbDoc 和旁边的原厂 Gerber，转换、核对，把结论讲给你听，再打开工程。装好程序，再接到支持 MCP 或 Agent Skill 的助手上，例如 Claude Code、Codex、Qwen Code（目前只在 Claude 上实测过）：
+
+```bash
+uv tool install git+https://github.com/Fearmyname/portproof
+portproof mcp --config
+```
+
+第二条命令会打印可以直接粘贴的 MCP 配置。Claude Code 里也可以只用一行 `/plugin install portproof --marketplace Fearmyname/portproof`。各家助手的配置位置、Skill 的装法、会不会把板子传出去，见[在 AI 助手里用](docs/ai-assistants.md)。
 
 ## 一条命令完成迁移
 
-需要 Python 3.11 及以上，以及嘉立创EDA 专业版 4.1.70 及以上，不需要 Altium。在仓库根目录安装，然后把 PcbDoc 交给它：
+不用 AI 助手也一样。需要嘉立创EDA 专业版 4.1.70 及以上，不需要 Altium。安装用上面的 `uv tool install`，或者在 Python 3.11 及以上运行 `python -m pip install git+https://github.com/Fearmyname/portproof`。然后把 PcbDoc 交给它：
 
 ```bash
-python -m pip install -e .
 portproof migrate 你的板子.PcbDoc
 ```
 
-它会自动做完这些事：
+给文件夹或 .PrjPcb 也行，里面只有一块板就用它，不止一块会列出来。它会自动做完这些事：
 
 1. 读 PcbDoc，并在它附近找原厂的 Gerber 和钻孔文件（找不到也能做）；
 2. 转换成 .eprj3 工程，放在 PcbDoc 旁边的 `你的板子-portproof/` 里；
@@ -43,7 +55,7 @@ portproof verify 工程目录 --source 板子.PcbDoc              # 只核对，
 portproof report 证书目录                                   # 读证书，打印结论、差异和没有迁移的对象
 ```
 
-已有的结果如果被你改动过，再次运行不会覆盖它，而是另建一个带编号的目录。
+已有的结果如果被你改动过，或者正在客户端里开着，再次运行不会覆盖它，而是另建一个带编号的目录。核对完才把结果放进你的文件夹，中途停掉不会留下半成品。
 
 ## 为什么做
 
@@ -76,9 +88,10 @@ portproof report 证书目录                                   # 读证书，�
 
 ## 单独使用各个步骤
 
-第三方依赖只有 [shapely](https://github.com/shapely/shapely) 和它要用的 NumPy（都是 BSD 协议），安装时自动装上，用来做图形运算；读取和预检只用标准库。在测试工程上试：
+第三方依赖只有 [shapely](https://github.com/shapely/shapely) 和它要用的 NumPy（都是 BSD 协议），安装时自动装上，用来做图形运算；读取、预检和 MCP 服务只用标准库。克隆本仓库，在根目录用测试工程试：
 
 ```bash
+python -m pip install -e .
 portproof fetch        # 下载核心测试工程 C1–C4（约 30 MB），逐个校验 git blob SHA-1
 portproof migrate C3   # 用例编号可以代替文件路径，结果写到 out/migrate/C3/
 portproof inspect C3   # 读取 PcbDoc，报告叠层、规模、网表与文本编码
@@ -129,10 +142,12 @@ python -m pytest
 ```
 
 - `tests/test_cases.py`：在 C1–C4 四个真实工程上，核对读取结果与清单里的预期值、各存储区条数与 Header 声明值、网表自洽性、文本来源、源一致性预检的结论，以及内电层上每个孔的图案、阻焊和锡膏上的每个开窗与原厂文件是否一一对应。没下载的用例会跳过，并提示先运行 `portproof fetch`。
-- `tests/test_verify.py`：一条命令的全流程。CI 里没有客户端，用原厂制造文件冒充它的导出，应当得出“通过”；再故意去掉一个焊盘、改错一个网络、让重建后的内电层断开，应当得出“有差异”并指到正确的源图元。证书的 JSON 按自带的 schema 检查。
+- `tests/test_verify.py`：一条命令的全流程。CI 里没有客户端，用原厂制造文件冒充它的导出，应当得出“通过”；再故意去掉一个焊盘、改错一个网络、让重建后的内电层断开，应当得出“有差异”并指到正确的源图元。证书的 JSON 按自带的 schema 检查。还包括：用户改过的结果不被覆盖，中途取消不留半成品，嘉立创EDA 自己导出的 Gerber 不能当作原厂文件。
+- `tests/test_mcp.py`、`tests/test_mcp_sdk.py`：MCP 服务的新旧两代协议、五个工具、长任务接着等、取消和排队；后者用官方 SDK 的客户端核对，要先 `pip install mcp`，没有装就跳过。
+- `tests/test_client.py`：用一个假的命令行程序核对客户端的启动和收尾，包括助手只给半秒就强行结束服务的情形。
 - 其余测试用合成数据，覆盖损坏的 CFB 文件、越界索引、截断记录、代码页判定、Excellon 与 Gerber 解析、预检的平移与配对、内电层铜皮和开窗的计算、规则作用范围的判断、写出的各类记录、下载校验与断线重试。
 
-GitHub Actions 在 Linux、Windows 上用 Python 3.11 和 3.13、在 macOS 上用 3.13 跑全部测试，另有一个任务用 KiCad 10 做交叉核对，见 [.github/workflows/ci.yml](.github/workflows/ci.yml)。
+GitHub Actions 在 Linux、Windows 上用 Python 3.11 和 3.13、在 macOS 上用 3.13 跑全部测试，并用官方 MCP SDK 的 1.x 和 2.x 客户端各连接一遍，另有一个任务用 KiCad 10 做交叉核对，见 [.github/workflows/ci.yml](.github/workflows/ci.yml)。
 
 ## 源一致性预检
 
@@ -250,7 +265,7 @@ C4 没有原厂制造文件，参照是 PcbDoc 的读取结果。它有 22 个�
 | T6 | 规则、网络类、差分对迁移 | 线宽、间距、过孔规则和网络类全部迁移，C3 的差分对全部在嘉立创EDA 中建好。每条 DRC 违规都有归因，其中“转换缺陷”类为 0 | C1–C3 | 未开始 |
 | T7 | 中文无损 | C4 的中文丝印和中文器件描述逐字一致：没有乱码，没有被替换成下划线 | C4 | 完成 |
 | T8 | 等价证书 | 每次转换都输出 HTML + JSON 证书。证书包含源一致性预检、逐层差异图，差异定位到源图元 ID 并做三类归因，最后给出总结论。JSON 带版本化 schema | C1–C4 | 完成 |
-| T9 | CLI 与 MCP 接口 | 提供 convert、verify、report 三个命令，以及同名 MCP 工具。在 2 家不同厂商模型驱动的 Agent 客户端里跑通“转换 → 验证 → 读证书” | C1 | 进行中：命令已完成，另有一条命令做完全程的 migrate；MCP 还没做 |
+| T9 | CLI 与 MCP 接口 | 提供 convert、verify、report 三个命令，以及同名 MCP 工具。在 2 家不同厂商模型驱动的 Agent 客户端里跑通“转换 → 验证 → 读证书” | C1 | 进行中：命令、同名的 MCP 工具和 Agent Skill 已完成；还差在两家助手里的实测 |
 | T10 | 性能 | C3（6 层，1354 个过孔）从转换到出证书不超过 5 分钟，在普通笔记本上测 | C3 | 完成 |
 
 已完成：
@@ -267,7 +282,7 @@ C4 没有原厂制造文件，参照是 PcbDoc 的读取结果。它有 22 个�
 
 进行中：
 
-- **T9：** `convert`、`verify`、`report` 三个命令已完成。同名的 MCP 工具和 Agent 客户端里的实测还没做。
+- **T9：** `convert`、`verify`、`report` 以及 `migrate`、`inspect` 都有同名的 MCP 工具，另有 Agent Skill 和 Claude Code 插件，见[在 AI 助手里用](docs/ai-assistants.md)。用官方 MCP SDK 的客户端，在真的嘉立创EDA 上对 C1 跑通了“转换 → 验证 → 读证书”。没接触过本项目的 Claude Haiku 照着 Skill 试了四种情形，结论都转述正确，见[试用记录](docs/ai-assistants.md#试用记录)。还差：在两家不同厂商模型驱动的助手里，各用 MCP 工具跑通一遍。
 
 **扩展目标（不计入验收）**
 
@@ -322,7 +337,7 @@ C4 没有原厂制造文件，参照是 PcbDoc 的读取结果。它有 22 个�
 | W3 | 1/1–1/7 | 写入器，C1 端到端 |
 | W4 | 1/8–1/14 | Gerber 比对与证书 |
 | W5 | 1/15–1/21 | 规则、差分对、内电层、开窗（后两项已提前完成） |
-| W6 | 1/22–1/28 | MCP、性能、扩展目标 |
+| W6 | 1/22–1/28 | MCP、性能（都已提前完成）、扩展目标 |
 | W7 | 1/29–2/4 | README、视频、提交 |
 
 ## 和现有方案的区别
@@ -355,22 +370,32 @@ src/portproof/
   scope.py      查找 Altium 规则：按优先级和作用范围，例如 InNet('GND') AND IsVia
   writer.py     写入器：中间表示 → .eprj3 工程（封装反推、层与图元映射）
   readback.py   从写出的文件回读焊盘级网表和焊盘位置，与源文件对照
-  migrate.py    一条命令的全流程：找制造文件、转换、核对、出证书
-  client.py     嘉立创EDA 客户端：查找、启动、读回图元、DRC、导出、保存重开
+  locate.py     找文件：用户说的是哪块板，原厂制造文件在哪里
+  migrate.py    完整的流程：迁移一块板，或者核对一个已有的工程
+  mcp_server.py MCP 服务：给 AI 助手的五个工具，协议用标准库实现
+  client.py     嘉立创EDA 客户端：查找、启动、读回图元、DRC、导出、保存重开、收尾
   verify.py     核对工程与源文件是否等价，得出证书的内容
   artwork.py    制造文件还原成图形，逐层比对，把差异定位到源图元
   connectivity.py  只看铜皮和孔，重建引脚的连通关系
   certificate.py   证书的 HTML、JSON 和文字摘要
   notes.py      转换说明，以及对制造有没有影响
+  shapes.py     图元换算成图形
+  project.py    工程目录的摘要和转换记录
+  render.py     显示给人看的文字，命令行和 MCP 共用
+  errors.py     预料之中的错误，以及怎么对用户说
   cases.py      测试工程清单、下载与校验
-  cli.py        命令行：migrate、verify、report、convert、inspect、precheck、cases、fetch
+  cli.py        命令行：migrate、verify、report、convert、inspect、precheck、cases、fetch、mcp
+skills/portproof/  给 AI 助手的 Agent Skill
+.claude-plugin/    Claude Code 插件清单，一步装好 Skill 和 MCP 服务
 tests/
   cases.toml    测试工程清单：固定 commit、git blob SHA-1、预期值
   synthetic.py  合成测试数据：最小 CFB 文件、PcbDoc 记录、钻孔与 Gerber 文件
+  fake_client.py  冒充嘉立创EDA 客户端：读回照工程文件给，导出用原厂文件代替
   test_*.py     单元测试与用例测试
 tools/
   kicad_crosscheck.py  用 KiCad 导入同一批 PcbDoc，与读取结果逐项对照（CI 里运行）
 docs/
+  ai-assistants.md  在 AI 助手里用：安装、五个工具、常见问题
   proposal.md       立项要点
   pcbdoc-format.md  已核对的 PcbDoc 格式笔记
   eprj3-format.md   .eprj3 写入：格式依据、映射，以及官方文档与客户端实测的出入

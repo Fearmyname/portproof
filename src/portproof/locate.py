@@ -1,0 +1,146 @@
+"""找文件：用户说的是哪块板，它的原厂制造文件在哪里。"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from pathlib import Path, PureWindowsPath
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+
+from .excellon import ExcellonError
+from .gerber import GerberError
+from .ir import Board
+from .precheck import PrecheckError, load_sources, precheck
+from .project import is_result
+
+_GERBER_NAME = re.compile(r"\.(gtl|gbl|gbr|ger)$", re.IGNORECASE)
+_FAB_FOLDER = re.compile(r"gerber|fab|output|cam|制造|生产|光绘|打样", re.IGNORECASE)
+_MAX_FILES = 5000  # 找文件时最多看这么多个，免得把整个硬盘翻一遍
+_MAX_CANDIDATES = 8
+
+
+class LocateError(ValueError):
+    """不知道用户说的是哪块板。说明里列出找到的，用户或 AI 助手看了就能指定。"""
+
+
+def walk(root: Path, depth: int, budget: list[int]):
+    """root 下的文件，最多往里 depth 层，总数受 budget 限制。不跟随链接，跳过隐藏目录和本工具以前的输出。"""
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if budget[0] <= 0 or entry.name.startswith(".") or entry.is_symlink():
+            continue
+        if entry.is_dir():
+            if depth > 0 and not is_result(entry):
+                yield from walk(entry, depth - 1, budget)
+        else:
+            budget[0] -= 1
+            yield entry
+
+
+# ---- 哪块板 ----
+
+
+def as_path(text: str | Path) -> Path:
+    """用户或 AI 助手写的路径：去掉外面的引号，认识 ~ 和 file:// 链接。"""
+    cleaned = str(text).strip().strip("\"'“”‘’").strip()
+    if cleaned.lower().startswith("file:"):
+        cleaned = url2pathname(urlsplit(cleaned).path)
+    return Path(cleaned).expanduser()
+
+
+def boards_in(folder: Path) -> list[Path]:
+    return [p for p in walk(folder, 3, [_MAX_FILES]) if p.suffix.lower() == ".pcbdoc"]
+
+
+def _boards_of_project(project: Path) -> list[Path]:
+    """Altium 工程文件（.PrjPcb，INI 格式）里登记的 PcbDoc。旧版本用本地代码页保存。"""
+    data = project.read_bytes()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("gbk", errors="replace")
+    listed = [project.parent.joinpath(*PureWindowsPath(m[1].strip()).parts) for m in re.finditer(r"^DocumentPath=(.+\.PcbDoc)\s*$", text, re.IGNORECASE | re.MULTILINE)]
+    return [p for p in listed if p.is_file()] or boards_in(project.parent)
+
+
+def listed(boards: list[Path], root: Path) -> str:
+    """每个文件一行：名字、大小、修改日期。"""
+    lines = []
+    for p in boards[:12]:
+        info = p.stat()
+        name = p.relative_to(root) if p.is_relative_to(root) else p
+        lines.append(f"\n  {name}（{info.st_size / 1024:.0f} KB，{datetime.fromtimestamp(info.st_mtime):%Y-%m-%d} 修改）")
+    return "".join(lines) + (f"\n  …共 {len(boards)} 个" if len(boards) > 12 else "")
+
+
+def locate(target: str | Path) -> Path:
+    """用户说的板子对应哪个 PcbDoc 文件。
+
+    可以给 .PcbDoc，也可以给 .PrjPcb 或放着它们的文件夹，里面只有一块板就用它。
+    """
+    path = as_path(target)
+    if path.is_dir():
+        boards, root = boards_in(path), path
+    elif path.suffix.lower() == ".prjpcb" and path.is_file():
+        boards, root = _boards_of_project(path), path.parent
+    elif path.is_file():
+        if path.suffix.lower() == ".schdoc":
+            raise LocateError(f"{path.name} 是原理图。目前只能迁移 PCB，请给 .PcbDoc 文件")
+        return path
+    else:
+        near = boards_in(path.parent) if path.parent.is_dir() and path.parent != path else []
+        relative = "" if path.is_absolute() else f"（相对路径，当前目录是 {Path.cwd()}；请改用完整路径）"
+        raise LocateError(f"找不到 {path}{relative}" + (f"。{path.parent} 里有这些 PcbDoc：{listed(near, path.parent)}" if near else ""))
+    if len(boards) == 1:
+        return boards[0]
+    if not boards:
+        raise LocateError(f"{path} 里没有 .PcbDoc 文件")
+    raise LocateError(f"{path} 里有 {len(boards)} 个 PcbDoc，请指定一个：{listed(boards, root)}")
+
+
+# ---- 原厂制造文件 ----
+
+
+def find_fab(pcbdoc: Path, board: Board) -> tuple[Path | None, dict[Path, str]]:
+    """在 PcbDoc 附近找原厂制造文件：同一目录往里 3 层，再看上一级里名字像制造输出的文件夹。
+
+    返回 (与 PcbDoc 对得上的一套, 看过但没有采用的和原因)。
+    """
+    budget, found = [_MAX_FILES], []
+    near = list(walk(pcbdoc.parent, 3, budget))
+    try:
+        siblings = [d for d in pcbdoc.parent.parent.iterdir() if d.is_dir() and d != pcbdoc.parent and _FAB_FOLDER.search(d.name) and not is_result(d)]
+    except OSError:
+        siblings = []
+    for path in near + [f for d in sorted(siblings) for f in walk(d, 2, budget)]:
+        place = path if path.suffix.lower() == ".zip" else path.parent if _GERBER_NAME.search(path.name) else None
+        if place is None:
+            continue
+        options = [place] if place == pcbdoc.parent or place.suffix.lower() == ".zip" else [place, place.parent]  # 钻孔文件常在旁边的文件夹里
+        found += [p for p in options if p not in found and p not in (pcbdoc.parent.parent, *pcbdoc.parent.parents)]
+    best, others = None, {}
+    def refuse(path: Path, reason: str) -> None:
+        if not any(o.is_relative_to(path) for o in others):  # 里层的文件夹已经说过，外层就不再重复
+            others[path] = reason
+
+    for path in found[:_MAX_CANDIDATES]:
+        try:
+            sources = load_sources(path)
+            if sources.top is None or sources.bottom is None:
+                continue
+            if sources.from_easyeda:
+                refuse(path, "是嘉立创EDA 导出的，不是原厂文件")
+                continue
+            report = precheck(board, sources)
+        except (PrecheckError, GerberError, ExcellonError, OSError):
+            continue
+        score = (bool(sources.drills), len(sources.masks))
+        if report.verdict != "pass":
+            refuse(path, "与 PcbDoc 对不上，可能是别的板子或别的版本")
+        elif best is None or score > best[0]:
+            best = (score, path)
+    return (best[1] if best else None), others

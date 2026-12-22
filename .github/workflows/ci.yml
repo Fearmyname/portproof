@@ -41,6 +41,12 @@ jobs:
         run: portproof fetch C1 C2 C3 C4
       - name: 测试
         run: python -m pytest -q
+      - name: 用官方 MCP SDK 的客户端核对协议（1.x 是旧版协议，2.x 是新版）
+        run: |
+          python -m pip install "mcp>=1.28,<2"
+          python -m pytest -q tests/test_mcp_sdk.py
+          python -m pip install "mcp>=2.4,<3"
+          python -m pytest -q tests/test_mcp_sdk.py
       - name: 读取 C1–C4
         run: |
           portproof inspect C1

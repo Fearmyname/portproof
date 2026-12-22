@@ -9,6 +9,10 @@ from pathlib import Path
 from . import __version__
 
 
+class VerifyError(RuntimeError):
+    """工程不完整，或者不知道它是从哪里来的，没法核对。"""
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -21,14 +25,29 @@ def project_digest(project: Path) -> str:
     return total.hexdigest()
 
 
+def find_project(path: Path) -> Path:
+    """工程目录。也可以给里面的 .eprj3 文件，或者外面那一层结果目录。"""
+    folder = path.parent if path.is_file() else path
+    if folder.is_dir() and not any(folder.glob("*.eprj3")):
+        inside = [p for p in folder.iterdir() if p.is_dir() and any(p.glob("*.eprj3"))]
+        if len(inside) == 1:
+            return inside[0]
+    return folder
+
+
+def is_result(folder: Path) -> bool:
+    """本工具写出的结果目录：里面有转换记录。找板子、找原厂制造文件时要跳过它。"""
+    return any(folder.glob("*.conversion.json"))
+
+
 def record_path(project: Path) -> Path:
     return project.with_name(f"{project.name}.conversion.json")
 
 
 def write_record(project: Path, source: Path, notes: list[dict]) -> Path:
-    """记下源文件是哪个、哪些对象没有照原样迁移。verify 单独核对这个工程时要用。"""
+    """记下源文件是哪个、哪些对象没有照原样迁移，以及工程此刻的摘要。单独核对这个工程、判断它有没有被改动过时要用。"""
     path = record_path(project)
-    path.write_text(json.dumps({"tool": f"portproof {__version__}", "source": str(source.resolve()), "sha256": sha256(source), "notes": notes}, ensure_ascii=False, indent=2), encoding="utf-8")
+    path.write_text(json.dumps({"tool": f"portproof {__version__}", "source": str(source.resolve()), "sha256": sha256(source), "digest": project_digest(project), "notes": notes}, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
 
 

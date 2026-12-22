@@ -1,0 +1,12 @@
+{
+  "name": "portproof",
+  "description": "把 Altium Designer 的 PCB 迁移到嘉立创EDA 专业版，并核对转换前后是否等价，出具等价证书。不需要 Altium。",
+  "author": { "name": "PortProof contributors", "url": "https://github.com/Fearmyname/portproof" },
+  "homepage": "https://github.com/Fearmyname/portproof",
+  "repository": "https://github.com/Fearmyname/portproof",
+  "license": "MIT",
+  "keywords": ["altium", "pcbdoc", "lceda", "easyeda", "嘉立创EDA", "pcb"],
+  "mcpServers": {
+    "portproof": { "command": "uvx", "args": ["--from", "${CLAUDE_PLUGIN_ROOT}", "portproof", "mcp"] }
+  }
+}

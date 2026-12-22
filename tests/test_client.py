@@ -1,0 +1,186 @@
+"""客户端封装：用一个假的命令行程序，记下每次调用。真正的客户端在本机上另外核对。"""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from synthetic import build_cfb, sample_pcbdoc
+
+from portproof import client as eda
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="假程序靠脚本首行启动，Windows 上不行")
+
+_PROGRAM = """#!{python}
+import fcntl, json, os, sys, time
+from pathlib import Path
+state = Path(__file__).with_name("state.json")
+lock = open(Path(__file__).with_name("lock"), "w")
+fcntl.flock(lock, fcntl.LOCK_EX)
+now = json.loads(state.read_text())
+args = sys.argv[1:]
+command = " ".join(args[:2]) if args[0] == "session" else args[0]
+os.set_blocking(0, False)
+with open(Path(__file__).with_name("calls.jsonl"), "a") as log:
+    log.write(json.dumps({{"command": command, "args": args, "stdin": os.read(0, 1000).decode(), "tmp": os.environ.get("TMPDIR")}}) + "\\n")
+value = None
+if command == "doctor":
+    value = {{"connected": now["running"], "bridgeVersion": "4.1.128"}}
+elif command == "open":
+    now["running"] = True
+    now["count"] += 1
+    path = args[args.index("--path") + 1] if "--path" in args else ""
+    now["sessions"].append({{"sessionId": str(now["count"]), "status": "alive", "path": path, "headless": "--headless" in args, "origin": "cli"}})
+    value = {{"sessionId": str(now["count"])}}
+elif command == "session list":
+    value = now["sessions"]
+elif command == "session close":
+    now["sessions"] = [s for s in now["sessions"] if s["sessionId"] != args[args.index("--session") + 1]]
+    value = {{"status": "closed"}}
+elif command == "stop":
+    now["running"], value = False, "stopping"
+elif command == "format":
+    value = {{"summary": {{"error": 0, "warning": 0}}}}
+elif command == "invoke":
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    time.sleep(30)
+    raise SystemExit
+new = state.with_name(f"new-{{os.getpid()}}")
+new.write_text(json.dumps(now))
+new.replace(state)
+print(json.dumps({{"ok": True, "value": value}}))
+"""
+
+
+class Program:
+    def __init__(self, folder, running=False, sessions=()):
+        self.path, self.folder = folder / "lceda-pro", folder
+        self.path.write_text(_PROGRAM.format(python=sys.executable))
+        self.path.chmod(0o755)
+        (folder / "state.json").write_text(json.dumps({"running": running, "count": 10, "sessions": list(sessions)}))
+
+    @property
+    def state(self):
+        return json.loads((self.folder / "state.json").read_text())
+
+    @property
+    def calls(self):
+        return [json.loads(line) for line in (self.folder / "calls.jsonl").read_text().splitlines()]
+
+
+def test_it_is_started_hidden_and_stopped_again(tmp_path):
+    program = Program(tmp_path)
+    with eda.Client(program.path) as client:
+        assert client.version == "4.1.128" and program.state["running"] and [s["headless"] for s in program.state["sessions"]] == [True]
+    assert not program.state["running"] and program.state["sessions"] == []
+
+
+def test_a_running_client_is_left_as_it_was(tmp_path):
+    users = {"sessionId": "1", "status": "alive", "path": "/用户的/工程.eprj3", "headless": False}
+    program = Program(tmp_path, running=True, sessions=[users])
+    with eda.Client(program.path):
+        pass
+    assert program.state == {"running": True, "count": 10, "sessions": [users]}
+    assert [str(p) for p in eda.open_projects(program.path)] == ["/用户的/工程.eprj3"]
+
+
+def test_asking_for_open_projects_starts_nothing(tmp_path):
+    program = Program(tmp_path)
+    assert eda.open_projects(program.path) == [] and [c["command"] for c in program.calls] == ["doctor"]
+    assert eda.open_projects(tmp_path / "没有安装") == []
+
+
+def test_a_project_shown_to_the_user_stays_open(tmp_path):
+    program = Program(tmp_path)
+    index = tmp_path / "工程.eprj3"
+    with eda.Client(program.path) as client:
+        client.show(index)
+    assert program.state["running"] and [(s["path"], s["headless"]) for s in program.state["sessions"]] == [(str(index.resolve()), False)]
+
+
+def test_protocol_input_is_not_passed_on_and_the_users_client_is_found(tmp_path, monkeypatch):
+    """作为 MCP 服务运行时，标准输入上是协议数据；启动它的助手也可能不给 TMPDIR，或者给一个别的。"""
+    program = Program(tmp_path)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "助手自己的目录"))
+    read_end, write_end = os.pipe()
+    os.write(write_end, b'{"jsonrpc":"2.0"}\n')
+    saved = os.dup(0)
+    os.dup2(read_end, 0)
+    try:
+        eda.Client(program.path).call("doctor")
+    finally:
+        os.dup2(saved, 0)
+        for fd in (saved, read_end, write_end):
+            os.close(fd)
+    call = program.calls[0]
+    assert call["stdin"] == ""
+    if sys.platform == "darwin":
+        assert call["tmp"] == os.confstr(65537)
+
+
+def test_cancelling_interrupts_the_work_and_closes_the_window(tmp_path):
+    program, stop = Program(tmp_path), threading.Event()
+    threading.Timer(1.0, stop.set).start()
+    started = time.monotonic()
+    with pytest.raises(eda.Cancelled), eda.Client(program.path, stop) as client:
+        client.run(tmp_path / "工程.eprj3", "return 1")
+    assert time.monotonic() - started < 10  # 脚本要跑 30 秒，没有等它
+    assert not program.state["running"] and program.state["sessions"] == []
+    with pytest.raises(eda.Cancelled), eda.Client(program.path, stop):
+        pass  # 已经取消了，就不再去启动
+    assert not program.state["running"]
+
+
+@pytest.mark.parametrize("running", [False, True], ids=["客户端没开", "用户开着客户端"])
+def test_a_killed_service_still_leaves_everything_as_it_was(tmp_path, running):
+    """助手退出时只给半秒：中断信号，0.1 秒后终止信号，0.4 秒后强行结束。隐藏窗口由另一个进程去关。"""
+    users = {"sessionId": "1", "status": "alive", "path": "/用户的/工程.eprj3", "headless": False, "origin": "user"}
+    program = Program(tmp_path, running=running, sessions=[users] if running else [])
+    before = program.state
+    (tmp_path / "板.PcbDoc").write_bytes(build_cfb(sample_pcbdoc()))
+    environment = {**os.environ, "PYTHONPATH": str(Path(eda.__file__).parents[1])}
+    service = subprocess.Popen([sys.executable, "-m", "portproof", "mcp", "--client", str(program.path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
+    meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}, "progressToken": 1}
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"_meta": meta, "name": "migrate", "arguments": {"source": str(tmp_path / "板.PcbDoc")}}}
+    service.stdin.write(json.dumps(call).encode() + b"\n")
+    service.stdin.flush()
+    deadline = time.monotonic() + 30
+    while sum(s["headless"] for s in program.state["sessions"]) < (2 if running else 3):  # 等两份副本都在隐藏窗口里打开
+        assert time.monotonic() < deadline and service.poll() is None
+        time.sleep(0.05)
+    service.send_signal(signal.SIGINT)
+    time.sleep(0.1)
+    if service.poll() is None:
+        service.send_signal(signal.SIGTERM)
+        time.sleep(0.4)
+        service.kill()
+    _, err = service.communicate(timeout=10)
+    while program.state != before | {"count": program.state["count"]}:
+        assert time.monotonic() < deadline, program.state
+        time.sleep(0.1)
+    assert err == b"" and not (tmp_path / "板-portproof").exists()  # 没有核对完的结果，不出现在用户的文件夹里
+
+
+def test_only_our_own_stuck_process_is_ended(tmp_path, monkeypatch):
+    program, ended = Program(tmp_path), []
+    client = eda.Client(program.path)
+    monkeypatch.setattr(eda.os, "kill", lambda process, sign: ended.append((process, sign)))
+    monkeypatch.setattr(eda.Client, "_running", lambda self: {111, 222})
+    client._wait_until_gone(0)
+    assert ended == []  # 不是我们启动的
+    client._processes = {222, 333}
+    client._wait_until_gone(0)
+    assert ended == [(222, signal.SIGKILL)]
+
+
+def test_a_program_that_cannot_run_is_explained(tmp_path):
+    with pytest.raises(eda.ClientError, match="不存在"):  # 明确指定了就不能悄悄换成别的
+        eda.Client(tmp_path / "写错了")
+    (tmp_path / "lceda-pro").write_text("x")
+    with pytest.raises(eda.ClientError, match="运行不了"):
+        eda.Client(tmp_path / "lceda-pro").call("doctor")

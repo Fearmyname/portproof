@@ -36,6 +36,17 @@ def test_inspect_json_and_netlist(tmp_path, capsys):
     assert capsys.readouterr().out.splitlines() == ["位号\t焊盘\t网络", "R1\t1\tGND", "R1\t2\tVCC"]
 
 
+def test_a_folder_is_accepted_and_its_boards_are_listed(tmp_path, capsys):
+    path = write_sample(tmp_path)
+    assert main(["inspect", str(tmp_path)]) == 0 and "3 层" in capsys.readouterr().out
+    (tmp_path / "旧版").mkdir()
+    path.with_name("旧版").joinpath("示例板.PcbDoc").write_bytes(path.read_bytes())
+    assert main(["inspect", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "里有 2 块板" in out and out.count("示例板.PcbDoc") == 2
+    assert main(["convert", str(tmp_path)]) == 2 and "请指定一个" in capsys.readouterr().err  # 要动手的命令不替用户挑
+
+
 def test_errors_exit_with_code_2(tmp_path, capsys):
     bogus = tmp_path / "bogus.PcbDoc"
     bogus.write_bytes(b"not a compound file" * 50)
@@ -84,7 +95,7 @@ def test_convert_writes_project_and_reports_readback(tmp_path, capsys):
     assert "回读　　  焊盘级网表 2 个引脚与源文件一致；焊盘 3 个，位置最大偏差 0.0000 mil" in text
     assert "自查　　  0 个问题" in text
     assert "内电层没有分区，也没有网络，未写出铜：1" in text
-    assert "lceda-pro format validate --file" in text
+    assert "这份工程还没有核对过" in text and "portproof verify" in text
     project = out / "portproof"  # 文件名全是汉字，工程名退回默认值
     assert (project / "portproof.eprj3").is_file() and (project / "pcb" / "示例板.epcb2").is_file()
 

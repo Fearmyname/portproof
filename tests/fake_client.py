@@ -1,0 +1,127 @@
+"""冒充嘉立创EDA 客户端：CI 里没有客户端，用原厂制造文件代替它的导出，读回的内容照工程文件给。"""
+
+import base64
+import functools
+import io
+import json
+import re
+import zipfile
+
+from synthetic import gerber_text
+
+from portproof import client as eda, eprj3, migrate
+from portproof.artwork import board_contours
+from portproof.cases import default_data_dir, load_cases
+from portproof.ir import UNITS_PER_MIL, from_mm
+from portproof.pcbdoc import read_pcbdoc
+from portproof.precheck import _iter_files, load_sources, precheck
+from portproof.verify import project_files
+
+CASES = [c for c in ("C1", "C2", "C3") if load_cases()[c].pcbdoc_path(default_data_dir()).is_file()]
+
+
+@functools.cache
+def board_of(case_id):
+    return read_pcbdoc(load_cases()[case_id].pcbdoc_path(default_data_dir()))
+
+
+def fab_of(case_id):
+    return load_cases()[case_id].local_path(default_data_dir(), "gerber")
+
+
+def pack(files):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr(f"gerber/{name}", data)
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+class FakeClient:
+    """冒充客户端：读回的内容照工程文件给，导出的制造文件是给定的。change 可以在交出之前改动它们。"""
+
+    version = "fake"
+
+    def __init__(self, board, files, change=None):
+        self.board, self.files, self.change = board, files, change or (lambda read: None)
+        self.shown, self.problems = [], []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def validate(self, pcb):
+        assert pcb.is_file()
+        return {"summary": {"error": len(self.problems), "warning": 0}, "problems": self.problems}
+
+    def show(self, index):
+        self.shown.append(index)
+
+    def run(self, index, source):
+        _, pcb = project_files(index.parent)
+        docs = eprj3.loads(pcb.read_text(encoding="utf-8"))
+        board_doc = next(d for d in docs if d.doc_type == "PCB")
+        attrs = {(r.body["parentId"], r.body["key"]): r.body["value"] for r in board_doc.records if r.type == "ATTR"}
+        ids = {attrs[r.id, "Designator"]: r for r in board_doc.records if r.type == "COMPONENT"}
+        mil = lambda v: round(v / UNITS_PER_MIL, 1)  # 客户端的接口只给到 0.1 mil
+        comps = [[r.id, d, r.body["x"], r.body["y"], r.body["angle"], r.body["layerId"]] for d, r in ids.items()]
+        pads = [[(ids[self.board.components[p.component].designator].id if p.component is not None else "0" * 16) + f"p{p.index}", p.name, mil(p.x), mil(p.y), self.board.net_name(p.net) or ""] for p in self.board.pads]
+        if "exportGerber" in source:
+            from portproof.verify import _expected_counts
+
+            read = {"count": _expected_counts(docs), "comps": comps, "pads": pads, "drc": [], "strings": [r.body["text"] for r in board_doc.records if r.type == "STRING"],
+                    "descriptions": [[c.designator, c.description] for c in self.board.components], "gerber": pack(self.files), "rebuilt": None}
+            if "hasPlanes = true" in source:
+                read["rebuilt"] = {"drc": [], "gerber": read["gerber"]}
+            self.change(read)
+            return read
+        moved = comps[0][0]
+        if "modify(" in source:
+            self.moved = True
+            return {"moved": moved, "comps": comps, "pads": pads}
+        shift = lambda row: [*row[:2], row[2] + eda.MOVE, *row[3:]] if row[0].startswith(moved) else row
+        return {"count": {}, "comps": [shift(c) for c in comps], "pads": [shift(p) for p in pads]}
+
+
+def fab_as_export(case_id):
+    """原厂的 Gerber 和钻孔，加上一份按客户端习惯命名的板框。"""
+    board, folder = board_of(case_id), fab_of(case_id)
+    offset = precheck(board, load_sources(folder)).gerber_offset
+    files = {name: data.decode("latin-1") for name, data in _iter_files(folder) if not name.upper().endswith(".GKO")}
+    ring = [(from_mm(x) - offset[0], from_mm(y) - offset[1]) for x, y in board_contours(board)[0][1].exterior.coords]
+    files["Gerber_BoardOutlineLayer.GKO"] = gerber_text(path=ring)
+    return files
+
+
+def run(case_id, tmp_path, monkeypatch, *, files=None, change=None, fab=True, show=False):
+    board = board_of(case_id)
+    client = FakeClient(board, files or fab_as_export(case_id), change)
+    monkeypatch.setattr(migrate.eda, "Client", lambda *given: client)
+    monkeypatch.setattr(migrate.eda, "open_projects", lambda *given: [])
+    source = load_cases()[case_id].pcbdoc_path(default_data_dir())
+    result = migrate.run(board, source, tmp_path / "out", fab=fab_of(case_id) if fab else None, show=show)
+    return result, json.loads(result.json.read_text(encoding="utf-8")), client
+
+
+def valid(value, schema, where="证书"):
+    """JSON Schema 的一小部分，够检查证书用。"""
+    if "const" in schema:
+        assert value == schema["const"], where
+    if "enum" in schema:
+        assert value in schema["enum"], f"{where} = {value!r}"
+    kinds = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float), "boolean": bool, "null": type(None)}
+    names = schema.get("type", [])
+    if names:
+        names = [names] if isinstance(names, str) else names
+        assert any(isinstance(value, kinds[n]) for n in names), f"{where} 的类型是 {type(value).__name__}，应为 {names}"
+    if "pattern" in schema:
+        assert re.search(schema["pattern"], value), where
+    if isinstance(value, dict) and "properties" in schema:
+        assert set(schema["required"]) <= set(value) <= set(schema["properties"]), f"{where}：{set(schema['properties']) ^ set(value)}"
+        for key, item in value.items():
+            valid(item, schema["properties"][key], f"{where}.{key}")
+    if isinstance(value, list) and "items" in schema:
+        for k, item in enumerate(value):
+            valid(item, schema["items"], f"{where}[{k}]")

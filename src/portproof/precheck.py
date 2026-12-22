@@ -27,6 +27,7 @@ from .excellon import DrillFile, ExcellonError, is_excellon, parse_excellon
 from .gerber import ApertureShape, GerberError, GerberLayer, aperture_shape, is_gerber, parse_gerber
 from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, flatten, from_mm, mm, polygon_area
 from .masks import Masks
+from .project import is_result
 
 __all__ = ["Check", "PrecheckError", "PrecheckReport", "Sources", "load_sources", "precheck"]
 
@@ -59,14 +60,23 @@ class Sources:
     masks: dict[int, GerberLayer] = field(default_factory=dict)  # 阻焊层、锡膏层，键是 Altium 层编号（见 MASK_LAYERS）
     outlines: list[GerberLayer] = field(default_factory=list)  # 候选轮廓层，X2 的 Profile 排在最前
     files: int = 0  # 读到的文件总数
+    from_easyeda: bool = False  # 文件头写明是嘉立创EDA 导出的：那是转换以后的结果，不能当原厂文件用
+    software: str = ""  # 文件头写明的输出软件和版本，例如 Altium Designer 24.4.1
     warnings: list[str] = field(default_factory=list)
 
 
+_SOFTWARE = re.compile(r"TF\.GenerationSoftware,[^,*\r\n]*,([^,*\r\n]{1,60}),([\w.]{1,20})")
+_EASYEDA = re.compile(r"^(?:G04|;)\s*(?:EasyEDA|LCEDA|JLCEDA|嘉立创)", re.IGNORECASE | re.MULTILINE)
+
+
 def _iter_files(path: Path):
-    """依次给出 (文件名, 内容)。目录递归读取，.zip 在内存里读取，不解压到磁盘。"""
+    """依次给出 (文件名, 内容)。目录递归读取，.zip 在内存里读取，不解压到磁盘。
+
+    里面如果有本工具以前的输出，整个跳过：那是客户端导出的，不是原厂文件。
+    """
     if path.is_dir():
-        for child in sorted(path.rglob("*")):
-            if child.is_file():
+        for child in sorted(path.iterdir()):
+            if not (child.is_dir() and is_result(child)):
                 yield from _iter_files(child)
     elif path.suffix.lower() == ".zip":
         try:
@@ -121,6 +131,10 @@ def load_sources(path: str | Path) -> Sources:
         sources.files += 1
         text = data.decode("latin-1")
         try:
+            if (is_excellon(text) or is_gerber(text)) and _EASYEDA.search(text[:1000]):
+                sources.from_easyeda = True
+            if not sources.software and (made := _SOFTWARE.search(text[:8192])):
+                sources.software = " ".join(part.strip() for part in made.groups())
             if is_excellon(text):
                 drill = parse_excellon(text, name)
                 sources.drills.append(drill)

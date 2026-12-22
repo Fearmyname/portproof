@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import math
 import shutil
-import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +25,7 @@ from .connectivity import ConnectivityReport, compare_connectivity, connect, hol
 from .ir import UNITS_PER_MIL, Board, mm
 from .notes import ASSUMED, LOST
 from .precheck import MASK_LAYERS, Check, PrecheckReport, _iter_files, load_sources, precheck
-from .project import project_digest, sha256
+from .project import VerifyError, project_digest, sha256
 
 SCHEMA = "portproof/certificate/1"
 PIN_TOLERANCE = 0.2  # mil：客户端接口返回的焊盘坐标只有 0.1 mil 的分辨率
@@ -39,10 +38,6 @@ VERDICTS = {
     "REVIEW": "需要人工确认",
     "INCOMPLETE": "没有验完",
 }
-
-
-class VerifyError(RuntimeError):
-    """工程不完整，没法核对。"""
 
 
 @dataclass
@@ -60,6 +55,7 @@ class Certificate:
     connectivity: ConnectivityReport | None = None
     notes: list[dict] | None = None  # 转换说明；不是由本工具转换的工程没有
     exported: Path | None = None
+    changed: bool | None = None  # 工程在转换以后有没有被改动过；不是本工具转换的，不知道
     created: datetime = field(default_factory=lambda: datetime.now().astimezone())
 
     @property
@@ -79,7 +75,8 @@ class Certificate:
         if self.verdict == "PASS":
             return f"转换后的工程与源文件等价：客户端导出的铜层、开窗、钻孔、板框和连通性都与{against}一致。"
         if self.verdict == "FAIL":
-            return "有差异：" + "、".join(c.title for c in self.checks if c.status == "fail") + "没有通过，见下面的明细。"
+            failed = "有差异：" + "、".join(c.title for c in self.checks if c.status == "fail") + "没有通过，见下面的明细。"
+            return failed + ("工程在转换以后被改动过，改动的地方也算在里面。" if self.changed else "")
         if self.verdict == "REVIEW":
             count = sum(n["count"] for n in self.notes or [] if n["effect"] in (LOST, ASSUMED))
             return f"各项比对都与{against}一致，但有 {count} 个对象没有迁移或按推测处理，又没有原厂制造文件可以对照，需要人工确认。"
@@ -100,7 +97,7 @@ class Certificate:
             "verdict": self.verdict,
             "conclusion": self.conclusion,
             "source": {"file": self.source.name, "sha256": sha256(self.source), "format": self.board.format_version},
-            "project": {"name": self.project.name, "digest": project_digest(self.project)},
+            "project": {"name": self.project.name, "digest": project_digest(self.project), "changed": self.changed},
             "board": {"copper_layers": len(self.board.layers), "components": len(self.board.components), "pads": len(self.board.pads), "nets": len(self.board.nets),
                       "vias": len(self.board.vias), "width_mm": round(width, 3), "height_mm": round(height, 3)},
             "reference": {"kind": self.reference, "note": self.reference_note, "files": self.fab.name if self.fab else None,
@@ -153,6 +150,20 @@ def _expected_counts(documents) -> dict[str, int]:
     inside = {"PAD", "VIA", "REGION"}
     return {k: on_board[k] + (sum(f[k] for f in used) if k in inside else 0)
             for k in ("COMPONENT", "PAD", "LINE", "ARC", "VIA", "FILL", "REGION", "POLY", "STRING")}
+
+
+def _check_format(result: dict) -> Check:
+    """客户端的 format validate。
+
+    客户端自己存盘时追加的几条 PRIMITIVE 记录缺 display 字段，而它的校验器说这个字段必填。那不是工程的问题，单独说明，
+    否则用户只要在客户端里存过盘，再核对就一定不通过。
+    """
+    problems = [p for p in result.get("problems", []) if p.get("severity") == "error"]
+    own = [p for p in problems if (p.get("code"), p.get("type"), p.get("field")) == ("SCHEMA_REQUIRED", "PRIMITIVE", "display")]
+    errors, warnings = result["summary"].get("error", 0) - len(own), result["summary"].get("warning", 0)
+    text = f"客户端的 format validate：{errors} 个错误，{warnings} 个警告" + (f"；另有 {len(own)} 条是客户端自己存盘时写的，它的校验器不认，不算" if own else "")
+    examples = [f"第 {p.get('fileLine', '?')} 行 {p.get('type', '')}：{p.get('message', '')}" for p in problems if p not in own][:10]
+    return Check("format", "格式校验", "fail" if errors else "pass", text, {"errors": errors, "warnings": warnings, "from_client": len(own)}, examples)
 
 
 def _check_counts(documents, read: dict) -> Check:
@@ -228,8 +239,8 @@ def _check_drc(documents, drc: list) -> Check:
               for kind, a, a_type, b, b_type, gap in drc
               if kind == "Safe Spacing" and gap is not None and gap <= 1e-6 and "Prohibited Region" not in (a_type, b_type) and net.get(a) and net.get(b) and net[a] != net[b]]
     if shorts:
-        return Check("drc", "客户端 DRC", "fail", f"不同网络的铜相碰 {len(shorts)} 处", {"shorts": len(shorts)}, shorts[:10])
-    return Check("drc", "客户端 DRC", "pass", "没有不同网络的铜相碰（间距等设计规则还没有迁移，不作判断）", {"shorts": 0})
+        return Check("drc", "短路", "fail", f"客户端 DRC 报不同网络的铜相碰 {len(shorts)} 处", {"shorts": len(shorts)}, shorts[:10])
+    return Check("drc", "短路", "pass", "客户端 DRC 没有报不同网络的铜相碰；间距、线宽等规则还没有迁移，没有检查", {"shorts": 0})
 
 
 def _check_round_trip(before: dict, after: dict) -> Check:
@@ -240,8 +251,8 @@ def _check_round_trip(before: dict, after: dict) -> Check:
     others = [c[1] for k, c in old.items() if k != moved and new.get(k) != c] + [k for k, p in old_pads.items() if not k.startswith(moved) and new_pads.get(k) != p]
     name = old[moved][1]
     if not others and len(old) == len(new) and moved in new and abs(new[moved][2] - old[moved][2] - eda.MOVE) < 0.01 and shift <= {(float(eda.MOVE), 0.0, True)}:
-        return Check("round_trip", "保存重开", "pass", f"把 {name} 移动 {eda.MOVE} mil，保存、关闭、重新打开，只有它变了", {"component": name})
-    return Check("round_trip", "保存重开", "fail", f"移动 {name} 后保存重开，结果不对", {"component": name}, [f"{o} 也变了" for o in others[:10]])
+        return Check("round_trip", "保存重开", "pass", f"在工程的副本里把 {name} 移动 {eda.MOVE} mil，保存、关闭、重新打开，只有它变了", {"component": name})
+    return Check("round_trip", "保存重开", "fail", f"在工程的副本里移动 {name} 后保存重开，结果不对", {"component": name}, [f"{o} 也变了" for o in others[:10]])
 
 
 # ---- 制造文件 ----
@@ -317,12 +328,15 @@ def choose_reference(board: Board, fab: Path | None) -> tuple[str, str, Precheck
     if fab is None:
         return "pcbdoc", "没有原厂制造文件，参照由 PcbDoc 的读取结果推出", None, None
     sources = load_sources(fab)
+    if sources.from_easyeda:
+        return "pcbdoc", "给出的制造文件是嘉立创EDA 导出的，不是 Altium 的原厂文件，拿它作参照等于自己证明自己，改用 PcbDoc 的读取结果", None, None
     report = precheck(board, sources)
     if report.verdict == "fail":
         return "pcbdoc", "原厂制造文件与 PcbDoc 不是同一版本，不能作参照，改用 PcbDoc 的读取结果", report, None
     if report.verdict == "skip" or report.gerber_offset is None or sources.top is None or sources.bottom is None:
         return "pcbdoc", "原厂制造文件不齐，不能作参照，改用 PcbDoc 的读取结果", report, None
-    return "fab", "原厂制造文件与 PcbDoc 是同一版本，以它为准", report, sources
+    made = f"（由 {sources.software} 输出）" if sources.software else ""
+    return "fab", f"原厂制造文件{made}与 PcbDoc 是同一版本，以它为准", report, sources
 
 
 def verify(board: Board, source: Path, project: Path, *, fab: Path | None = None, client: eda.Client | None = None, notes: list[dict] | None = None,
@@ -338,7 +352,7 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | None = None
     if client is None:
         cert.checks = _skipped("没有客户端，没有做", set())
         return cert
-    with tempfile.TemporaryDirectory(prefix="portproof-", ignore_cleanup_errors=True) as folder:
+    with eda.workspace() as folder:
         temp = Path(folder)
         copies = [temp / "read" / project.name, temp / "edit" / project.name]
         for copy in copies:
@@ -348,14 +362,12 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | None = None
         with ThreadPoolExecutor(2) as pool:
             reading = pool.submit(eda.read_and_export, client, copies[0] / index.name, has_planes)
             editing = pool.submit(eda.move_save_reopen, client, copies[1] / index.name)
-            summary = client.validate(pcb)
-            errors, warnings = summary.get("error", 0), summary.get("warning", 0)
-            cert.checks.append(Check("format", "格式校验", "fail" if errors else "pass", f"客户端的 format validate：{errors} 个错误，{warnings} 个警告", {"errors": errors, "warnings": warnings}))
+            cert.checks.append(_check_format(client.validate(pcb)))
             read = reading.result()
             try:
                 trip = _check_round_trip(*editing.result())
             except eda.ClientError as exc:
-                trip = Check("round_trip", "保存重开", "fail", "移动一个器件后保存重开，没有完成", {}, [str(exc)])
+                trip = Check("round_trip", "保存重开", "fail", "在工程的副本里移动一个器件后保存重开，没有完成", {}, [str(exc)])
         cert.checks += [_check_counts(documents, read), _check_pins(board, read), _check_texts(board, documents, read), _check_drc(documents, read["drc"]), trip]
         progress("逐层比对")
         files = eda.unpack(read["gerber"], exported or temp / "gerber")

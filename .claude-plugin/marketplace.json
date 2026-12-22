@@ -1,0 +1,12 @@
+{
+  "name": "portproof",
+  "description": "迁证 PortProof：Altium 到嘉立创EDA 的迁移与等价核对",
+  "owner": { "name": "PortProof contributors", "url": "https://github.com/Fearmyname/portproof" },
+  "plugins": [
+    {
+      "name": "portproof",
+      "source": "./",
+      "description": "把 Altium Designer 的 PCB 迁移到嘉立创EDA 专业版，并核对转换前后是否等价"
+    }
+  ]
+}

@@ -71,6 +71,13 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
           "description": "工程文件夹全部文件的摘要"
+        },
+        "changed": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "工程在转换以后有没有被改动过；不是本工具转换的工程为 null"
         }
       },
       "required": [

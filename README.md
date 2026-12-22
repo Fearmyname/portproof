@@ -132,7 +132,7 @@ python -m pytest
 - `tests/test_verify.py`：一条命令的全流程。CI 里没有客户端，用原厂制造文件冒充它的导出，应当得出“通过”；再故意去掉一个焊盘、改错一个网络、让重建后的内电层断开，应当得出“有差异”并指到正确的源图元。证书的 JSON 按自带的 schema 检查。
 - 其余测试用合成数据，覆盖损坏的 CFB 文件、越界索引、截断记录、代码页判定、Excellon 与 Gerber 解析、预检的平移与配对、内电层铜皮和开窗的计算、规则作用范围的判断、写出的各类记录、下载校验与断线重试。
 
-GitHub Actions 在 Linux、macOS、Windows 上用 Python 3.11 和 3.13 跑全部测试，另有一个任务用 KiCad 10 做交叉核对，见 [.github/workflows/ci.yml](.github/workflows/ci.yml)。
+GitHub Actions 在 Linux、Windows 上用 Python 3.11 和 3.13、在 macOS 上用 3.13 跑全部测试，另有一个任务用 KiCad 10 做交叉核对，见 [.github/workflows/ci.yml](.github/workflows/ci.yml)。
 
 ## 源一致性预检
 
@@ -255,7 +255,7 @@ C4 没有原厂制造文件，参照是 PcbDoc 的读取结果。它有 22 个�
 
 已完成：
 
-- **T1：** CI 在 Windows、macOS、Linux 上用 Python 3.11 和 3.13 解析 C1–C4，15 项计数与清单预期一致，22 类存储区的解析条数与文件里的 Header 声明值一致。与 KiCad 10.0.9 导入结果的交叉核对见[与 KiCad 交叉核对](#与-kicad-交叉核对)：网络、焊盘、过孔、焊盘级网表、器件、铜层走线和圆弧全部一致，KiCad 导入时的 6 类转换逐条说明。
+- **T1：** CI 在 Windows、macOS、Linux 上解析 C1–C4，15 项计数与清单预期一致，22 类存储区的解析条数与文件里的 Header 声明值一致。与 KiCad 10.0.9 导入结果的交叉核对见[与 KiCad 交叉核对](#与-kicad-交叉核对)：网络、焊盘、过孔、焊盘级网表、器件、铜层走线和圆弧全部一致，KiCad 导入时的 6 类转换逐条说明。
 
 - **T2：** 客户端 4.1.128 对 C1–C4 的 `format validate` 都是 0 个错误、0 个警告。核对时会在副本上移动一个器件 100 mil，保存、关闭、重新打开，只有这个器件变了。
 - **T3：** 客户端读回的焊盘级网表，C1–C4 每个焊盘的位置和网络都与源文件一致。没有照原样迁移的对象逐项写进证书，并注明对制造有没有影响。

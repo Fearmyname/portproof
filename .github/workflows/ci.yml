@@ -16,6 +16,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.11", "3.13"]
+        exclude:                    # GitHub 的 macOS 机器紧张，同时排两个时常有一个等 15 分钟后被取消
+          - os: macos-latest
+            python: "3.11"
     defaults:
       run:
         shell: bash                 # Windows 上也用 bash：多行命令里任何一行失败都会让这一步失败

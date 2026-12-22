@@ -48,7 +48,7 @@ def check(report, key):
 def test_consistent_files_pass(tmp_path):
     report = precheck(BOARD, load_sources(write_set(tmp_path / "gerber")))
     assert report.verdict == "pass"
-    assert statuses(report) == {"drills": "pass", "pads_top": "pass", "pads_bottom": "pass", "copper": "pass", "outline": "pass"}
+    assert statuses(report) == {"drills": "pass", "pads_top": "pass", "pads_bottom": "pass", "copper": "pass", "openings": "skip", "outline": "pass"}
     assert report.drill_offset == report.gerber_offset == OFFSET
     drills = report.checks[0].details
     assert (drills["expected"], drills["matched"], drills["missing"], drills["extra"]) == (2, 2, 0, 0)
@@ -62,7 +62,7 @@ def test_moved_via_is_reported_on_every_layer(tmp_path):
     bottom = [SAMPLE_BOTTOM[0], (*moved, VIA_APERTURE)]
     report = precheck(BOARD, load_sources(write_set(tmp_path / "gerber", holes=holes, top=top, bottom=bottom)))
     assert report.verdict == "fail"
-    assert statuses(report) == {"drills": "fail", "pads_top": "fail", "pads_bottom": "fail", "copper": "pass", "outline": "pass"}
+    assert statuses(report) == {"drills": "fail", "pads_top": "fail", "pads_bottom": "fail", "copper": "pass", "openings": "skip", "outline": "pass"}
     drills = report.checks[0]
     assert (drills.details["missing"], drills.details["extra"]) == (1, 1)
     assert drills.examples[0].startswith("过孔 #1 (45.720, 6.350)")  # 坐标换算到制造文件的坐标系
@@ -134,7 +134,7 @@ def test_partial_sets_and_missing_sources(tmp_path):
     (only_drills / "board.TXT").write_text(excellon_text(SAMPLE_HOLES))
     report = precheck(BOARD, load_sources(only_drills))
     assert report.verdict == "pass"
-    assert statuses(report) == {"drills": "pass", "pads_top": "skip", "pads_bottom": "skip", "copper": "skip", "outline": "skip"}
+    assert statuses(report) == {"drills": "pass", "pads_top": "skip", "pads_bottom": "skip", "copper": "skip", "openings": "skip", "outline": "skip"}
     assert precheck(BOARD, None).verdict == "skip"
 
 

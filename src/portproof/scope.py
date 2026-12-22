@@ -1,5 +1,6 @@
-"""Altium 规则范围表达式的判断，例如 `All`、`InComponent('MH1') OR InNet('GND')`、`IsVia AND NOT InNetClass('Power')`。
+"""Altium 设计规则的查找：按优先级找第一条作用范围匹配的。
 
+作用范围是表达式，例如 `All`、`InComponent('MH1') OR InNet('GND')`、`IsVia AND NOT InNetClass('Power')`。
 只支持能从 PcbDoc 直接判断的条件。遇到不认识的（WithinRoom、OnLayer 等）抛出 ScopeError，
 由调用方决定怎么办并如实报告，不能当成“不匹配”悄悄跳过。
 """
@@ -7,13 +8,18 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
-from .ir import Board
+from .ir import UNITS_PER_MIL, Board, Rule
 
 
 class ScopeError(ValueError):
     """表达式里有不支持的写法。"""
+
+
+class RuleError(ValueError):
+    """规则缺少需要的参数。"""
 
 
 @dataclass(frozen=True)
@@ -107,3 +113,31 @@ def matches(expression: str, item: Subject) -> bool:
     if index != len(tokens):
         raise ScopeError(f"规则范围有多余内容：{expression!r}")
     return result
+
+
+def rules_of(board: Board, kind: str) -> list[Rule]:
+    """某一类启用的规则，优先的在前。"""
+    return sorted((r for r in board.rules if r.kind == kind and r.enabled), key=lambda r: r.priority)
+
+
+def first_match(rules: list[Rule], item: Subject, notes: Counter) -> Rule | None:
+    """第一条作用范围匹配的规则。范围判断不了的跳过，并记进 notes。"""
+    for rule in rules:
+        try:
+            if matches(rule.scope1, item):
+                return rule
+        except ScopeError as exc:
+            notes[f"规则 {rule.name} 没有采用：{exc}"] += 1
+    return None
+
+
+_LENGTH = re.compile(r"\s*([-+]?[\d.]+)\s*(mil|mm)?\s*", re.IGNORECASE)
+
+
+def rule_length(rule: Rule, *names: str) -> int:
+    """规则里的长度参数，内部单位。按顺序取第一个有值的。"""
+    for name in names:
+        match = _LENGTH.fullmatch(rule.params.get(name, ""))
+        if match:
+            return round(float(match.group(1)) * UNITS_PER_MIL / (0.0254 if (match.group(2) or "").lower() == "mm" else 1))
+    raise RuleError(f"规则 {rule.name} 没有参数 {' 或 '.join(names)}")

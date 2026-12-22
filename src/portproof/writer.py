@@ -18,12 +18,13 @@ import json
 import math
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
 from . import eprj3
 from .eprj3 import Document, IdMaker, new_document, num, ring_path
+from .masks import Masks, Opening, grown
 from .planes import Plane, solve_plane
 from .ir import (
     BOTTOM_LAYER,
@@ -485,7 +486,23 @@ def _plane_rings(board: Board, planes: dict[int, Plane]) -> dict[int, dict[int, 
     return {layer: {index: narrowest[group(index)] for index in plane.rings} for layer, plane in planes.items()}
 
 
-def pad_item(pad: Pad, frame: Frame, net: str, rings: dict[int, dict[int, int]] | None = None) -> Item:
+CLOSED = -1000  # 客户端用这个扩展量表示不开窗（盖油）
+
+
+def _expansions(opening: Opening | None, frame: Frame, pad: bool) -> dict:
+    """焊盘、过孔的开窗字段。要么全部留空、跟着规则走，要么全部写上：只写一部分时，客户端 4.1.128 会把
+    焊盘上留空的那几个当成 0，过孔则整条不生效。"""
+    def value(e: int | None) -> float:
+        return CLOSED if e is None else num(mil(e))
+
+    top, bottom = ("bottom", "top") if frame.flip else ("top", "bottom")
+    fields = {f"{top}SolderExpansion": opening and value(opening.solder[0]), f"{bottom}SolderExpansion": opening and value(opening.solder[1])}
+    if pad:
+        fields.update({f"{side}PasteExpansion": opening and value(opening.paste) for side in ("top", "bottom")})
+    return fields
+
+
+def pad_item(pad: Pad, frame: Frame, net: str, rings: dict[int, dict[int, int]] | None = None, opening: Opening | None = None) -> Item:
     """焊盘。默认形状取本坐标系顶层那一面；另一面、内电层形状不同时写进 specialPad。rings 见 _plane_rings()。
 
     Altium 的内电层上没有焊环，不接这一层的通孔焊盘在 unusedInnerLayers 里隐藏。接着的不能隐藏：
@@ -530,10 +547,7 @@ def pad_item(pad: Pad, frame: Frame, net: str, rings: dict[int, dict[int, int]] 
         "relativeAngle": num(relative, 6),
         "plated": pad.plated if pad.hole > 0 else True,
         "padType": "NORMAL",
-        "topSolderExpansion": None,
-        "bottomSolderExpansion": None,
-        "topPasteExpansion": None,
-        "bottomPasteExpansion": None,
+        **_expansions(opening, frame, pad=True),
         "connectMode": None,
         "spokeSpace": None,
         "spokeWidth": None,
@@ -607,12 +621,31 @@ class Converter:
         self.notes: Counter = Counter()
         self.planes = {self.layers(l.id): solve_plane(board, l.id, self.notes) for l in board.layers if l.plane}
         self.rings = _plane_rings(board, self.planes)
+        self.masks = Masks(board, self.notes)
+        self.shapes = [("tracks", self.track_items), ("arcs", self.arc_items), ("fills", self.fill_items), ("regions", self.region_items)]
 
     def net(self, index: int | None) -> str:
         return self.board.net_name(index) or ""
 
     def note(self, text: str, n: int = 1) -> None:
         self.notes[text] += n
+
+    def pad(self, p: Pad, frame: Frame) -> Item:
+        return pad_item(p, frame, self.net(p.net), self.rings, self.masks.opening(p))
+
+    def opening_items(self, kind: str, p, frame: Frame) -> list[Item]:
+        """给铜皮单独设置的开窗，写成阻焊层、锡膏层上的图元，与铜皮放在一起。"""
+        items = []
+        for layer, e in self.masks.on_copper(kind, p):
+            if kind in ("tracks", "arcs"):
+                shapes = [replace(p, layer=layer, net=None, polygon=None, width=p.width + 2 * e)]
+            elif kind == "fills":
+                (x1, x2), (y1, y2) = sorted((p.x1, p.x2)), sorted((p.y1, p.y2))
+                shapes = [replace(p, layer=layer, net=None, x1=x1 - e, y1=y1 - e, x2=x2 + e, y2=y2 + e)]
+            else:
+                shapes = [replace(q, layer=layer, net=None, polygon=None) for q in grown(p, e)]
+            items += [item for shape in shapes for item in dict(self.shapes)[kind](shape, frame)]
+        return items
 
     def on_plane(self, p) -> bool:
         """内电层是负片，画在上面的填充、区域表示去掉铜，不能当正片写出。"""
@@ -785,7 +818,7 @@ class Converter:
         return Item("VIA", {
             "groupId": 0, "netName": "", "ruleName": "", "centerX": num(x), "centerY": num(y),
             "holeDiameter": num(mil(v.hole)), "viaDiameter": num(mil(v.diameter)), "viaType": "NORMAL",
-            "topSolderExpansion": None, "bottomSolderExpansion": None,
+            **_expansions(self.masks.opening(v), frame, pad=False),
             "unusedInnerLayers": list(self.layers.planes),  # Altium 的内电层上没有焊环。过孔隐藏后重建照样接得上，与焊盘不同
         }, self.net(v.net))
 
@@ -925,15 +958,10 @@ def convert(
     for comp in board.components:
         frame = Frame(conv.layers, Placement.of(comp))
         prims = owned[comp.index]
-        items: list[Item] = [pad_item(p, frame, conv.net(p.net), conv.rings) for p in prims["pads"]]
-        for t in prims["tracks"]:
-            items += conv.track_items(t, frame)
-        for a in prims["arcs"]:
-            items += conv.arc_items(a, frame)
-        for f in prims["fills"]:
-            items += conv.fill_items(f, frame)
-        for r in prims["regions"]:
-            items += conv.region_items(r, frame)
+        items: list[Item] = [conv.pad(p, frame) for p in prims["pads"]]
+        for kind, fn in conv.shapes:
+            for p in prims[kind]:
+                items += fn(p, frame) + conv.opening_items(kind, p, frame)
         for v in prims["vias"]:
             items.append(conv.via_item(v, frame))
         shown: dict[str, object] = {}
@@ -1005,6 +1033,9 @@ def convert(
 
     # ---- PCB 文档
     pcb = _pcb_preamble(board, conv.layers, pcb_uuid, board_uuid, pcb_title, client, ms, template)
+    _mask_rules(pcb, conv.masks.default)
+    if board.custom_mask_pads:
+        conv.note("焊盘另存的自定义开窗形状没有采用（含义没有核对过）", len(board.custom_mask_pads))
     for n in board.nets:
         pcb.add("NET", json.dumps(["NET", n.name], ensure_ascii=False, separators=(",", ":")), {
             "netType": None, "specialColor": None, "retLine": True,
@@ -1025,12 +1056,12 @@ def convert(
 
     board_frame = Frame(conv.layers)
     for p in free["pads"]:
-        _add_item(pcb, ids, "pad", p.index, pad_item(p, board_frame, conv.net(p.net), conv.rings))
+        _add_item(pcb, ids, "pad", p.index, conv.pad(p, board_frame))
     for v in free["vias"]:
         _add_item(pcb, ids, "via", v.index, conv.via_item(v, board_frame))
-    for kind, fn in (("tracks", conv.track_items), ("arcs", conv.arc_items), ("fills", conv.fill_items), ("regions", conv.region_items)):
+    for kind, fn in conv.shapes:
         for p in free[kind]:
-            for j, item in enumerate(fn(p, board_frame)):
+            for j, item in enumerate(fn(p, board_frame) + conv.opening_items(kind, p, board_frame)):
                 _add_item(pcb, ids, kind, p.index, item, j)
     for t in free["texts"]:
         item = conv.string_item(t, board_frame, t.text)
@@ -1067,6 +1098,19 @@ def convert(
         devices=len(devices),
         shared_footprints={t: len(g) for t, g in variants.items() if len(g) > 1},
     )
+
+
+def _mask_rules(pcb: Document, default: Opening | None) -> None:
+    """把 Altium 对全部对象生效的开窗规则写成客户端的默认规则，替换模板里的同类规则。数值单位是 mil，与 unit 无关。"""
+    if default is None:
+        return
+    top, bottom, paste = (CLOSED if e is None else num(mil(e)) for e in (*default.solder, default.paste))
+    pcb.records = [r for r in pcb.records if r.type != "RULE" or json.loads(r.id)[1] not in ("SOLDER", "PASTE")]
+    pcb.add("RULE", '["RULE","PASTE","pasteMaskExpansion"]', {"ruleState": "DEFAULT", "ruleContext": {
+        "unit": "mil", "padTopExpan": paste, "padBotExpan": paste, "testPointTopExpan": CLOSED, "testPointBotExpan": CLOSED}})
+    pcb.add("RULE", '["RULE","SOLDER","solderMaskExpansion"]', {"ruleState": "DEFAULT", "ruleContext": {
+        "unit": "mil", "padTopExpan": top, "padBotExpan": bottom, "viaTopExpan": top, "viaBotExpan": bottom,
+        "testPointTopExpan": top, "testPointBotExpan": bottom}})
 
 
 def _plane_fill(pcb: Document, layer: int, plane: Plane, ids: IdMaker, conv: Converter) -> None:

@@ -157,3 +157,17 @@ def test_through_pads_are_hidden_only_on_planes_they_do_not_join(case_board):
             assert (code in [s["startLayer"] for s in body["specialPad"]]) == (hole.connect != "clear"), (pad.name, hole)
             joined += hole.connect != "clear"
         assert joined == PLANE_PADS[case.id][layer.id][1]
+
+
+# 用例 → 阻焊层、锡膏层上应有的开窗数。都与原厂文件逐个对上
+OPENINGS = {"C1": (172, 47, 125, 0), "C2": (124, 65, 63, 0), "C3": (497, 242, 469, 214)}
+
+
+def test_openings_match_the_fab_masks(case_board):
+    """每个焊盘、过孔的阻焊和锡膏开窗，与原厂文件逐个配对：位置、形状、尺寸都要一致，不多不少。"""
+    case, board = case_board
+    if case.id not in OPENINGS:
+        return
+    check = next(c for c in precheck(board, load_sources(case.local_path(default_data_dir(), "gerber"))).checks if c.key == "openings")
+    assert check.status == "pass" and check.details["absent"] == [], check.summary
+    assert tuple(check.details["layers"].values()) == OPENINGS[case.id]

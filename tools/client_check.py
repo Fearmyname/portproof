@@ -8,7 +8,7 @@
 2. 客户端的 format validate；
 3. 在隐藏窗口里打开，逐个引脚读回焊盘号、坐标和网络，与 PcbDoc 对照；
 4. 跑客户端的 DRC，看有没有不同网络的铜相碰，列出未连接的地方；
-5. 用客户端导出 Gerber 与钻孔，写到 out/client-check/<用例>/gerber/，与 PcbDoc 对照孔、焊盘和板框；
+5. 用客户端导出 Gerber 与钻孔，写到 out/client-check/<用例>/gerber/，与 PcbDoc 对照孔、焊盘、阻焊和锡膏开窗、板框；
 6. 有内电层的板子，让客户端重建内电层，再跑一次 DRC、导出一份到 gerber-rebuilt/，供 layer_diff.py 逐孔比较；
 7. 把一个器件移动 100 mil，保存、关闭，在新窗口里重新打开，确认只有它变了。
 
@@ -248,7 +248,10 @@ def run_case(client: Client, case_id: str) -> dict:
         report["rebuilt"] = check_connections(conversion.documents, read["rebuilt"])
     checks = {c["key"]: c for c in precheck(board, load_sources(gerber)).to_dict()["checks"]}
     # 铜皮区域不在这里比：带孔的铜皮写成了一个环，轮廓与 PcbDoc 不是一一对应，见 layer_diff.py
-    report["export"] = {k: checks[k]["status"] for k in ("drills", "pads_top", "pads_bottom", "outline")}
+    report["export"] = {k: checks[k]["status"] for k in ("drills", "pads_top", "pads_bottom", "openings", "outline")}
+    if checks["openings"]["details"].get("absent"):  # 该开窗的层没有导出，预检只当作没有比较
+        report["export"]["openings"] = "fail"
+    report["openings"] = checks["openings"]["details"].get("layers", {})
 
     try:
         before = client.run(copy / index.name, MOVE_AND_SAVE, base / "move.js")
@@ -276,7 +279,7 @@ def run_reported(client: Client, case_id: str) -> dict:
         return {"case": case_id, "ok": False, "error": str(exc)}
 
 
-EXPORT_LABELS = {"drills": "钻孔", "pads_top": "顶层焊盘", "pads_bottom": "底层焊盘", "outline": "板框"}
+EXPORT_LABELS = {"drills": "钻孔", "pads_top": "顶层焊盘", "pads_bottom": "底层焊盘", "openings": "阻焊和锡膏开窗", "outline": "板框"}
 
 
 def render(report: dict) -> str:
@@ -297,7 +300,8 @@ def render(report: dict) -> str:
         f"  电气连接    不同网络相碰 {len(shorts)} 处；未连接："
         + ("、".join(f"{name} 的{what} {n} 处" for what, name, n in opens) or "无"),
         *([f"  重建内电层  不同网络相碰 {len(rebuilt['shorts'])} 处；逐孔接没接上由 layer_diff.py 比较"] if rebuilt else []),
-        "  导出文件    " + "，".join(f"{EXPORT_LABELS[k]}{'一致' if v == 'pass' else '不一致（' + v + '）'}" for k, v in report["export"].items()),
+        "  导出文件    " + "，".join(f"{EXPORT_LABELS[k]}{'一致' if v == 'pass' else '不一致（' + v + '）'}" for k, v in report["export"].items())
+        + f"（开窗 {sum(report['openings'].values())} 个）",
         f"  保存重开    " + (f"移动 {trip['component']} 后只有它变了" if trip["ok"] else f"不对：{trip['others_changed']}"),
     ]
     for label, items in (("位置不对", pins["misplaced"]), ("网络不对", pins["net_diffs"]), ("源文件里没有", pins["unknown"]), ("文字不同", texts["differ"]), ("相碰", shorts),
@@ -318,7 +322,7 @@ def main() -> int:
         client = Client(find_client(args.client))
         doctor = client.call("doctor")
         if not doctor.get("connected"):
-            raise ClientError("客户端没有打开，请先启动嘉立创EDA 专业版")
+            raise ClientError("客户端没有打开。请先启动嘉立创EDA 专业版；不想看到窗口的话，用它的命令行运行 open --headless true")
         print(f"客户端 {doctor['bridgeVersion']}")
         with ThreadPoolExecutor(args.jobs) as pool:
             reports = list(pool.map(lambda c: run_reported(client, c.upper()), args.cases))

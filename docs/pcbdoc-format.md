@@ -78,6 +78,7 @@ Fills6、Regions6 及之后几类目前只核对了分帧和条数，字段还�
 | 偏移 | 类型 | 含义 |
 |---|---|---|
 | 0 | u8 | 层编号，74 为 Multi-Layer |
+| 1 | u8 | 标志：0x20 顶面盖油，0x40 底面盖油 |
 | 3 | u16 | 网络索引 |
 | 7 | u16 | 器件索引；0xFFFF 为不属于器件的自由焊盘 |
 | 13、17 | i32 | X、Y |
@@ -89,6 +90,10 @@ Fills6、Regions6 及之后几类目前只核对了分帧和条数，字段还�
 | 52 | f64 | 旋转角度 |
 | 60 | u8 | 非 0 为金属化孔 |
 | 62 | u8 | 焊盘堆栈模式：0 简单，1 顶-中-底，2 全叠层 |
+| 86、90 | i32 | 锡膏扩展、阻焊扩展；按规则时是规则的值 |
+| 101、102 | u8 | 锡膏扩展、阻焊扩展的模式：1 按规则，2 手动 |
+| 120 | u8 | 非 0 时底面的阻焊扩展与顶面分开，第 90 字节只管顶面 |
+| 121 | i32 | 底面的阻焊扩展 |
 
 子记录 6 只在焊盘用到圆角、槽孔或分层尺寸时才有，长度见过 651、711、1131 字节，前 596 字节的布局相同：
 
@@ -112,12 +117,17 @@ Fills6、Regions6 及之后几类目前只核对了分帧和条数，字段还�
 
 | 偏移 | 类型 | 含义 |
 |---|---|---|
+| 1 | u8 | 标志：0x20 顶面盖油，0x40 底面盖油 |
 | 3 | u16 | 网络索引 |
 | 7 | u16 | 器件索引；芯片散热焊盘下的过孔等属于器件 |
 | 13、17 | i32 | X、Y |
 | 21 | i32 | 直径 |
 | 25 | i32 | 孔径 |
 | 29、30 | u8 | 起始层、结束层 |
+| 54 | i32 | 阻焊扩展 |
+| 66 | u8 | 阻焊扩展的模式：1 按规则，2 手动 |
+| 241 | u8 | 非 0 时底面的阻焊扩展与顶面分开 |
+| 242 | i32 | 底面的阻焊扩展 |
 
 C1–C4 的过孔全部是 1 → 32 的通孔。C4 有 4 个过孔孔径等于直径，属于接插件 BTB1、BTB2，没有网络，是定位孔，不是解析错误。
 
@@ -237,6 +247,19 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同。
 
 **核对。** C2、C3 的原厂内电层 Gerber 是负片，闪光就是挖掉的图案。5 个内电层推出 2624 个图案，位置、尺寸（都在 0.002 mm 以内）和种类与原厂的闪光一一对应，不多不少，这项核对在 `tests/test_cases.py` 里。算出的铜皮再与原厂相减，没有超过 25 µm 的差别。
 
+## 阻焊和锡膏开窗
+
+开窗的大小等于焊盘每边加上扩展量。扩展量从这几处来：
+
+- **规则：** `SolderMaskExpansion`、`PasteMaskExpansion` 的 EXPANSION，按优先级和作用范围找。SolderMaskExpansion 另有 ISTENTINGTOP（盖油）。
+- **焊盘、过孔自己的设置：** 见 [Pads6](#pads6) 和 [Vias6](#vias6)。模式为手动时用记录里的值，盖油标志优先于扩展量。C1、C3 里不开窗的焊盘，扩展量写成 −1000 mm 或 −99999 mil。
+- **铜皮单独设置的开窗：** 走线、圆弧、填充、区域默认不开窗，设置过的在 ExtendedPrimitiveInformation 存储区里有一条属性记录：PRIMITIVEOBJECTID（如 Region）和 PRIMITIVEINDEX 指明是哪个图元，TYPE 为 Mask，SOLDERMASKEXPANSIONMODE、PASTEMASKEXPANSIONMODE 为 None、Rule 或 Manual，手动值在 `…EXPANSION_MANUAL`。C3 有 16 条，是两个芯片引脚的异形铜皮，扩展都是 0。
+- **直接画在阻焊层、锡膏层上的图元**，按普通图元处理。
+
+贴片焊盘只在自己那一面开窗。通孔焊盘和过孔两面都开阻焊窗，不开锡膏窗。圆角矩形扩展后，圆角半径也加上扩展量；直角矩形扩展后仍是直角。
+
+**核对。** 这样推出的开窗，C1 有 344 个、C2 有 252 个、C3 有 1422 个，与原厂阻焊层、锡膏层 Gerber 的闪光和区域一一对应，位置、形状、尺寸都一致。这项核对是 `portproof precheck` 的一部分，C1–C3 的结果固定在 `tests/test_cases.py` 里。
+
 ## 规则、类别与差分对
 
 **Rules6。** 每条规则是一条属性记录（记录前有 2 个字节）。公共字段有 NAME、RULEKIND（规则类别，如 Clearance、Width、RoutingVias、DiffPairsRouting）、ENABLED、PRIORITY、SCOPE1EXPRESSION 和 SCOPE2EXPRESSION（作用范围，如 `All`、`InNetClass('Power_Nets')`）。其余字段是各类别自己的参数，值带单位，例如 Width 的 MINLIMIT、MAXLIMIT、PREFEREDWIDTH（Altium 原文就是这个拼写），Clearance 的 GAP。
@@ -253,6 +276,7 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同。
 
 - BoardRegions、ComponentBodies6、ShapeBasedComponentBodies6 的字段；区域属性 KIND 除 0 以外的取值；
 - Polygons6 的属性含义，以及 Rules6 各类别参数的完整含义；
+- 开窗的几种情形：规则里的盖油选项（C1–C4 都是 FALSE），铜皮扩展量不为 0 时拐角的形状，从孔边算起的扩展，以及 CustomMaskShapes（C4 有 22 条，写的是顶层贴片焊盘在底面的开窗，没有采用）；
 - 内电层上的几种情形，C1–C4 里都没有，转换时会提示：方孔的避让图案，连线不是 4 根的散热连接，没有存分区、只在 Board6 里有网络名的内电层，以及规则的作用范围里用到 InNet、InNetClass、InComponent、HasFootprint、IsPad、IsVia、All 之外的条件；
 - Pads6 的子记录 2–4，以及子记录 6 里 596 字节之后的部分（全叠层焊盘的各层尺寸）；
 - Dimensions6、Texts（无 6 后缀）等其他存储区。

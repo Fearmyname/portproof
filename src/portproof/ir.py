@@ -191,6 +191,30 @@ class Component:
 
 
 @dataclass(frozen=True)
+class MaskSetting:
+    """焊盘、过孔自己的开窗设置。按规则时，扩展量是 Altium 存在记录里的规则值。
+
+    扩展量是开窗比焊盘每边大多少，可以为负；Altium 用 −1000 mm 之类的值表示不开窗。
+    """
+
+    solder: tuple[int, int]  # 顶面、底面的阻焊扩展
+    solder_manual: bool
+    paste: int = 0  # 锡膏扩展，只对贴片焊盘有意义
+    paste_manual: bool = False
+    tented: tuple[bool, bool] = (False, False)  # 顶面、底面盖油，优先于扩展量
+
+
+@dataclass(frozen=True)
+class CopperOpening:
+    """走线、圆弧、填充、区域单独设置的开窗。扩展量为整数时是手动值，"rule" 为按规则，None 为不开窗。"""
+
+    kind: str  # tracks / arcs / fills / regions，与 Board 里的列表同名
+    index: int
+    solder: int | str | None
+    paste: int | str | None
+
+
+@dataclass(frozen=True)
 class Pad:
     """焊盘。形状为 round（长宽不等时是长圆形）、rect、octagon、rounded_rect。"""
 
@@ -215,6 +239,7 @@ class Pad:
     slot_length: int = 0  # 槽孔全长，含两端半圆；不是槽孔时为 0
     slot_rotation: float = 0.0
     stack_mode: int = 0  # 0 简单，1 顶-中-底，2 全叠层（各中间层的尺寸尚未展开）
+    mask: MaskSetting | None = None  # None：记录太短，没有这些字段
 
     def on_side(self, side: int) -> tuple[str, tuple[int, int], int]:
         """顶层（1）或底层（32）上的 (形状, 尺寸, 圆角半径)，圆角半径为内部单位。"""
@@ -239,6 +264,7 @@ class Via:
     layer_start: int
     layer_end: int
     component: int | None = None  # 属于器件的过孔，例如芯片散热焊盘下的过孔
+    mask: MaskSetting | None = None
 
 
 @dataclass(frozen=True)
@@ -440,6 +466,8 @@ class Board:
     polygons: list[Polygon] = field(default_factory=list)
     unions: list[SmartUnion] = field(default_factory=list)
     origin: tuple[int, int] = (0, 0)  # 用户原点（ORIGINX、ORIGINY）：Altium 界面上显示的坐标以它为零点
+    copper_openings: list[CopperOpening] = field(default_factory=list)
+    custom_mask_pads: tuple[int, ...] = ()  # 在 CustomMaskShapes 里另存了开窗形状的焊盘，含义没有核对过，未采用
 
     def region_net(self, region: Region) -> int | None:
         if region.net is not None or region.polygon is None:

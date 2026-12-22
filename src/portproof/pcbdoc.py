@@ -26,9 +26,11 @@ from .ir import (
     Arc,
     Board,
     Component,
+    CopperOpening,
     DiffPair,
     Fill,
     Layer,
+    MaskSetting,
     Net,
     ObjectClass,
     Pad,
@@ -78,6 +80,8 @@ FRAMING: dict[str, tuple[str, int, int]] = {
     "Polygons6": (_PROPS, 0, 0),
     "DifferentialPairs6": (_PROPS, 0, 0),
     "SmartUnions": (_PROPS, 0, 0),
+    "ExtendedPrimitiveInformation": (_PROPS, 0, 0),
+    "CustomMaskShapes": (_PROPS, 0, 0),
     "Rules6": (_RULE, 0, 0),
     "Arcs6": (_BINARY, 0x01, 1),
     "Pads6": (_BINARY, 0x02, 6),
@@ -415,6 +419,53 @@ def _layer_stack(board: Props, codepage: str, warnings: list[str]) -> list[Layer
         layer_id = next_id
 
 
+def _pad_mask(s: bytes) -> MaskSetting | None:
+    """焊盘子记录 5 里的开窗设置。底面的阻焊扩展只在第 120 字节的标志为真时与顶面分开。"""
+    if len(s) < 103:
+        return None
+    paste, top = struct.unpack_from("<2i", s, 86)
+    bottom = struct.unpack_from("<i", s, 121)[0] if len(s) >= 125 and s[120] else top
+    return MaskSetting((top, bottom), s[102] == _MANUAL, paste, s[101] == _MANUAL, _tented(s))
+
+
+def _via_mask(s: bytes) -> MaskSetting | None:
+    if len(s) < 67:
+        return None
+    top = struct.unpack_from("<i", s, 54)[0]
+    bottom = struct.unpack_from("<i", s, 242)[0] if len(s) >= 246 and s[241] else top
+    return MaskSetting((top, bottom), s[66] == _MANUAL, tented=_tented(s))
+
+
+_MANUAL = 2  # 扩展量的模式：1 按规则，2 手动
+
+
+def _tented(s: bytes) -> tuple[bool, bool]:
+    return bool(s[1] & 0x20), bool(s[1] & 0x40)
+
+
+_OPENING_KINDS = {"Track": "tracks", "Arc": "arcs", "Fill": "fills", "Region": "regions"}
+
+
+def _copper_openings(records: list, cp: str, counts: dict[str, int], warnings: list[str]) -> list[CopperOpening]:
+    """ExtendedPrimitiveInformation 里 TYPE=Mask 的记录：给走线、填充、区域等单独设置的开窗。"""
+    def expansion(props: Props, name: str) -> int | str | None:
+        mode = props.text(f"{name}MODE", cp).lower()
+        return props.length(f"{name}_MANUAL") if mode == "manual" else "rule" if mode == "rule" else None
+
+    out = []
+    for i, record in enumerate(records):
+        props = Props(record)
+        if props.text("TYPE", cp) != "Mask":
+            continue
+        name, index = props.text("PRIMITIVEOBJECTID", cp), props.int("PRIMITIVEINDEX", -1)
+        kind = _OPENING_KINDS.get(name)
+        if kind is None or not 0 <= index < counts[kind]:
+            warnings.append(f"ExtendedPrimitiveInformation 第 {i + 1} 条指向 {name} {index}，没有对应的图元")
+            continue
+        out.append(CopperOpening(kind, index, expansion(props, "SOLDERMASKEXPANSION"), expansion(props, "PASTEMASKEXPANSION")))
+    return out
+
+
 def _name_text(value: str) -> str:
     """铺铜的 NAME 按逗号分隔的字符码存放，例如 71,78,68 即 GND。"""
     if re.fullmatch(r"\d+(,\d+)+", value):
@@ -708,6 +759,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                 slot_length=slot_length,
                 slot_rotation=slot_rotation,
                 stack_mode=s5[62],
+                mask=_pad_mask(s5),
             )
         )
 
@@ -718,7 +770,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         x, y, diameter, hole = struct.unpack_from("<4i", s, 13)
         vias.append(
             Via(i, _index(struct.unpack_from("<H", s, 3)[0], n_nets, "网络", where), x, y, diameter, hole, s[29], s[30],
-                _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where))
+                _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where), _via_mask(s))
         )
 
     tracks = []
@@ -796,6 +848,9 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         SmartUnion(p.int("UNIONINDEX", 0), p.int("UNIONTYPE", 0), p.text("NETNAME", cp), layer_from_v7(p.text("LAYER", cp)))
         for p in (Props(r) for r in records.get("SmartUnions", []))
     ]
+    openings = _copper_openings(records.get("ExtendedPrimitiveInformation", []), cp,
+                                {"tracks": len(tracks), "arcs": len(arcs), "fills": len(fills), "regions": len(regions)}, warnings)
+    custom = sorted({Props(r).int("PRIMITIVEINDEX", -1) for r in records.get("CustomMaskShapes", [])} & set(range(len(pads))))
     rules = [_rule(Props(r), cp) for r in records.get("Rules6", [])]
     classes = [_object_class(Props(r), cp) for r in records.get("Classes6", [])]
     net_index = {n.name: n.index for n in nets}
@@ -833,4 +888,6 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         polygons=polygons,
         unions=unions,
         origin=(board.length("ORIGINX"), board.length("ORIGINY")),
+        copper_openings=openings,
+        custom_mask_pads=tuple(custom),
     )

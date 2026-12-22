@@ -188,9 +188,15 @@ def pad_sub6(*, hole_shape: int = 0, slot_length: int = 0, slot_rotation: float 
 def pad_record(
     name: str, *, net: int, component: int, x: int, y: int, hole: int = 0, layer: int = 1,
     shape: int = 2, size: tuple[int, int] = (20 * MIL, 24 * MIL), rotation: float = 90.0, sub6: bytes = b"",
+    solder: int | None = None, solder_bottom: int | None = None, paste: int | None = None, tent: int = 0,
 ) -> bytes:
-    s5 = bytearray(120)
-    s5[0] = layer
+    """solder、paste 给出手动的阻焊、锡膏扩展，不给时按规则；solder_bottom 让底面与顶面分开；tent 0x20 为顶面盖油，0x40 为底面。"""
+    s5 = bytearray(185)
+    s5[0], s5[1] = layer, 0x0C | tent
+    struct.pack_into("<2i", s5, 86, paste or 0, solder or 0)
+    s5[101], s5[102] = (1 if paste is None else 2), (1 if solder is None else 2)
+    s5[120] = int(solder_bottom is not None)
+    struct.pack_into("<i", s5, 121, (solder or 0) if solder_bottom is None else solder_bottom)
     struct.pack_into("<H", s5, 3, net)
     struct.pack_into("<H", s5, 7, component)
     struct.pack_into("<2i", s5, 13, x, y)
@@ -204,8 +210,15 @@ def pad_record(
     return binary_record(0x02, bytes([len(name_bytes)]) + name_bytes, b"", b"", b"", bytes(s5), sub6)
 
 
-def via_record(*, net: int, x: int, y: int, diameter: int, hole: int, component: int = 0xFFFF) -> bytes:
-    s = bytearray(74)
+def via_record(*, net: int, x: int, y: int, diameter: int, hole: int, component: int = 0xFFFF,
+               solder: tuple[int, int] | None = None, tent: int = 0) -> bytes:
+    s = bytearray(321)
+    s[1] = 0x0C | tent
+    s[66] = 1 if solder is None else 2
+    if solder is not None:
+        struct.pack_into("<i", s, 54, solder[0])
+        s[241] = int(solder[0] != solder[1])
+        struct.pack_into("<i", s, 242, solder[1])
     struct.pack_into("<3H", s, 3, net, 0xFFFF, component)
     struct.pack_into("<4i", s, 13, x, y, diameter, hole)
     s[29], s[30] = 1, 32

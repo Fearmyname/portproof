@@ -8,6 +8,7 @@ import pytest
 
 from portproof.ir import Board, Component, Layer, Net, Pad, Polygon, Rule, Vertex, Via
 from portproof.planes import DIRECT_RING, PlaneError, Relief, plane_holes, solve_plane
+from portproof.scope import RuleError
 
 MIL = 10_000
 GND, VCC, SIG = 0, 1, 2
@@ -126,6 +127,12 @@ def test_plane_without_zones_uses_its_net_and_pullback():
     assert [p.net for p in pieces] == ["GND"] and -area(pieces[0].outline) == pytest.approx(1960 * 960)
     assert any("没有样本核对过" in n for n in notes)
     assert plane_pieces(board(polygons=[]), 39) == []  # 不知道网络，不能猜
+
+
+def test_rule_without_a_clearance_is_reported():
+    broken = Rule("Gap", "PlaneClearance", True, 1, "All", params={})
+    with pytest.raises(RuleError, match="规则 Gap 没有参数 CLEARANCE"):
+        plane_pieces(board(vias=[via(0, SIG, 300, 300)], rules=[RULES[0], broken]), 39)
 
 
 def test_missing_shapely_is_explained(monkeypatch):

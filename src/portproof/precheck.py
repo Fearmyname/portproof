@@ -1,10 +1,12 @@
 """源一致性预检：确认原厂 Gerber、钻孔文件与 PcbDoc 是同一版本。
 
 真值 B 要拿原厂制造文件和嘉立创EDA 的导出结果比对。如果制造文件生成之后 PcbDoc 又改过，
-比出来的差异就不是转换造成的，所以先做预检。比三样东西：
+比出来的差异就不是转换造成的，所以先做预检。比这几样东西：
 
   钻孔  每个过孔、通孔焊盘的位置、孔径和是否金属化，与钻孔文件里的孔逐个配对；
   焊盘  顶层、底层每个焊盘和过孔的位置，与铜层 Gerber 里的闪光逐个配对；
+  铜皮  顶层、底层的铜皮区域，与铜层 Gerber 的区域轮廓比较；
+  开窗  每个焊盘和过孔在阻焊层、锡膏层上的开窗，与这几层 Gerber 里的闪光逐个配对；
   板框  板框的外接矩形，与轮廓层（X2 的 Profile，或 GKO、GM1 等机械层）比较。
 
 制造文件的坐标原点通常和 PcbDoc 不同：先用投票法找出平移量（抽一部分点，统计它们与 PcbDoc
@@ -24,6 +26,7 @@ from pathlib import Path
 from .excellon import DrillFile, ExcellonError, is_excellon, parse_excellon
 from .gerber import ApertureShape, GerberError, GerberLayer, aperture_shape, is_gerber, parse_gerber
 from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, flatten, from_mm, mm, polygon_area
+from .masks import Masks
 
 __all__ = ["Check", "PrecheckError", "PrecheckReport", "Sources", "load_sources", "precheck"]
 
@@ -47,12 +50,13 @@ class PrecheckError(ValueError):
 
 @dataclass
 class Sources:
-    """一组制造文件：只解析预检用得到的铜层、轮廓层和钻孔文件。"""
+    """一组制造文件：只解析预检用得到的铜层、阻焊层、锡膏层、轮廓层和钻孔文件。"""
 
     label: str
     drills: list[DrillFile] = field(default_factory=list)
     top: GerberLayer | None = None
     bottom: GerberLayer | None = None
+    masks: dict[int, GerberLayer] = field(default_factory=dict)  # 阻焊层、锡膏层，键是 Altium 层编号（见 MASK_LAYERS）
     outlines: list[GerberLayer] = field(default_factory=list)  # 候选轮廓层，X2 的 Profile 排在最前
     files: int = 0  # 读到的文件总数
     warnings: list[str] = field(default_factory=list)
@@ -80,7 +84,12 @@ def _iter_files(path: Path):
         yield path.name, path.read_bytes()
 
 
-def _role(name: str, text: str) -> str:
+MASK_LAYERS = {37: "顶层阻焊", 38: "底层阻焊", 35: "顶层锡膏", 36: "底层锡膏"}
+_MASK_FUNCTIONS = {"Soldermask,Top": 37, "Soldermask,Bot": 38, "Paste,Top": 35, "Paste,Bot": 36}
+_MASK_EXTENSIONS = {"GTS": 37, "GBS": 38, "GTP": 35, "GBP": 36}
+
+
+def _role(name: str, text: str) -> str | int:
     """按 X2 文件属性判断用途；没有属性时按 Altium 的扩展名约定。"""
     match = _FILE_FUNCTION.search(text[:8192])
     if match:
@@ -91,7 +100,7 @@ def _role(name: str, text: str) -> str:
             return "top"
         if function.startswith("Copper,") and ",Bot" in function:
             return "bottom"
-        return "other"
+        return _MASK_FUNCTIONS.get(",".join(function.split(",")[:2]), "other")
     ext = name.rsplit(".", 1)[-1].upper() if "." in name else ""
     if ext == "GTL":
         return "top"
@@ -99,7 +108,7 @@ def _role(name: str, text: str) -> str:
         return "bottom"
     if ext == "GKO" or re.fullmatch(r"GM\d+", ext):
         return "outline"
-    return "other"
+    return _MASK_EXTENSIONS.get(ext, "other")
 
 
 def load_sources(path: str | Path) -> Sources:
@@ -127,6 +136,11 @@ def load_sources(path: str | Path) -> Sources:
                         sources.warnings.append(f"{name}：已有{'顶' if role == 'top' else '底'}层铜皮文件，忽略这一个")
                     else:
                         setattr(sources, role, layer)
+                elif role in MASK_LAYERS:
+                    if role in sources.masks:
+                        sources.warnings.append(f"{name}：已有{MASK_LAYERS[role]}文件，忽略这一个")
+                    else:
+                        sources.masks[role] = layer
                 elif layer.bbox is not None:
                     rank = 0 if layer.file_function.startswith("Profile") else 1 if name.upper().endswith(".GKO") else 2
                     outlines.append((rank, name, layer))
@@ -224,7 +238,7 @@ def align_points(ref, moved, tol: int = POSITION_TOLERANCE) -> tuple[int, int] |
 
 @dataclass
 class Check:
-    key: str  # drills / pads_top / pads_bottom / outline
+    key: str  # drills / pads_top / pads_bottom / copper / openings / outline
     title: str
     status: str  # pass / fail / skip
     summary: str
@@ -308,14 +322,19 @@ _SHAPE_NAMES = {
 
 def _pad_look(pad, side: int) -> tuple[str, int, int, int]:
     """焊盘在某一面的外形，已按焊盘旋转角求出外接矩形。"""
-    shape, (sx, sy), radius = pad.on_side(side)
+    shape, size, radius = pad.on_side(side)
+    return _turned(shape, size, radius, pad.rotation)
+
+
+def _turned(shape: str, size: tuple[int, int], radius: int, rotation: float) -> tuple[str, int, int, int]:
+    sx, sy = size
     if shape == "round":
         kind, r = ("circle", sx / 2) if sx == sy else ("obround", min(sx, sy) / 2)
     elif shape == "rounded_rect":
         kind, r = "rounded_rect", radius
     else:
         kind, r = shape, 0
-    a = math.radians(pad.rotation)
+    a = math.radians(rotation)
     c, s = abs(math.cos(a)), abs(math.sin(a))
     inner_w, inner_h = sx - 2 * r, sy - 2 * r
     width = inner_w * c + inner_h * s + 2 * r
@@ -683,6 +702,88 @@ def _check_copper(board: Board, sources: Sources, offset) -> Check:
     return Check("copper", "铜皮区域", "fail", "；".join(parts), details, _pick([missing, extra, holes_missing, holes_extra]))
 
 
+def _check_openings(board: Board, sources: Sources, offset) -> Check:
+    """阻焊层、锡膏层上的开窗。
+
+    焊盘和过孔的开窗按规则和各自的设置推出来，与 Gerber 的闪光逐个配对，比位置、形状和尺寸。
+    直接画在这几层上的填充、区域，以及给铜皮单独设置的开窗，与剩下的闪光和区域轮廓比外接矩形。线条不比。
+
+    直角焊盘的开窗，Altium 画成直角，嘉立创EDA 把四角做成圆角，半径等于扩展量；两种画法都算一致。
+    """
+    key, title = "openings", "开窗"
+    if not sources.masks:
+        return Check(key, title, "skip", "没有阻焊层和锡膏层 Gerber")
+    if offset is None:
+        return Check(key, title, "skip", "没有求出 Gerber 的坐标平移量")
+    if any(o.mask is None for o in (*board.pads, *board.vias)):
+        return Check(key, title, "skip", "文件较旧，焊盘或过孔的记录里没有开窗设置")
+    dx, dy = offset
+    masks = Masks(board)
+    windows: dict[int, list] = defaultdict(list)
+    for w in masks.windows():
+        owner = _pad_label(board, board.pads[w.index]) if w.kind == "pad" else f"过孔 #{w.index + 1}"
+        windows[w.layer].append((w, _Item(w.x, w.y, owner, look=_turned(w.shape, (w.width, w.height), w.radius, w.rotation))))
+    drawn: dict[int, list[Box]] = defaultdict(list)
+    for kind in ("fills", "regions"):
+        for shape in getattr(board, kind):
+            if shape.keepout:
+                continue
+            for layer, e in [(shape.layer, 0)] if shape.layer in MASK_LAYERS else masks.on_copper(kind, shape):
+                box = _fill_box(shape, dx, dy) if kind == "fills" else _box([(x - dx, y - dy) for x, y in flatten(shape.outline)])
+                drawn[layer].append((box[0] - e, box[1] - e, box[2] + e, box[3] + e))
+    totals, per_layer, absent = Counter(), {}, []
+    missing, extra, shape_bad = [], [], []
+    for number, name in MASK_LAYERS.items():
+        expected, boxes, gerber = [item for _, item in windows[number]], drawn[number], sources.masks.get(number)
+        if gerber is None:
+            if expected or boxes:
+                absent.append(name)
+            continue
+        looks = {code: aperture_shape(gerber, code) for code in gerber.apertures}
+
+        def same(i: int, j: int) -> bool:
+            aperture, window = looks.get(gerber.flashes[j].aperture), windows[number][i][0]
+            if aperture is None:
+                return False
+            if window.shape == "rect" and aperture.kind == "macro" and 0 < aperture.corner_radius <= window.expansion + SHAPE_TOLERANCE:
+                return _look_matches(_turned("rounded_rect", (window.width, window.height), aperture.corner_radius, window.rotation), aperture)
+            return _look_matches(expected[i].look, aperture)
+
+        pairs = _pair([(e.x, e.y) for e in expected], [(f.x, f.y) for f in gerber.flashes], offset, POSITION_TOLERANCE, prefer=same)
+        paired_e, paired_f = {i for i, _ in pairs}, {j for _, j in pairs}
+        missing += [f"{name}：{e.label} {_xy(e.x - dx, e.y - dy)} 应当开窗，Gerber 里没有" for i, e in enumerate(expected) if i not in paired_e]
+        for i, j in pairs:
+            if not same(i, j):
+                flash, aperture = gerber.flashes[j], looks.get(gerber.flashes[j].aperture)
+                shape_bad.append(f"{name}：{expected[i].label} {_xy(flash.x, flash.y)} 应为{_look_text(*expected[i].look[:3])}，"
+                                 f"Gerber 为{_look_text(aperture.kind, aperture.width, aperture.height) if aperture else '不认识的孔径'}")
+        rest = [c.bbox for c in gerber.regions if c.dark]
+        for j, flash in enumerate(gerber.flashes):
+            if j not in paired_f:
+                a = looks.get(flash.aperture)
+                w, h = (a.width / 2, a.height / 2) if a else (0, 0)
+                rest.append((flash.x - w, flash.y - h, flash.x + w, flash.y + h))
+        for box in boxes:
+            k = min(range(len(rest)), key=lambda k: _box_distance(box, rest[k]), default=None)
+            if k is None or _box_distance(box, rest[k]) > OUTLINE_TOLERANCE:
+                missing.append(f"{name}：画在这一层的图形 {_box_text(box)}，Gerber 里没有")
+            else:
+                rest.pop(k)
+                totals["drawn"] += 1
+        extra += [f"{name}：Gerber 的开窗 {_box_text(box)}，PcbDoc 里没有" for box in rest]
+        totals["windows"] += len(pairs)
+        per_layer[name] = len(expected) + len(boxes)
+    details = dict(totals) | {"layers": per_layer, "absent": absent, "missing": len(missing), "extra": len(extra), "shape_mismatch": len(shape_bad)}
+    listed = "、".join(f"{name} {n}" for name, n in per_layer.items())
+    if missing or extra or shape_bad:
+        parts = [f"应有开窗：{listed}"] + [f"{what} {len(items)} 个" for what, items in (("Gerber 里缺", missing), ("Gerber 多出", extra), ("形状或尺寸不同", shape_bad)) if items]
+        return Check(key, title, "fail", "；".join(parts), details, _pick([missing, extra, shape_bad]))
+    summary = f"{totals['windows'] + totals['drawn']} 个开窗全部对上（{listed}），位置、形状和尺寸都一致"
+    if absent:
+        summary += f"；没有{'、'.join(absent)}文件，未比较"
+    return Check(key, title, "pass", summary, details)
+
+
 def outline_bbox(board: Board) -> tuple[int, int, int, int] | None:
     """板框外接矩形：顶点，加上圆弧经过的 0°、90°、180°、270° 极值点。"""
     if not board.outline:
@@ -747,6 +848,6 @@ def precheck(board: Board, sources: Sources | None) -> PrecheckReport:
     both_reliable = drills.status == "pass" and bool(side_layers) and all(pads[side].status == "pass" for side, _ in side_layers)
     if both_reliable and not same_offset(drill_offset, gerber_offset):
         warnings.append("钻孔文件与 Gerber 的坐标原点不同，各自按自己的平移量比对")
-    copper = _check_copper(board, sources, gerber_offset)
-    checks = [drills, pads[TOP_LAYER], pads[BOTTOM_LAYER], copper, outline]
+    copper, openings = _check_copper(board, sources, gerber_offset), _check_openings(board, sources, gerber_offset)
+    checks = [drills, pads[TOP_LAYER], pads[BOTTOM_LAYER], copper, openings, outline]
     return PrecheckReport(board.path, sources.label, drill_offset, gerber_offset, checks, warnings)

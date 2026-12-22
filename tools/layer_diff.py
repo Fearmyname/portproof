@@ -1,6 +1,6 @@
-"""铜层和钻孔比对：原厂制造文件与客户端导出的制造文件直接比（验收标准 T4 的铜层部分、T5）。
+"""铜层、开窗层和钻孔比对：原厂制造文件与客户端导出的制造文件直接比（验收标准 T4 的铜层部分、T5）。
 
-铜层：两边的 Gerber 都还原成图形后相减。钻孔：逐孔比位置、孔径、是否金属化和槽孔两端。
+铜层、阻焊层、锡膏层：两边的 Gerber 都还原成图形后相减。钻孔：逐孔比位置、孔径、是否金属化和槽孔两端。
 
     python tools/client_check.py C1 C2 C3     # 先让客户端导出 Gerber
     python tools/layer_diff.py C1 C2 C3
@@ -11,6 +11,9 @@
 
 内电层再多比一项：在客户端里重建内电层以后，原来接在这一层上的孔还是不是都接着。
 客户端按自己的规则重建，铜皮的形状会变，所以只比接没接上，不比面积。
+
+阻焊层、锡膏层用更严的 10 µm。直角焊盘的开窗，客户端把四角做成圆角，半径等于扩展量，每个角因此缺一小块；
+这样的缺口长宽都不到 0.08 mm，比最窄的焊盘（0.2 mm）还小，单独计数，不算超差。
 """
 
 from __future__ import annotations
@@ -36,13 +39,15 @@ from portproof.cases import default_data_dir, load_cases  # noqa: E402
 from portproof.gerber import GerberError, _commands, _evaluate, is_gerber  # noqa: E402
 from portproof.ir import flatten, mm  # noqa: E402
 from portproof.pcbdoc import read_pcbdoc  # noqa: E402
-from portproof.precheck import load_sources, precheck  # noqa: E402
+from portproof.precheck import MASK_LAYERS, _role, load_sources, precheck  # noqa: E402
 
 TOLERANCE = 0.025  # mm
 DRILL_TOLERANCE = 0.01  # mm
 DIAMETER_TOLERANCE = 0.0026  # mm：Altium 按英制写刀具直径，只到 0.0001 英寸，例如 1.000 mm 写成 0.0394 英寸
 SEGMENTS = 12  # 四分之一圆的段数：0.5 mm 的圆，弦与弧最多差 1 µm
 NOISE = 1e-5  # mm²，小于它的碎片是数值误差
+MASK_TOLERANCE = 0.01  # mm
+CORNER_SIZE = 0.08  # mm：直角变圆角的缺口不会比它大（扩展量 4 mil 时约 0.06 mm）
 PLANE_SIZE = 10  # mm：外接矩形的长边超过它才算内电层的整片铜，免得把断开的焊盘自己那一圈也算作接着
 
 
@@ -273,6 +278,23 @@ def compare(job: tuple) -> dict:
     return report
 
 
+def compare_mask(job: tuple) -> dict:
+    """阻焊层或锡膏层。没有开窗的层，客户端不导出文件。"""
+    label, original, exported, shift = job
+    a, b = render(*reversed(original)), affinity.translate(render(*reversed(exported)), *shift) if exported else Polygon()
+    size = lambda p: max(p.bounds[2] - p.bounds[0], p.bounds[3] - p.bounds[1])
+    missing, extra = _pieces(a.difference(b.buffer(MASK_TOLERANCE))), _pieces(b.difference(a.buffer(MASK_TOLERANCE)))
+    corners = [p for p in missing if size(p) <= CORNER_SIZE]
+    boxes = lambda pieces: [(round(p.area, 4), [round(v, 2) for v in p.bounds]) for p in pieces]
+    return {"layer": label, "original": a.area, "client": b.area, "difference": a.symmetric_difference(b).area, "corners": len(corners),
+            "missing": boxes(p for p in missing if size(p) > CORNER_SIZE), "extra": boxes(extra)}
+
+
+def mask_layers(path: Path) -> dict[int, tuple[str, str]]:
+    """阻焊层、锡膏层：Altium 层编号 → (文件名, 内容)。"""
+    return {role: (name, text) for name, text in _texts(path) if is_gerber(text) and (role := _role(name, text)) in MASK_LAYERS}
+
+
 def drilled(sources, dx: float = 0.0, dy: float = 0.0) -> list[tuple]:
     """钻孔文件里的全部孔：[(两个端点, 直径, 是否金属化)]，圆孔的两个端点相同。单位 mm。"""
     out = []
@@ -311,11 +333,11 @@ def compare_drills(original, exported, shift) -> tuple[bool, str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="铜层和钻孔比对：原厂与客户端导出的制造文件")
+    parser = argparse.ArgumentParser(description="铜层、开窗层和钻孔比对：原厂与客户端导出的制造文件")
     parser.add_argument("cases", nargs="+", help="有原厂 Gerber 的用例，如 C1 C2 C3")
     parser.add_argument("--exported", type=Path, default=ROOT / "out" / "client-check", help="client_check.py 的输出目录")
     args = parser.parse_args()
-    jobs, drills, ok = [], [], True
+    jobs, masks, drills, ok = [], [], [], True
     for case_id in map(str.upper, args.cases):
         case = load_cases()[case_id]
         board = read_pcbdoc(case.pcbdoc_path(default_data_dir()))
@@ -334,6 +356,12 @@ def main() -> int:
         rebuilt = exported.with_name("gerber-rebuilt")
         c = copper_layers(rebuilt, board) if any(l.plane for l in board.layers) else {}
         holes = drilled(sources[0])
+        windows = mask_layers(original), mask_layers(exported)
+        for number, name in MASK_LAYERS.items():
+            if number not in windows[0]:
+                print(f"错误：{case_id} {name} 缺原厂文件", file=sys.stderr)
+                return 2
+            masks.append((f"{case_id} {name}", windows[0][number], windows[1].get(number), shift))
         outline = [(mm(x) - ours[0], mm(y) - ours[1]) for x, y in flatten(board.outline)]  # 换到原厂文件的坐标
         for number, layer in enumerate(board.layers, 1):
             label = f"{case_id} 第 {number} 层 {layer.name}{'（内电层）' if layer.plane else ''}"
@@ -343,11 +371,12 @@ def main() -> int:
             else:
                 jobs.append((label, a[number], b[number], shift, outline, c[number] if layer.plane else None, holes))
     with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
-        for r in pool.map(compare, jobs):
+        for r in [*pool.map(compare, jobs), *pool.map(compare_mask, masks)]:
             same = not r["missing"] and not r["extra"]
             ok &= same and not r.get("lost")
             print(f"{r['layer']}：{'一致' if same else '不一致'}。原厂 {r['original']:.3f} mm²，客户端 {r['client']:.3f} mm²，"
-                  f"两边共差 {r['difference']:.3f} mm²；超差：少 {len(r['missing'])} 处，多 {len(r['extra'])} 处")
+                  f"两边共差 {r['difference']:.3f} mm²；超差：少 {len(r['missing'])} 处，多 {len(r['extra'])} 处"
+                  + (f"；直角变圆角 {r['corners']} 处" if r.get("corners") else ""))
             for what, items in (("少", r["missing"]), ("多", r["extra"])):
                 for area, bounds in items[:3]:
                     print(f"      {what} {area} mm²，范围 {bounds}")

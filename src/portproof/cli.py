@@ -22,7 +22,9 @@ from .cases import (
 from .cfb import CFBError
 from .ir import Board, mm
 from .pcbdoc import PcbDocError, read_pcbdoc
+from .masks import MaskError
 from .planes import PlaneError
+from .scope import RuleError
 from .precheck import PrecheckError, PrecheckReport, load_sources, precheck, same_offset
 from .writer import Conversion, convert
 
@@ -455,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
         args.dir = default_data_dir()
     try:
         return args.func(args)
-    except (CFBError, PcbDocError, CaseError, FetchError, PrecheckError, PlaneError, eprj3.Eprj3Error, OSError) as exc:
+    except (CFBError, PcbDocError, CaseError, FetchError, PrecheckError, MaskError, PlaneError, RuleError, eprj3.Eprj3Error, OSError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     except LookupError as exc:

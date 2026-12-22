@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from portproof import eprj3, readback, writer
-from portproof.ir import Arc, Board, Component, Fill, Layer, Net, Pad, Polygon, Region, Rule, Text, Track, Vertex, Via
+from portproof.ir import Arc, Board, Component, CopperOpening, Fill, Layer, MaskSetting, Net, Pad, Polygon, Region, Rule, Text, Track, Vertex, Via
 
 MIL = 10_000
 MS = 1_700_000_000_000
@@ -380,3 +380,61 @@ def test_through_pads_tell_the_client_which_planes_they_join():
     assert joined["unusedInnerLayers"] == [] and joined["defaultPad"]["width"] == 80
     assert cut["specialPad"] == [] and cut["unusedInnerLayers"] == [15]
     assert pad[uuid["J1"]]["3"]["unusedInnerLayers"] == []  # 贴片焊盘与内电层无关
+
+
+MASK_RULES = [Rule("Solder", "SolderMaskExpansion", True, 1, "All", params={"EXPANSION": "2.5mil"}), Rule("Paste", "PasteMaskExpansion", True, 1, "All", params={"EXPANSION": "-1mil"})]
+EXPANSIONS = ("topSolderExpansion", "bottomSolderExpansion", "topPasteExpansion", "bottomPasteExpansion")
+
+
+def test_mask_openings_follow_the_rule_or_carry_all_values():
+    """按规则的留空，另写一条默认规则；自己设过的把几个值全写上：只写一部分，客户端会把其余的当成 0。"""
+    board = make_board()
+    by_rule, never = MaskSetting((25_000, 25_000), False, -10_000), -393_700_787
+    special = {6: MaskSetting((10_000, 30_000), True, 0), 8: MaskSetting((0, 0), True, never, True)}
+    pads = [replace(p, mask=special.get(p.index, by_rule)) for p in board.pads]
+    vias = [replace(board.vias[0], index=i, x=(900 + 100 * i) * MIL, mask=m) for i, m in enumerate((by_rule, replace(by_rule, tented=(True, False))))]
+    _, _, docs = converted(make_board(pads=pads, vias=vias, rules=MASK_RULES))
+    rules = {json.loads(r.id)[1]: r.body["ruleContext"] for r in records(docs, "PCB", "RULE")}
+    assert [rules["SOLDER"][k] for k in ("padTopExpan", "padBotExpan", "viaTopExpan", "viaBotExpan")] == [2.5] * 4 and rules["PASTE"]["padTopExpan"] == -1
+    written = {r.body["num"]: [r.body[k] for k in EXPANSIONS] for d in docs if d.doc_type == "FOOTPRINT" and any(r.body and r.body.get("title") == "CONN" for r in d.records) for r in d.records if r.type == "PAD"}
+    assert written == {"1": [1, 3, -1, -1], "2": [None] * 4, "3": [0, 0, -1000, -1000], "4": [None] * 4}
+    assert [[r.body[k] for k in EXPANSIONS[:2]] for r in records(docs, "PCB", "VIA")] == [[None, None], [-1000, 2.5]]
+    assert eprj3.check(docs) == []
+
+
+def test_mask_openings_swap_sides_in_bottom_footprints():
+    """封装总是按顶层画：底层器件的通孔焊盘，板上顶面的开窗对应封装里的底面。"""
+    comp = Component(index=0, designator="J9", footprint="TH", layer="BOTTOM", x=500 * MIL, y=500 * MIL, rotation=0.0)
+    one = replace(pad(0, "1", 0, 0, 500, 500, layer=74, size=(60, 60), shape="round", hole=30, hole_shape="round"), mask=MaskSetting((10_000, 30_000), True))
+    _, _, docs = converted(make_board(components=[comp], pads=[one], texts=[], tracks=[], arcs=[], fills=[], regions=[], rules=MASK_RULES))
+    (body,) = [r.body for r in records(docs, "FOOTPRINT", "PAD")]
+    assert [body[k] for k in EXPANSIONS[:2]] == [3, 1]
+
+
+def test_mask_rules_replace_those_of_the_template():
+    tpl = eprj3.new_document("PCB", "0123456789abcdef", "0123456789abcdef", 1)
+    tpl.add("RULE", '["RULE","SOLDER","mine"]', {"ruleState": "DEFAULT", "ruleContext": {"padTopExpan": 9}})
+    tpl.add("RULE", '["RULE","TRACK","mine"]', {"ruleState": "DEFAULT", "ruleContext": {}})
+    _, _, docs = converted(make_board(rules=MASK_RULES), template=eprj3.dumps([tpl]))
+    assert sorted(r.id for r in records(docs, "PCB", "RULE")) == ['["RULE","PASTE","pasteMaskExpansion"]', '["RULE","SOLDER","solderMaskExpansion"]', '["RULE","TRACK","mine"]']
+    _, _, docs = converted(template=eprj3.dumps([tpl]))  # 源文件里没有开窗规则时不动模板的
+    assert '["RULE","SOLDER","mine"]' in [r.id for r in records(docs, "PCB", "RULE")]
+
+
+def test_openings_set_on_copper_become_shapes_on_the_mask_layers():
+    """接了网络的铜皮写在板上，它的开窗也写在板上；没接网络的留在封装里，开窗跟着进封装。"""
+    board = make_board()
+    fills = board.fills + [Fill(index=1, layer=1, net=None, component=0, x1=505 * MIL, y1=490 * MIL, x2=540 * MIL, y2=510 * MIL, rotation=0.0)]
+    openings = [CopperOpening("regions", 0, 0, None), CopperOpening("fills", 0, "rule", 0), CopperOpening("fills", 1, 10_000, None), CopperOpening("tracks", 0, 5_000, None)]
+    _, _, docs = converted(make_board(fills=fills, copper_openings=openings, rules=MASK_RULES))
+    on = lambda kind, record, layer: [r.body for r in records(docs, kind, record) if r.body["layerId"] == layer]
+    fill, region = on("PCB", "FILL", 5)
+    copper = next(b for b in on("PCB", "FILL", 1) if b["netName"] == "GND" and len(b["path"][0]) == len(region["path"][0]))
+    assert region["path"] == copper["path"] and region["netName"] == ""
+    assert len(on("PCB", "FILL", 7)) == 1  # 填充的锡膏开窗，扩展 0
+    xs = [v for v in fill["path"][0] if not isinstance(v, str)]
+    assert max(xs) - min(xs) > 0
+    (track,) = [b for b in on("PCB", "POLY", 5)]
+    assert track["width"] == 11 and track["path"] == [520, 500, "L", 800, 480]  # 线宽 10，两边各扩 0.5
+    (own,) = on("FOOTPRINT", "FILL", 5)
+    assert sorted({v for v in own["path"][0] if not isinstance(v, str)}) == [-11, 4, 11, 41]

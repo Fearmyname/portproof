@@ -292,6 +292,10 @@ def check(documents: list[Document]) -> list[str]:
     return problems
 
 
+_EXPANSIONS = {"PAD": ("topSolderExpansion", "bottomSolderExpansion", "topPasteExpansion", "bottomPasteExpansion"),
+               "VIA": ("topSolderExpansion", "bottomSolderExpansion")}
+
+
 def _check_geometry(doc: Document, where: str) -> list[str]:
     problems = []
     planes = {r.body.get("layerId") for r in doc.records if r.type == "LAYER" and r.body and r.body.get("layerType") == "PLANE"}
@@ -301,6 +305,8 @@ def _check_geometry(doc: Document, where: str) -> list[str]:
             continue
         if r.type == "ARC" and doc.doc_type == "FOOTPRINT":
             problems.append(f"{where}：封装里有 ARC {r.id}，客户端读到它会中断，后面的器件全部丢失")
+        elif r.type in _EXPANSIONS and len({b.get(k) is None for k in _EXPANSIONS[r.type]}) > 1:
+            problems.append(f"{where}：{r.type} {r.id} 的开窗扩展只写了一部分，客户端会把其余的当成 0 或整条忽略")
         elif r.type in ("LINE", "ARC") and (not is_copper(b.get("layerId", 0)) or b.get("layerId") in planes):
             what = "内电层" if b.get("layerId") in planes else "非铜层"
             problems.append(f"{where}：{r.type} {r.id} 在{what} {b.get('layerId')} 上，客户端会丢弃")

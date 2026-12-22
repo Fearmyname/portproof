@@ -16,12 +16,11 @@ Altium 的内电层只存分区（Polygons6 里的 Split Plane，带网络和外
 from __future__ import annotations
 
 import math
-import re
 from collections import Counter
 from dataclasses import dataclass
 
-from .ir import UNITS_PER_MIL, Board, Rule, flatten
-from .scope import ScopeError, matches, subject
+from .ir import UNITS_PER_MIL, Board, flatten
+from .scope import first_match, rule_length, rules_of, subject
 
 
 class PlaneError(RuntimeError):
@@ -88,31 +87,6 @@ class Plane:
     rings: dict[int, int]
 
 
-_LENGTH = re.compile(r"\s*([-+]?[\d.]+)\s*(mil|mm)?\s*", re.IGNORECASE)
-
-
-def _length(rule: Rule, *names: str) -> int:
-    for name in names:
-        match = _LENGTH.fullmatch(rule.params.get(name, ""))
-        if match:
-            return round(float(match.group(1)) * UNITS_PER_MIL / (0.0254 if (match.group(2) or "").lower() == "mm" else 1))
-    raise ValueError(f"规则 {rule.name} 没有 {' 或 '.join(names)}")
-
-
-def _rules(board: Board, kind: str) -> list[Rule]:
-    return sorted((r for r in board.rules if r.kind == kind and r.enabled), key=lambda r: r.priority)
-
-
-def _applicable(rules: list[Rule], item, notes: Counter) -> Rule | None:
-    for rule in rules:
-        try:
-            if matches(rule.scope1, item):
-                return rule
-        except ScopeError as exc:
-            notes[f"内电层规则 {rule.name} 没有采用：{exc}"] += 1
-    return None
-
-
 def zones(board: Board, layer: int, notes: Counter | None = None) -> list[tuple[int | None, object]]:
     """这一层的分区：[(网络序号, 多边形)]。"""
     try:
@@ -145,7 +119,7 @@ def plane_holes(board: Board, layer: int, notes: Counter | None = None) -> list[
     from shapely.prepared import prep
 
     regions = [(net, prep(shape.buffer(1))) for net, shape in areas]
-    connect, clearance = _rules(board, "PlaneConnect"), _rules(board, "PlaneClearance")
+    connect, clearance = rules_of(board, "PlaneConnect"), rules_of(board, "PlaneClearance")
     out = []
     holes = [("pad", p) for p in board.pads if p.hole > 0] + [("via", v) for v in board.vias if v.hole > 0]
     for kind, obj in holes:
@@ -158,7 +132,7 @@ def plane_holes(board: Board, layer: int, notes: Counter | None = None) -> list[
         centre = Point(obj.x, obj.y)
         place = (kind, obj.index, obj.x, obj.y, obj.hole, slot, angle)
         if obj.net is not None and any(net == obj.net and zone.contains(centre) for net, zone in regions):
-            rule = _applicable(connect, item, notes)
+            rule = first_match(connect, item, notes)
             if rule is None:
                 notes["没有适用的内电层连接规则的孔，按直接连接处理"] += 1
                 out.append(PlaneHole(*place, "direct"))
@@ -170,16 +144,16 @@ def plane_holes(board: Board, layer: int, notes: Counter | None = None) -> list[
                 continue
             if style != "NoConnect":
                 entries = rule.params.get(prefix + "RELIEFENTRIES", rule.params.get("RELIEFENTRIES", "4"))
-                relief = Relief(_length(rule, prefix + "RELIEFEXPANSION", "RELIEFEXPANSION"), _length(rule, prefix + "RELIEFAIRGAP", "RELIEFAIRGAP"),
-                                _length(rule, prefix + "RELIEFCONDUCTORWIDTH", "RELIEFCONDUCTORWIDTH"), int(entries))
+                relief = Relief(rule_length(rule, prefix + "RELIEFEXPANSION", "RELIEFEXPANSION"), rule_length(rule, prefix + "RELIEFAIRGAP", "RELIEFAIRGAP"),
+                                rule_length(rule, prefix + "RELIEFCONDUCTORWIDTH", "RELIEFCONDUCTORWIDTH"), int(entries))
                 if relief.entries != 4:
                     notes["连线不是 4 根的散热连接，连线方向没有核对过"] += 1
                 out.append(PlaneHole(*place, "relief", relief=relief))
                 continue
-        rule = _applicable(clearance, item, notes)
+        rule = first_match(clearance, item, notes)
         if rule is None:
             notes["没有适用的内电层间距规则的孔，按 20 mil 处理"] += 1
-        out.append(PlaneHole(*place, "clear", clearance=_length(rule, "CLEARANCE") if rule else 20 * UNITS_PER_MIL))
+        out.append(PlaneHole(*place, "clear", clearance=rule_length(rule, "CLEARANCE") if rule else 20 * UNITS_PER_MIL))
     return out
 
 

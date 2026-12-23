@@ -32,6 +32,7 @@ from .errors import is_expected, message
 from .locate import as_path, boards_in, listed, locate
 from .pcbdoc import read_pcbdoc
 from .render import conversion_report, render_conversion, render_summary
+from .verify import located
 from .writer import convert
 
 MODERN = ["2026-07-28"]
@@ -132,7 +133,8 @@ def _lines(text: str) -> str:
 
 
 def _not_migrated(notes: list[dict]) -> list[dict]:
-    return [{"what": certificate.one_line(n["note"]), "count": n["count"], "effect": certificate.EFFECTS[n["effect"]]} for n in notes if n["effect"] != certificate.CHANGED]
+    return [{"what": certificate.one_line(n["note"]), "count": n["count"], "effect": certificate.EFFECTS[n["effect"]]} | ({"where": certificate.where(n, 50)} if n.get("objects") else {})
+            for n in notes if n["effect"] != certificate.CHANGED]
 
 
 def _problems(checks: list[dict]) -> list[str]:
@@ -163,7 +165,7 @@ def _certificate_reply(data: dict, folder: Path, *, opened: bool = False, outdat
         "problems": _problems(data["checks"]),
         "differences_total": len(data["differences"]),
         "differences": [{"layer": clean(d["title"], 60), "x_mm": d["at_mm"][0], "y_mm": d["at_mm"][1], "area_mm2": d["area_mm2"], "side": certificate.SIDES[d["side"]],
-                         "source": certificate.sources_text(d), "cause": certificate.CAUSES[d["cause"]]} for d in certificate.largest(data)],
+                         "source": certificate.sources_text(d), "cause": certificate.causes_of(data)[d["cause"]]} for d in certificate.largest(data)],
         "not_migrated": _not_migrated(data["exceptions"]),
         "next_steps": certificate.advice(data),
     })
@@ -199,7 +201,7 @@ def _convert(arguments: dict, task: Task, client: Path | None) -> Reply:
     return Reply(f"{_lines(render_conversion(report, full=True))}\n\n接下来：{after}", {
         "status": "done", "verified": False, "project": str(project), "self_check_ok": ok, "pads": report["readback"]["pads"], "pins": report["readback"]["pins"],
         "problems": [certificate.one_line(p, 160) for p in report["self_check"][:10]],
-        "not_migrated": _not_migrated(report["notes"]),
+        "not_migrated": _not_migrated(located(board, report["notes"])),
         "next_steps": [after],
     })
 
@@ -217,7 +219,10 @@ _TEXT = {"type": "string"}
 _SOURCE = {"type": "string", "description": "Altium 的 .PcbDoc 文件，最好是完整路径。也可以给 .PrjPcb，或者放着它的文件夹；里面不止一块板时会列出来，请用户选"}
 _FAB = {"type": "string", "description": "原厂 Gerber 和钻孔文件所在的文件夹或 .zip。不给时自动在板子附近找；用户明确说了在哪里才填"}
 _OUT = {"type": "string", "description": "输出目录。默认在板子旁边新建“<文件名>-portproof”，用户没有要求就不填"}
-_NOT_MIGRATED = {"type": "array", "items": {"type": "object", "properties": {"what": _TEXT, "count": {"type": "integer"}, "effect": _TEXT}, "required": ["what", "count", "effect"]}}
+_NOT_MIGRATED = {"type": "array", "items": {"type": "object", "properties": {
+    "what": _TEXT, "count": {"type": "integer"}, "effect": _TEXT,
+    "where": {"type": "array", "items": _TEXT, "description": "要用户逐个确认的是哪些：名称和坐标（mm），最多 50 个，全部见证书"},
+}, "required": ["what", "count", "effect"]}}
 _RUNNING = {"step": {"type": "string", "description": "status 为 running 时，正在做的步骤"}, "seconds": {"type": "integer", "description": "status 为 running 时，已经用了多少秒"}}
 _CERTIFICATE = {
     "type": "object",

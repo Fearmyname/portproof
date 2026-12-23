@@ -116,10 +116,10 @@ def zones(board: Board, layer: int, notes: Notes | None = None) -> list[tuple[in
     net = next((n.index for n in board.nets if info and n.name == info.plane_net), None)
     if net is None or not encloses(board.outline):
         if notes is not None:
-            notes.add(LOST, "内电层没有分区，也没有网络，未写出铜")
+            notes.add(LOST, "内电层没有分区，也没有网络，未写出铜", at=[("layers", layer)])
         return []
     if notes is not None:
-        notes.add(ASSUMED, "内电层没有存分区，按整层一个网络、从板边内缩处理（没有样本核对过）")
+        notes.add(ASSUMED, "内电层没有存分区，按整层一个网络、从板边内缩处理（没有样本核对过）", at=[("layers", layer)])
     return [(net, Polygon(flatten(board.outline)).buffer(-info.pullback, join_style="mitre"))]
 
 
@@ -138,18 +138,18 @@ def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[Pl
     out = []
     holes = [("pad", p) for p in board.pads if p.hole > 0] + [("via", v) for v in board.vias if v.hole > 0]
     for kind, obj in holes:
-        item = subject(board, obj, kind)
+        item, here = subject(board, obj, kind), [(f"{kind}s", obj.index)]
         slot, angle = 0, 0.0
         if kind == "pad" and obj.hole_shape == "slot" and obj.slot_length > obj.hole:
             slot, angle = obj.slot_length - obj.hole, (obj.rotation + obj.slot_rotation) % 180
         elif kind == "pad" and obj.hole_shape == "square":
-            notes.add(ASSUMED, "方孔在内电层上按圆孔处理（没有样本核对过）")
+            notes.add(ASSUMED, "方孔在内电层上按圆孔处理（没有样本核对过）", at=here)
         centre = Point(obj.x, obj.y)
         place = (kind, obj.index, obj.x, obj.y, obj.hole, slot, angle)
         if obj.net is not None and any(net == obj.net and zone.contains(centre) for net, zone in regions):
             rule = first_match(connect, item, notes)
             if rule is None:
-                notes.add(ASSUMED, "没有适用的内电层连接规则的孔，按直接连接处理")
+                notes.add(ASSUMED, "没有适用的内电层连接规则的孔，按直接连接处理", at=here)
                 out.append(PlaneHole(*place, "direct"))
                 continue
             prefix = "PAD." if kind == "pad" else "VIA."  # 新版 Altium 焊盘、过孔分开设，旧版只有一套
@@ -162,12 +162,12 @@ def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[Pl
                 relief = Relief(rule_length(rule, prefix + "RELIEFEXPANSION", "RELIEFEXPANSION"), rule_length(rule, prefix + "RELIEFAIRGAP", "RELIEFAIRGAP"),
                                 rule_length(rule, prefix + "RELIEFCONDUCTORWIDTH", "RELIEFCONDUCTORWIDTH"), int(entries))
                 if relief.entries != 4:
-                    notes.add(ASSUMED, "连线不是 4 根的散热连接，连线方向没有核对过")
+                    notes.add(ASSUMED, "连线不是 4 根的散热连接，连线方向没有核对过", at=here)
                 out.append(PlaneHole(*place, "relief", relief=relief))
                 continue
         rule = first_match(clearance, item, notes)
         if rule is None:
-            notes.add(ASSUMED, "没有适用的内电层间距规则的孔，按 20 mil 处理")
+            notes.add(ASSUMED, "没有适用的内电层间距规则的孔，按 20 mil 处理", at=here)
         out.append(PlaneHole(*place, "clear", clearance=rule_length(rule, "CLEARANCE") if rule else 20 * UNITS_PER_MIL))
     return out
 

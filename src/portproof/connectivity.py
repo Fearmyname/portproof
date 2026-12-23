@@ -71,8 +71,8 @@ class Connectivity:
         return {frozenset(m) for m in self.members.values() if len(m) > 1}
 
 
-def connect(board: Board, layers: dict[int, object], holes: list[Hole]) -> Connectivity:
-    """layers：Altium 铜层编号 → 铜皮。"""
+def connect(board: Board, layers: dict[int, object], holes: list[Hole], places: dict[int, tuple[float, float]] | None = None) -> Connectivity:
+    """layers：Altium 铜层编号 → 铜皮。places：不在 PcbDoc 所写位置上的焊盘（序号 → 实际坐标，mm）。"""
     nodes: list = []
     where: dict[int, tuple[np.ndarray, int]] = {}
     for layer, copper in layers.items():
@@ -105,7 +105,8 @@ def connect(board: Board, layers: dict[int, object], holes: list[Hole]) -> Conne
         for a, k in touching(layer, [wall for _, wall in plated]):
             parent[find(k)] = find(plated[a][0])
     # 贴片焊盘看中心落在哪片铜上；通孔焊盘的中心在孔里，看孔壁
-    probes = [Point(mm(p.x), mm(p.y)).buffer(mm(p.hole) / 2 + _CONTACT if p.hole > 0 else 0.01) for p in board.pads]
+    places = places or {}
+    probes = [Point(places.get(p.index, (mm(p.x), mm(p.y)))).buffer(mm(p.hole) / 2 + _CONTACT if p.hole > 0 else 0.01) for p in board.pads]
     hits: dict[int, int] = {}
     for layer in layers:
         for a, k in touching(layer, probes):

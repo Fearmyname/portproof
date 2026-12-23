@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -331,6 +331,14 @@ def _placed(shape: str, size: tuple[float, float], radius: float, rotation: floa
     return affinity.translate(affinity.rotate(body, rotation, origin=(0, 0)) if rotation % 360 else body, x, y)
 
 
+def owner(board: Board, kind: str, obj) -> str:
+    """一个源图元叫什么：焊盘带位号，其余的按类别和序号。"""
+    names = {"tracks": "走线", "arcs": "圆弧", "fills": "填充", "regions": "铜皮", "vias": "过孔", "texts": "文字"}
+    if kind == "pads":
+        return f"焊盘 {board.components[obj.component].designator if obj.component is not None else '自由焊盘'}.{obj.name}"
+    return f"{names[kind]} #{obj.index + 1}"
+
+
 class Source:
     """PcbDoc 的读取结果在每一层上应有的图形。"""
 
@@ -341,11 +349,7 @@ class Source:
         self._trees: dict[int, STRtree] = {}
 
     def _owner(self, kind: str, obj) -> str:
-        names = {"tracks": "走线", "arcs": "圆弧", "fills": "填充", "regions": "铜皮", "vias": "过孔", "texts": "文字"}
-        if kind == "pads":
-            comp = self.board.components[obj.component].designator if obj.component is not None else "自由焊盘"
-            return f"焊盘 {comp}.{obj.name}"
-        return f"{names[kind]} #{obj.index + 1}"
+        return owner(self.board, kind, obj)
 
     def _drawn(self, layer: int) -> Iterator[Primitive]:
         """直接画在这一层上的走线、圆弧、填充、区域。"""
@@ -406,7 +410,9 @@ class Source:
 
     def texts(self, layer: int):
         """这一层上文字占的地方，只宽不窄：两边字体不同，文字的笔画对不上是正常的。"""
-        shapes = []
+        return unary_union([p.shape for p in self.text_areas(layer)])
+
+    def text_areas(self, layer: int) -> Iterator[Primitive]:
         for t in self.board.texts:
             if t.layer == layer and t.text.strip():
                 h, lines = mm(t.height), t.text.splitlines()
@@ -415,8 +421,7 @@ class Source:
                 height = max(mm(t.box[1]), size * (len(lines) - 1) + h)
                 area = box(-0.5 * h, -0.5 * h, max(mm(t.box[0]), wide) + 0.5 * h, height + 0.6 * h)
                 area = affinity.scale(area, -1, 1, origin=(0, 0)) if t.mirrored else area
-                shapes.append(affinity.translate(affinity.rotate(area, t.rotation, origin=(0, 0)), mm(t.x), mm(t.y)))
-        return unary_union(shapes)
+                yield Primitive("texts", t.index, self._owner("texts", t), None, affinity.translate(affinity.rotate(area, t.rotation, origin=(0, 0)), mm(t.x), mm(t.y)))
 
     def silk_clip(self, layer: int, openings):
         """客户端导出丝印时会剪掉压在同一面焊盘、过孔和阻焊开窗上的部分，盖了油的过孔也剪。"""
@@ -445,7 +450,7 @@ class Difference:
 
     side: str
     shape: Polygon
-    cause: str = "conversion"  # conversion 转换或客户端造成 / source 与 PcbDoc 的读取结果一致、但与原厂文件不同
+    cause: str = "conversion"  # conversion 转换或客户端造成 / moved 器件不在原来的位置 / source 与 PcbDoc 的读取结果一致、但与原厂文件不同
     sources: list[Primitive] = field(default_factory=list)
 
     @property
@@ -489,11 +494,39 @@ def compare_layer(info: LayerInfo, reference, client, text_area=None, clip=None)
     return result
 
 
-def explain(result: LayerResult, source: Source, against_fab: bool) -> None:
-    """给每处差异找出对应的源图元，并归因。"""
-    layer = result.info.altium
+@dataclass(frozen=True)
+class Motion:
+    """器件不在原来的位置：绕 centre 转 angle 度，再平移 (dx, dy)。单位 mm。"""
+
+    designator: str
+    dx: float
+    dy: float
+    angle: float
+    centre: tuple[float, float]
+
+    def __call__(self, shape):
+        return affinity.translate(affinity.rotate(shape, self.angle, origin=self.centre), self.dx, self.dy)
+
+
+def explain(result: LayerResult, source: Source, against_fab: bool, motions: dict[int, Motion] | None = None) -> None:
+    """给每处差异找出对应的源图元，并归因。motions：不在原来位置的器件（序号 → 怎么动的）。
+
+    器件挪走以后，新位置上多出来的图形压着的是别的器件，只看重叠会错怪它们，所以先看是不是挪过来的器件自己的。
+    """
+    layer, motions = result.info.altium, motions or {}
+    mover = lambda p: motions.get(getattr(getattr(source.board, p.kind, None)[p.index], "component", None)) if p.kind != "planes" else None
+    # 客户端给的坐标只到 0.1 mil，放宽到这一层的容差
+    arrived = [replace(p, shape=move(p.shape).buffer(result.info.tolerance)) for p in (*source.primitives(layer), *source.text_areas(layer)) if (move := mover(p))] if motions else []
     for d in result.differences:
+        if d.side == "extra" and arrived:
+            over = sorted(((p.shape.intersection(d.shape).area, k) for k, p in enumerate(arrived) if p.shape.intersects(d.shape)), key=lambda t: (-t[0], t[1]))
+            if sum(area for area, _ in over) > d.area / 2:
+                d.sources, d.cause = [arrived[k] for area, k in over if area > NOISE][:3], "moved"
+                continue
         d.sources = source.locate(layer, d.shape)
+        if d.side == "missing" and d.sources and mover(d.sources[0]):
+            d.cause = "moved"
+            continue
         if against_fab and result.info.kind != "plane":  # 内电层的铜皮由本程序推算，不能拿它给自己作证
             expected = unary_union([p.shape for p in source.primitives(layer) if p.shape.distance(d.shape) < 0.1])
             covered = expected.intersection(d.shape).area > d.area / 2

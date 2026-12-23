@@ -18,6 +18,7 @@ import json
 import math
 import re
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -657,8 +658,8 @@ class Converter:
     def net(self, index: int | None) -> str:
         return self.board.net_name(index) or ""
 
-    def note(self, effect: str, text: str, n: int = 1) -> None:
-        self.notes.add(effect, text, n)
+    def note(self, effect: str, text: str, n: int = 1, at: Iterable[tuple[str, int]] = ()) -> None:
+        self.notes.add(effect, text, n, at)
 
     def pad(self, p: Pad, frame: Frame) -> Item:
         return pad_item(p, frame, self.net(p.net), self.rings, self.masks.opening(p))
@@ -819,7 +820,7 @@ class Converter:
         try:
             ring = keyhole(outer, holes) if holes else _oriented(outer, clockwise=True)
         except ValueError:
-            self.note(LOST, "孔落在外轮廓之外的区域未写出")
+            self.note(LOST, "孔落在外轮廓之外的区域未写出", at=[("regions", r.index)])
             return []
         if holes:
             self.note(CHANGED, "带孔的铜皮用零宽的缝把孔并进外轮廓")
@@ -846,7 +847,7 @@ class Converter:
     def via_item(self, v, frame: Frame) -> Item:
         x, y = frame.xy(v.x, v.y)
         if (v.layer_start, v.layer_end) != (TOP_LAYER, BOTTOM_LAYER):
-            self.note(LOST, "盲孔、埋孔写成了通孔")
+            self.note(LOST, "盲孔、埋孔写成了通孔", at=[("vias", v.index)])
         return Item("VIA", {
             "groupId": 0, "netName": "", "ruleName": "", "centerX": num(x), "centerY": num(y),
             "holeDiameter": num(mil(v.hole)), "viaDiameter": num(mil(v.diameter)), "viaType": "NORMAL",
@@ -860,7 +861,7 @@ class Converter:
             self.note(PENDING, f"Altium 第 {t.layer} 层没有对应的层，文字未写出")
             return None
         if t.font_type == 2:
-            self.note(LOST, "条形码写成了普通文字")
+            self.note(LOST, "条形码写成了普通文字", at=[("texts", t.index)])
         elif t.font_type != 0:
             self.note(PENDING, "TrueType 文字改用默认笔画字体")
         size, stroke, rise, start = eprj3.text_size(t)
@@ -1072,7 +1073,7 @@ def convert(
     pcb = _pcb_preamble(board, conv.layers, pcb_uuid, board_uuid, pcb_title, client, ms, template)
     _mask_rules(pcb, conv.masks.default)
     if board.custom_mask_pads:
-        conv.note(ASSUMED, "焊盘另存的自定义开窗形状没有采用（含义没有核对过）", len(board.custom_mask_pads))
+        conv.note(ASSUMED, "焊盘另存的自定义开窗形状没有采用（含义没有核对过）", len(board.custom_mask_pads), at=[("pads", k) for k in board.custom_mask_pads])
     for n in board.nets:
         pcb.add("NET", json.dumps(["NET", n.name], ensure_ascii=False, separators=(",", ":")), {
             "netType": None, "specialColor": None, "retLine": True,

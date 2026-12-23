@@ -4,13 +4,13 @@
 
 #嘉立创EDA AI生态热身赛 · 工具生态赛道 · MIT 协议
 
-> **当前进度（2026-12-22）：对 AI 助手说一句话，或者运行一条命令，就能完成迁移。** 它把 Altium 的 PcbDoc 转成嘉立创EDA 工程，在客户端里打开、导出、逐层核对，最后出一份等价证书。C1–C3 与原厂制造文件逐层一致，证书结论都是“通过”。目前只迁移 PCB，不含原理图；设计规则、网络类和差分对还没有迁移。各项进度见[目标验收表](#目标验收表)。
+> **当前进度（2026-12-23）：对 AI 助手说一句话，或者运行一条命令，就能完成迁移。** 它把 Altium 的 PcbDoc 转成嘉立创EDA 工程，在客户端里打开、导出、逐层核对，最后出一份等价证书。C1–C3 与原厂制造文件逐层一致，证书结论都是“通过”。DeepSeek、Kimi、通义千问三家的模型在 Qwen Code 里都能正确完成，并如实转述结论。目前只迁移 PCB，不含原理图；设计规则、网络类和差分对还没有迁移。各项进度见[目标验收表](#目标验收表)。
 
 ## 对 AI 助手说一句话
 
 > 把 D:\项目\旧板子 里的板子转到嘉立创EDA
 
-助手会自己找到 PcbDoc 和旁边的原厂 Gerber，转换、核对，把结论讲给你听，再打开工程。装好程序，再接到支持 MCP 或 Agent Skill 的助手上，例如 Claude Code、Codex、Qwen Code（目前只在 Claude 上实测过）：
+助手会自己找到 PcbDoc 和旁边的原厂 Gerber，转换、核对，把结论讲给你听，再打开工程。装好程序，再接到支持 MCP 或 Agent Skill 的助手上，例如 Qwen Code、Claude Code、Codex。DeepSeek、Kimi、通义千问和 Claude 的模型都实测过：
 
 ```bash
 uv tool install git+https://github.com/Fearmyname/portproof
@@ -41,7 +41,7 @@ C3（6 层板，1354 个过孔）从读文件到出证书用了 30 秒（MacBook
 |---|---|---|
 | 通过 PASS | 必做的检查都做了，全部一致 | 0 |
 | 有差异 FAIL | 至少一项不一致。证书给出每处差异的坐标、面积、局部图和对应的源图元 | 1 |
-| 需要人工确认 REVIEW | 各项都一致，但有对象没有迁移或按推测处理，又没有原厂制造文件可以对照 | 3 |
+| 需要人工确认 REVIEW | 各项都一致，但有对象没有迁移或按推测处理，又没有原厂制造文件可以对照。证书列出它们的名称和坐标 | 3 |
 | 没有验完 INCOMPLETE | 例如电脑上没有嘉立创EDA，只转换了，没法核对 | 3 |
 
 **没有验过的不会说成通过。** 参照物也写在证书里：有原厂制造文件，而且与 PcbDoc 是同一版本，就以它为准；没有时，用 PcbDoc 的读取结果推出每层应有的图形来比。
@@ -144,7 +144,8 @@ python -m pytest
 - `tests/test_cases.py`：在 C1–C4 四个真实工程上，核对读取结果与清单里的预期值、各存储区条数与 Header 声明值、网表自洽性、文本来源、源一致性预检的结论，以及内电层上每个孔的图案、阻焊和锡膏上的每个开窗与原厂文件是否一一对应。没下载的用例会跳过，并提示先运行 `portproof fetch`。
 - `tests/test_verify.py`：一条命令的全流程。CI 里没有客户端，用原厂制造文件冒充它的导出，应当得出“通过”；再故意去掉一个焊盘、改错一个网络、让重建后的内电层断开，应当得出“有差异”并指到正确的源图元。证书的 JSON 按自带的 schema 检查。还包括：用户改过的结果不被覆盖，中途取消不留半成品，嘉立创EDA 自己导出的 Gerber 不能当作原厂文件。
 - `tests/test_mcp.py`、`tests/test_mcp_sdk.py`：MCP 服务的新旧两代协议、五个工具、长任务接着等、取消和排队；后者用官方 SDK 的客户端核对，要先 `pip install mcp`，没有装就跳过。
-- `tests/test_client.py`：用一个假的命令行程序核对客户端的启动和收尾，包括助手只给半秒就强行结束服务的情形。
+- `tests/test_client.py`、`tests/test_turns.py`：用一个假的命令行程序核对客户端的启动和收尾，包括助手只给半秒就强行结束服务、两个助手同时用同一个客户端的情形。
+- `tests/test_try_models.py`：核对试用脚本自己的判断，说错的不能当成说对。
 - 其余测试用合成数据，覆盖损坏的 CFB 文件、越界索引、截断记录、代码页判定、Excellon 与 Gerber 解析、预检的平移与配对、内电层铜皮和开窗的计算、规则作用范围的判断、写出的各类记录、下载校验与断线重试。
 
 GitHub Actions 在 Linux、Windows 上用 Python 3.11 和 3.13、在 macOS 上用 3.13 跑全部测试，并用官方 MCP SDK 的 1.x 和 2.x 客户端各连接一遍，另有一个任务用 KiCad 10 做交叉核对，见 [.github/workflows/ci.yml](.github/workflows/ci.yml)。
@@ -265,7 +266,7 @@ C4 没有原厂制造文件，参照是 PcbDoc 的读取结果。它有 22 个�
 | T6 | 规则、网络类、差分对迁移 | 线宽、间距、过孔规则和网络类全部迁移，C3 的差分对全部在嘉立创EDA 中建好。每条 DRC 违规都有归因，其中“转换缺陷”类为 0 | C1–C3 | 未开始 |
 | T7 | 中文无损 | C4 的中文丝印和中文器件描述逐字一致：没有乱码，没有被替换成下划线 | C4 | 完成 |
 | T8 | 等价证书 | 每次转换都输出 HTML + JSON 证书。证书包含源一致性预检、逐层差异图，差异定位到源图元 ID 并做三类归因，最后给出总结论。JSON 带版本化 schema | C1–C4 | 完成 |
-| T9 | CLI 与 MCP 接口 | 提供 convert、verify、report 三个命令，以及同名 MCP 工具。在 2 家不同厂商模型驱动的 Agent 客户端里跑通“转换 → 验证 → 读证书” | C1 | 进行中：命令、同名的 MCP 工具和 Agent Skill 已完成；还差在两家助手里的实测 |
+| T9 | CLI 与 MCP 接口 | 提供 convert、verify、report 三个命令，以及同名 MCP 工具。在 2 家不同厂商模型驱动的 Agent 客户端里跑通“转换 → 验证 → 读证书” | C1 | 完成 |
 | T10 | 性能 | C3（6 层，1354 个过孔）从转换到出证书不超过 5 分钟，在普通笔记本上测 | C3 | 完成 |
 
 已完成：
@@ -277,12 +278,9 @@ C4 没有原厂制造文件，参照是 PcbDoc 的读取结果。它有 22 个�
 - **T4：** 两边的 Gerber 还原成图形后相减，C1–C3 的 7 个信号层和 5 个内电层，走线、焊盘、过孔、铺铜合在一起，超出 25 µm 的残差都为 0，每层的总出入也列在证书里；铜层文字单独统计。只看铜皮和孔重新连一遍，引脚的连通关系与原厂文件完全相同。
 - **T5：** 客户端导出的钻孔与原厂直接比，C1、C2、C3 的 47、68、1382 个孔全部对上，位置最大相差 0.0016 mm，金属化一致，C3 的 16 个槽孔两端一致。孔径最大相差 0.0011 mm，来自原厂文件按 0.0001 英寸写刀具直径。
 - **T7：** C4 的板上文字和 134 条器件描述，客户端读到的与源文件逐字一致，存盘后也没有变；中文丝印在客户端里显示正常。
-- **T8：** 每次运行 `migrate` 或 `verify` 都写出 HTML 和 JSON 两份证书。差异分三类：转换或客户端造成的；与 PcbDoc 一致、但与原厂文件不同的；客户端固定的画法（单独统计，不算差异）。JSON 的格式见 [certificate-1.json](src/portproof/schema/certificate-1.json)。
+- **T8：** 每次运行 `migrate` 或 `verify` 都写出 HTML 和 JSON 两份证书。差异分四类：转换或客户端造成的；器件挪了位置造成的，会说出是哪个器件、挪了多少；与 PcbDoc 一致、但与原厂文件不同的；客户端固定的画法（单独统计，不算差异）。JSON 的格式见 [certificate-1.json](src/portproof/schema/certificate-1.json)。
+- **T9：** `convert`、`verify`、`report` 以及 `migrate`、`inspect` 都有同名的 MCP 工具，另有 Agent Skill 和 Claude Code 插件，见[在 AI 助手里用](docs/ai-assistants.md)。DeepSeek、Kimi、通义千问三家的六个型号，在 Qwen Code 里、在真的嘉立创EDA 上都依次跑通了“转换 → 验证 → 读证书”。另有四道题：一句话迁移、没有 Gerber、一个文件夹两块板、工程被改动过，30 次全部做到，见[试用记录](docs/model-trials.md)。用 `tools/try_models.py` 可以拿自己的密钥复现。
 - **T10：** C3 从读文件到出证书 30 秒，在 MacBook Pro（M5，32 GB）上测。
-
-进行中：
-
-- **T9：** `convert`、`verify`、`report` 以及 `migrate`、`inspect` 都有同名的 MCP 工具，另有 Agent Skill 和 Claude Code 插件，见[在 AI 助手里用](docs/ai-assistants.md)。用官方 MCP SDK 的客户端，在真的嘉立创EDA 上对 C1 跑通了“转换 → 验证 → 读证书”。没接触过本项目的 Claude Haiku 照着 Skill 试了四种情形，结论都转述正确，见[试用记录](docs/ai-assistants.md#试用记录)。还差：在两家不同厂商模型驱动的助手里，各用 MCP 工具跑通一遍。
 
 **扩展目标（不计入验收）**
 
@@ -394,8 +392,10 @@ tests/
   test_*.py     单元测试与用例测试
 tools/
   kicad_crosscheck.py  用 KiCad 导入同一批 PcbDoc，与读取结果逐项对照（CI 里运行）
+  try_models.py        让各家模型在 Qwen Code 里用 PortProof，自动核对做得对不对
 docs/
   ai-assistants.md  在 AI 助手里用：安装、五个工具、常见问题
+  model-trials.md   DeepSeek、Kimi、通义千问的试用记录，附回答原文
   proposal.md       立项要点
   pcbdoc-format.md  已核对的 PcbDoc 格式笔记
   eprj3-format.md   .eprj3 写入：格式依据、映射，以及官方文档与客户端实测的出入

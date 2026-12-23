@@ -1,12 +1,14 @@
 """嘉立创EDA 专业版客户端：找到它、启动它，用它自带的命令行打开工程、读回图元、跑 DRC、导出制造文件。
 
 客户端的可执行文件本身就是命令行工具，图形界面要在运行，命令才有响应。没有运行时，这里只启动一个隐藏窗口，
-用完再退出；已经在运行时，只关闭自己打开的隐藏窗口，不碰用户的。
+用完再退出；已经在运行时，只关闭自己打开的隐藏窗口，不碰用户的。两个助手同时用时，由最后用完的那个退出它。
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
+import hashlib
 import io
 import json
 import os
@@ -27,6 +29,10 @@ _LET_FINISH = _CLEANUP | {"open"}  # 取消时不中断的命令：打开到一�
 
 class ClientError(RuntimeError):
     """找不到客户端，或者命令执行失败。"""
+
+
+class WindowGone(ClientError):
+    """打开的隐藏窗口自己崩溃了。电脑很忙时偶尔会这样，再开一个就好。"""
 
 
 class Cancelled(Exception):
@@ -71,6 +77,44 @@ def _environment() -> dict[str, str]:
 _ACTIVE: set["Client"] = set()  # 正在用的客户端，被迫提前退出时要靠它收尾
 
 
+def _lock(file, release: bool = False) -> bool:
+    """占住文件或放开它；已经被别的进程占着时返回 False。"""
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(file.fileno(), 1 << 20, os.SEEK_SET)  # 占内容后面很远的一个字节：Windows 上占住的部分别人读不了
+            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK if release else msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(file, fcntl.LOCK_UN if release else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+class _Note:
+    """portproof 启动的客户端：第一个窗口的编号，和它的进程号。窗口编号每次都不同，凭它认得出是不是同一次启动的。"""
+
+    def __init__(self, file) -> None:
+        self.file = file
+
+    def read(self) -> dict:
+        self.file.seek(0)
+        try:
+            value = json.loads(self.file.read() or "{}")
+        except ValueError:
+            return {}
+        return value if isinstance(value, dict) and value.keys() == {"session", "processes"} else {}
+
+    def write(self, **value) -> None:
+        self.file.seek(0)
+        self.file.truncate()
+        self.file.write(json.dumps(value) if value else "")
+        self.file.flush()
+
+
 def workspace() -> tempfile.TemporaryDirectory:
     """临时工作目录。名字里带进程号：进程被强行结束以后，凭它认出哪些目录和窗口是自己留下的。"""
     return tempfile.TemporaryDirectory(prefix=f"portproof-{os.getpid()}-", ignore_cleanup_errors=True)
@@ -86,9 +130,10 @@ class Client:
         self.executable = find_client(executable)
         self.stop = stop or threading.Event()
         self.version = ""
-        self._started: str | None = None  # 由我们启动时，那个隐藏窗口的会话编号
+        self._window: str | None = None  # 占位的隐藏窗口。它开着，别的 portproof 进程就知道还有人在用
+        self._known: list[str] | None = None  # 打开占位窗口之前就有的窗口
         self._before: set[int] | None = None  # 由我们启动时，启动之前就有的客户端进程
-        self._processes: set[int] = set()  # 由我们启动的客户端进程
+        self._processes: set[int] = set()  # portproof 启动的客户端进程
         self._keep = False
 
     def _execute(self, args: tuple[str, ...], timeout: float) -> tuple[str, str]:
@@ -122,7 +167,9 @@ class Client:
         except json.JSONDecodeError as exc:
             raise ClientError(f"客户端的回答看不懂：{' '.join(args[:2])}：{(out + err).strip()[:300]}") from exc
         if not reply.get("ok"):
-            raise ClientError(f"客户端报错：{' '.join(args[:2])}：{json.dumps(reply.get('error'), ensure_ascii=False)[:400]}")
+            error = reply.get("error")
+            kind = WindowGone if isinstance(error, dict) and error.get("code") == "SESSION_DEAD" else ClientError
+            raise kind(f"客户端报错：{' '.join(args[:2])}：{json.dumps(error, ensure_ascii=False)[:400]}")
         return reply["value"]
 
     def __enter__(self) -> "Client":
@@ -136,21 +183,28 @@ class Client:
         if self.stop.is_set():
             raise Cancelled()
         _ACTIVE.add(self)
-        doctor = self.call("doctor")
-        if not doctor.get("connected"):
-            self._before = self._running()
-            for attempt in range(4):  # 刚退出的客户端要过一会儿才退完，这时启动会失败
-                try:
-                    self._started = self.call("open", "--headless", "true")["sessionId"]
-                    self._processes = self._running() - self._before
-                    break
-                except ClientError:
-                    if attempt == 3:
-                        raise
-                    self.stop.wait(5)
+        with self._in_turn(self.stop) as note:
             doctor = self.call("doctor")
             if not doctor.get("connected"):
-                raise ClientError("嘉立创EDA 专业版没有启动成功，请手动打开它再试")
+                self._known, self._before = [], self._running()
+                for attempt in range(4):  # 刚退出的客户端要过一会儿才退完，这时启动会失败
+                    try:
+                        self._window = self.call("open", "--headless", "true")["sessionId"]
+                        break
+                    except ClientError:
+                        if attempt == 3:
+                            raise
+                        self.stop.wait(5)
+                self._processes = self._running() - self._before
+                note.write(session=self._window, processes=sorted(self._processes))
+                doctor = self.call("doctor")
+                if not doctor.get("connected"):
+                    raise ClientError("嘉立创EDA 专业版没有启动成功，请手动打开它再试")
+            elif note.read():
+                known = [s["sessionId"] for s in self.sessions()]
+                if note.read()["session"] in known:  # 另一个 portproof 进程启动的，它走的时候会想关掉
+                    self._known = known
+                    self._window = self.call("open", "--headless", "true")["sessionId"]
         self.version = doctor.get("bridgeVersion") or ""
         return self
 
@@ -161,15 +215,51 @@ class Client:
             _ACTIVE.discard(self)
 
     def _restore(self) -> None:
-        if self._started is None:
+        if self._window is None:
+            return  # 用的是用户自己开着的客户端
+        with contextlib.suppress(ClientError), self._in_turn() as note:  # 收尾失败不影响结果
+            with contextlib.suppress(ClientError):
+                self.call("session", "close", "--session", self._window, "--destroy")
+            self._leave(note)
+
+    def _leave(self, note: "_Note") -> None:
+        """客户端是 portproof 启动的，又没有别的窗口了，就退出它。"""
+        if self._keep:
+            note.write()  # 已经给用户打开了工程，从此算用户自己的
             return
+        sessions = self.sessions()
+        if note.read().get("session") not in [s["sessionId"] for s in sessions] or any(s.get("status") == "alive" for s in sessions):
+            return
+        self.call("stop")
+        self._processes = set(note.read()["processes"])
+        self._wait_until_gone()
+        note.write()
+
+    @contextlib.contextmanager
+    def _in_turn(self, stop: threading.Event | None = None, patience: float = 60):
+        """启动和退出客户端时，几个 portproof 进程排队，免得一个刚要用，另一个正好把它关掉。
+
+        排队用的文件里记着客户端是不是由 portproof 启动的。进程死掉时，系统会替它让开。
+        """
+        folder = _environment()["TMPDIR"] if sys.platform == "darwin" else tempfile.gettempdir()
+        user = os.getuid() if os.name == "posix" else ""
+        owner = hashlib.sha256(f"{user} {self.executable.resolve()}".encode()).hexdigest()[:12]
         try:
-            self.call("session", "close", "--session", self._started, "--destroy")
-            if not self._keep and not any(s.get("status") == "alive" for s in self.sessions()):
-                self.call("stop")
-                self._wait_until_gone()
-        except ClientError:
-            pass  # 收尾失败不影响结果
+            file = open(Path(folder) / f"portproof.{owner}.lock", "a+", encoding="utf-8")
+        except OSError:
+            yield _Note(io.StringIO())  # 临时目录写不了，就不排队
+            return
+        with file:
+            deadline = time.monotonic() + patience
+            while not (locked := _lock(file)) and time.monotonic() < deadline:  # 别的进程卡住了，也不能一直等
+                if stop and stop.is_set():
+                    raise Cancelled()
+                time.sleep(0.1)
+            try:
+                yield _Note(file)
+            finally:
+                if locked:
+                    _lock(file, release=True)
 
     def _running(self) -> set[int]:
         """正在运行的客户端主进程。只在 macOS、Linux 上做；路径里的中文在 ps 里可能被转义，所以只认程序名。"""
@@ -213,7 +303,8 @@ class Client:
                 script.write_text(source, encoding="utf-8")
                 return self.call("invoke", "--session", session, "--code-file", str(script), "--timeout", "120000")
             finally:
-                self.call("session", "close", "--session", session, "--destroy")
+                with contextlib.suppress(ClientError):  # 窗口已经崩溃时关不掉，不能盖住真正的原因
+                    self.call("session", "close", "--session", session, "--destroy")
 
     def show(self, index: Path) -> None:
         """在看得见的窗口里打开工程，留给用户。"""
@@ -234,7 +325,8 @@ def hand_over() -> None:
 
     AI 助手退出时只给 MCP 服务半秒左右（Claude Code 在 macOS 上是 0.5 秒，Windows 上 0.3 秒），来不及关掉打开的隐藏窗口。
     """
-    clients = [{"executable": str(c.executable), "started": c._started, "before": None if c._before is None else sorted(c._before), "keep": c._keep} for c in list(_ACTIVE)]
+    clients = [{"executable": str(c.executable), "window": c._window, "known": [] if c._window else c._known, "before": None if c._before is None else sorted(c._before), "keep": c._keep}
+               for c in list(_ACTIVE)]
     program = own_command()
     detached = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     environment = dict(os.environ)
@@ -253,19 +345,21 @@ def clean_up(left: dict, patience: float = 4) -> None:
     for item in left["clients"]:
         try:
             app = Client(item["executable"])
-            app._keep, app._before = item["keep"], None if item["before"] is None else set(item["before"])
-            deadline = time.monotonic() + patience
-            while time.monotonic() < deadline:  # 正在打开的窗口过一会儿才出现，多看几眼
-                alive = [s for s in app.sessions() if s.get("status") == "alive"]
-                ours = [s for s in alive if mark in (s.get("path") or "") or s["sessionId"] == item["started"]
-                        or app._before is not None and s.get("headless") and s.get("origin") == "cli" and not s.get("path")]
-                for s in ours:
-                    app.call("session", "close", "--session", s["sessionId"], "--destroy")
-                time.sleep(0.5)
-            if app._before is not None and not app._keep and not any(s.get("status") == "alive" for s in app.sessions()):
-                app._processes = app._running() - app._before
-                app.call("stop")
-                app._wait_until_gone()
+            app._keep, opening = item["keep"], item["window"] is None and item["known"] is not None
+            with app._in_turn() as note:
+                deadline = time.monotonic() + patience
+                while time.monotonic() < deadline:  # 正在打开的窗口过一会儿才出现，多看几眼
+                    for s in app.sessions():
+                        if s.get("status") != "alive":
+                            continue
+                        unnamed = opening and s.get("headless") and s.get("origin") == "cli" and not s.get("path") and s["sessionId"] not in item["known"]
+                        if unnamed and item["before"] is not None:  # 客户端刚启动，还没来得及记下
+                            note.write(session=s["sessionId"], processes=sorted(app._running() - set(item["before"])))
+                        if unnamed or s["sessionId"] == item["window"] or mark in (s.get("path") or ""):
+                            app.call("session", "close", "--session", s["sessionId"], "--destroy")
+                    time.sleep(0.5)
+                if item["known"] is not None:
+                    app._leave(note)
         except ClientError:
             pass
     for folder in Path(tempfile.gettempdir()).glob(f"{mark}*"):

@@ -393,9 +393,10 @@
             "type": "string",
             "enum": [
               "conversion",
+              "moved",
               "source"
             ],
-            "description": "conversion：转换或客户端造成；source：与 PcbDoc 的读取结果一致，但与原厂文件不同"
+            "description": "conversion：转换或客户端造成；moved：器件不在原来的位置带来的；source：与 PcbDoc 的读取结果一致，但与原厂文件不同"
           },
           "source": {
             "type": "array",
@@ -462,6 +463,49 @@
               "changed"
             ],
             "description": "lost：没有迁移，可能影响制造；assumed：按推测处理；pending：没有迁移，不影响制造；changed：换了写法，结果等价"
+          },
+          "objects": {
+            "type": "array",
+            "description": "说的是哪些图元，最多 200 个。只有要人工确认的（lost、assumed）才列",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "PcbDoc 里的图元类别"
+                },
+                "index": {
+                  "type": "integer",
+                  "description": "在该类别里的序号，从 0 开始"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "net": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "at_mm": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "相对用户原点，与 Altium、嘉立创EDA 界面上显示的坐标相同；整层的没有坐标"
+                }
+              },
+              "required": [
+                "kind",
+                "index",
+                "label",
+                "net",
+                "at_mm"
+              ]
+            }
           }
         },
         "required": [

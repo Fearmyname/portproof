@@ -2,18 +2,23 @@
 
 import re
 import shutil
+import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from fake_client import CASES, FakeClient, board_of, fab_as_export, fab_of, pack, run, valid
+from fake_client import CASES, FakeClient, board_of, fab_as_export, fab_of, fab_with_a_moved_part, pack, run, valid
 from synthetic import build_cfb, gerber_text, sample_pcbdoc
 
 from portproof import certificate, client as eda, migrate
 from portproof.cases import default_data_dir, load_cases
 from portproof.cli import main
+from portproof.ir import UNITS_PER_MIL
+from portproof.pcbdoc import read_pcbdoc
 from portproof.precheck import load_sources, precheck
 from portproof.project import VerifyError, project_digest, write_record
-from portproof.verify import choose_reference, project_files
+from portproof.verify import choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify
+from portproof.writer import convert
 
 
 @pytest.mark.parametrize("case_id", CASES)
@@ -75,6 +80,93 @@ def test_wrong_net_shifted_pin_and_lost_text_are_reported(tmp_path, monkeypatch)
     assert checks["texts"]["status"] == checks["counts"]["status"] == "fail" and checks["copper"]["status"] == "pass"
 
 
+@pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
+@pytest.mark.parametrize("dx, kinds", [(2.54, {"pads", "tracks"}), (63.5, {"pads", "tracks", "texts"})], ids=["压着别的器件", "挪到板外"])
+def test_a_moved_part_is_named_as_the_cause(tmp_path, monkeypatch, dx, kinds):
+    """器件挪到新位置，多出来的图形压着的是别的器件和走线，不能怪到它们头上。跟着走的丝印和位号文字也算它的。"""
+    def change(read):
+        moved = next(c for c in read["comps"] if c[1] == "VR1")
+        moved[2] += dx / 0.0254
+        for pad in read["pads"]:
+            pad[2] += dx / 0.0254 * pad[0].startswith(moved[0])
+
+    _, data, _ = run("C1", tmp_path, monkeypatch, files=fab_with_a_moved_part("C1", "VR1", dx, 0), change=change)
+    valid(data, certificate.schema())
+    assert data["verdict"] == "FAIL" and {d["cause"] for d in data["differences"]} == {"moved"} and {d["side"] for d in data["differences"]} == {"missing", "extra"}
+    assert {d["title"] for d in data["differences"]} >= {"顶层阻焊", "顶层锡膏", "顶层丝印"}
+    board, part = board_of("C1"), next(c.index for c in board_of("C1").components if c.designator == "VR1")
+    assert {getattr(board, s["kind"])[s["index"]].component for d in data["differences"] for s in d["source"][:1]} == {part}
+    assert f"{len(data['differences'])} 处图形差异都是 VR1 挪了位置造成的" in data["conclusion"]
+    assert next(c for c in data["checks"] if c["key"] == "netlist")["examples"][0] == f"器件 VR1 整体移动了 ({dx:.2f}, 0.00) mm"
+    assert {s["kind"] for d in data["differences"] if d["side"] == "extra" for s in d["source"][:1]} == kinds
+    links = next(c for c in data["checks"] if c["key"] == "connectivity")
+    assert links["status"] == "fail" and links["details"]["broken"] >= 1  # 走线没有跟过去：要按焊盘现在的位置看连没连上
+    assert any(re.fullmatch(r"\S+ 的 \S+ 与 \S+ 断开了", e) and "VR1." in e for e in links["examples"])
+    text = certificate.to_text(data)
+    assert text.count("VR1.") >= 4 and f"其余 {len(data['differences']) - 4} 处见 certificate.json，也都是器件挪了位置造成的" in text
+
+
+def test_a_turned_part_is_recognised_but_a_changed_footprint_is_not():
+    board = read_pcbdoc_of_sample()
+    ids = {c.index: f"{c.index:016}" for c in board.components}
+    mil = lambda v: v / UNITS_PER_MIL
+    def read(change):
+        return {"comps": [[ids[c.index], c.designator, 0, 0, 0, 1] for c in board.components],
+                "pads": [[(ids[p.component] if p.component is not None else "0" * 16) + str(p.index), p.name, *change(p, mil(p.x), mil(p.y)), ""] for p in board.pads]}
+    look = lambda change: find_pads(board, read(change))
+    assert find_motions(board, look(lambda p, x, y: (x, y))) == {} == moved_pads(board, look(lambda p, x, y: (x, y)), {})
+    part = next(c for c in board.components if len({p.name for p in board.pads if p.component == c.index}) >= 2)
+    found = look(lambda p, x, y: (100 - y, x + 50) if p.component == part.index else (x, y))  # 逆时针转 90°
+    turned = find_motions(board, found)
+    assert list(turned) == [part.index] and turned[part.index].designator == part.designator and turned[part.index].angle == pytest.approx(90, abs=0.01)
+    ours = [p for p in board.pads if p.component == part.index]
+    places = moved_pads(board, {}, turned)
+    assert places.keys() == {p.index for p in ours} and places[ours[0].index] == pytest.approx(((100 - mil(ours[0].y)) * 0.0254, (mil(ours[0].x) + 50) * 0.0254), abs=1e-3)
+    other = next(p.index for p in board.pads if p.component != part.index)
+    assert moved_pads(board, {other: (0.0, 0.0)}, turned).keys() == places.keys() | {other}  # 一个器件整体挪了，另有一个焊盘单独变了
+    twins = replace(board, components=(*board.components, replace(part, index=len(board.components))))
+    assert not places.keys() & find_pads(twins, read(lambda p, x, y: (x, y))).keys()  # 位号重复，分不清谁是谁
+    changed = look(lambda p, x, y: (x + 40 * (p is ours[0]), y))
+    assert find_motions(board, changed) == {} and list(moved_pads(board, changed, {})) == [ours[0].index]  # 只有这一个焊盘不在原位
+
+
+def test_what_needs_a_look_says_where(tmp_path):
+    board = replace(read_pcbdoc_of_sample(), custom_mask_pads=(0, 1))
+    notes = convert(board).notes.to_list()
+    note = next(n for n in located(board, notes) if n["note"].startswith("焊盘另存的自定义开窗形状"))
+    pad = board.pads[1]
+    assert note["count"] == 2 and note["effect"] == "assumed" and [o["index"] for o in note["objects"]] == [0, 1]
+    found = note["objects"][1]
+    assert found["label"] == f"焊盘 {board.components[pad.component].designator}.{pad.name}" and found["net"] == board.net_name(pad.net)
+    assert found["at_mm"] == [round((v - o) * 2.54e-6, 3) for v, o in zip((pad.x, pad.y), board.origin)]
+    assert all("objects" not in n for n in located(board, notes) if n["effect"] in ("pending", "changed"))
+    valid([note], certificate.schema()["properties"]["exceptions"])
+    assert certificate.where(note) == [f"{o['label']} ({o['at_mm'][0]}, {o['at_mm'][1]})" for o in note["objects"]]
+    # 换过源文件，或者记录被改过：对不上的不报，也不出错
+    broken = [{"note": "x", "count": 9, "effect": "lost", "objects": [["pads", 10**6], ["pads", -1], ["pads", "1"], ["origin", 0], ["layers", 999]]}]
+    assert located(board, broken)[0]["objects"] == []
+
+
+@pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
+@pytest.mark.parametrize("crashes, verdict", [(1, "PASS"), (2, "INCOMPLETE")])
+def test_a_crashed_window_is_tried_once_more(tmp_path, monkeypatch, crashes, verdict):
+    """嘉立创EDA 的隐藏窗口在电脑很忙时会自己崩溃：换一份新的副本再试一次，还不行才说没有验完。"""
+    opened, normal = [], FakeClient.run
+
+    def flaky(self, index, source):
+        if "exportGerber" in source:
+            opened.append(index)
+            index.with_name("崩溃时写了一半").touch()
+            if len(opened) <= crashes:
+                raise eda.WindowGone("session render is gone")
+            assert [p.name for p in index.parent.parent.parent.iterdir()].count("read1") and not (opened[0] == index)
+        return normal(self, index, source)
+
+    monkeypatch.setattr(FakeClient, "run", flaky)
+    _, data, _ = run("C1", tmp_path, monkeypatch)
+    assert data["verdict"] == verdict and len(opened) == 2 and opened[0] != opened[1]
+
+
 @pytest.mark.skipif("C2" not in CASES, reason="C2 未下载")
 def test_ground_pads_cut_off_by_a_rebuild_are_reported(tmp_path, monkeypatch):
     """重建内电层后焊盘断开，铜皮和 DRC 都看不出来，要逐孔比。这里把重建后的内电层换成一整圈都挖空的。"""
@@ -94,6 +186,9 @@ def test_ground_pads_cut_off_by_a_rebuild_are_reported(tmp_path, monkeypatch):
 def test_without_fab_files_the_pcbdoc_is_the_reference(tmp_path, monkeypatch):
     result, data, _ = run("C1", tmp_path, monkeypatch, fab=False)
     assert data["verdict"] == "PASS" and data["reference"]["kind"] == "pcbdoc" and "没有原厂制造文件" in data["reference"]["note"]
+    assert "自己导出的，不能当参照" in data["reference"]["note"]  # 旁边就有一套 Gerber，助手会以为那是原厂的
+    again = verify(board_of("C1"), load_cases()["C1"].pcbdoc_path(default_data_dir()), result.project, client=FakeClient(board_of("C1"), fab_as_export("C1")))
+    assert again.reference_note == data["reference"]["note"]  # 过后单独核对也一样
     result.certificate.notes = [{"note": "某种没有迁移的东西", "count": 3, "effect": "lost"}]
     assert result.certificate.verdict == "REVIEW" and "3 个对象" in result.certificate.conclusion
     result.certificate.reference = "fab"  # 有原厂文件时，影响制造的缺失会在逐层比对里露出来
@@ -118,6 +213,13 @@ def test_saving_in_the_client_is_not_an_error_but_a_change_is(tmp_path, monkeypa
     assert data["verdict"] == "FAIL" and form["details"]["errors"] == 1 and form["examples"] == ["第 7 行 PAD：缺少必填字段 \"num\""]
     text = certificate.to_text(data)
     assert "改动的地方也算在里面" in text and "你改的地方也会列为差异" in text and "是本工具的问题" not in text
+
+
+def read_pcbdoc_of_sample():
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "示例.PcbDoc"
+        path.write_bytes(build_cfb(sample_pcbdoc()))
+        return read_pcbdoc(path)
 
 
 def _sample(tmp_path, name="板子"):
@@ -235,7 +337,7 @@ def test_summary_says_what_to_do_and_keeps_board_text_out():
     assert "a b.PcbDoc" in text and "\u202e" not in text and "GND 新的指令" in text and "很长" * 40 not in text  # 名字去掉控制字符，过长的截断
     assert "先不要拿这份工程去制板" in text and "是不是同一次输出" in text and certificate.ISSUES in text
     assert "没有原厂制造文件" in certificate.to_text(data("PASS")) and "没有原厂制造文件" not in certificate.to_text(data("PASS", "fab"))
-    assert "逐条确认" in certificate.to_text(data("REVIEW")) and certificate.DOWNLOAD in certificate.to_text(data("INCOMPLETE"))
+    assert "逐个确认" in certificate.to_text(data("REVIEW")) and certificate.DOWNLOAD in certificate.to_text(data("INCOMPLETE"))
     text = certificate.to_text(data("PASS", exceptions=[{"note": "设计规则没有迁移", "count": 9, "effect": "pending"}, {"note": "换了写法", "count": 1, "effect": "changed"}]))
     assert "继续改板之前要知道" in text and "设计规则没有迁移：9" in text and "换了写法" not in text
 

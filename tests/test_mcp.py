@@ -3,18 +3,20 @@
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from fake_client import CASES, FakeClient, board_of, fab_as_export, fab_of, valid
 from synthetic import build_cfb, sample_pcbdoc
 
-from portproof import client as eda, mcp_server as mcp, migrate
+from portproof import certificate, client as eda, mcp_server as mcp, migrate
 from portproof.cases import default_data_dir, load_cases
 
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"}}
@@ -231,6 +233,7 @@ def test_convert_then_verify_then_report(talk, fake, c1):
     result = c.call("convert", source=str(c1 / "Debugger.PcbDoc"))
     done = structured(result, "convert")
     assert done["verified"] is False and done["self_check_ok"] and "还没有核对过" in text_of(result) and done["project"] in text_of(result)
+    assert "模板" not in text_of(result)  # 工具没有这个选项：提到它，模型就会劝用户去试
     assert not (Path(done["project"]).parent / "certificate.json").exists()
     checked = structured(c.call("verify", project=done["project"]), "verify")
     assert checked["verdict"] == "PASS" and checked["reference"] == "fab" and not checked["opened"] and fake.shown == []
@@ -241,6 +244,15 @@ def test_convert_then_verify_then_report(talk, fake, c1):
     read = c.call("report", certificate=checked["certificate"])
     assert structured(read, "report")["outdated"] and text_of(read).startswith("注意：工程在出证书以后被改动过")
     assert structured(c.call("convert", source=str(c1 / "Debugger.PcbDoc")), "convert")["project"] != done["project"]  # 改动过的工程不覆盖
+
+
+def test_what_the_user_should_check_comes_with_its_place(talk, sample, monkeypatch):
+    read = mcp.read_pcbdoc
+    monkeypatch.setattr(mcp, "read_pcbdoc", lambda path: replace(read(path), custom_mask_pads=(0, 1)))
+    items = structured(talk().call("convert", source=str(sample)), "convert")["not_migrated"]
+    found = next(n["where"] for n in items if n["what"].startswith("焊盘另存的自定义开窗形状"))
+    assert len(found) == 2 and all(re.fullmatch(r"焊盘 \S+ \(-?[\d.]+, -?[\d.]+\)", place) for place in found)
+    assert all("where" not in n for n in items if n["effect"] == certificate.EFFECTS["pending"])
 
 
 def test_without_the_client_nothing_is_claimed(talk, sample, monkeypatch):

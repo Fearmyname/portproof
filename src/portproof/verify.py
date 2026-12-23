@@ -16,11 +16,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 
 from . import __version__, client as eda, eprj3
-from .artwork import (OUTLINE_TOLERANCE, LayerResult, Source, board_contours, compare_layer, explain, gerber_contours, gerber_files, gerber_shape, joined,
-                      layer_list, outline_shape)
+from .artwork import (OUTLINE_TOLERANCE, LayerResult, Motion, Source, board_contours, compare_layer, explain, gerber_contours, gerber_files, gerber_shape, joined,
+                      layer_list, outline_shape, owner)
 from .connectivity import ConnectivityReport, compare_connectivity, connect, holes_from_board, holes_from_drills
 from .ir import UNITS_PER_MIL, Board, mm
 from .notes import ASSUMED, LOST
@@ -76,15 +76,24 @@ class Certificate:
             return f"转换后的工程与源文件等价：客户端导出的铜层、开窗、钻孔、板框和连通性都与{against}一致。"
         if self.verdict == "FAIL":
             failed = "有差异：" + "、".join(c.title for c in self.checks if c.status == "fail") + "没有通过，见下面的明细。"
-            return failed + ("工程在转换以后被改动过，改动的地方也算在里面。" if self.changed else "")
+            return failed + ("工程在转换以后被改动过，改动的地方也算在里面。" if self.changed else "") + self._blame()
         if self.verdict == "REVIEW":
             count = sum(n["count"] for n in self.notes or [] if n["effect"] in (LOST, ASSUMED))
             return f"各项比对都与{against}一致，但有 {count} 个对象没有迁移或按推测处理，又没有原厂制造文件可以对照，需要人工确认。"
         return "没有验完：" + "、".join(c.title for c in self.checks if c.status == "skip" and c.key in _REQUIRED) + "没有做，不能下结论。"
 
     def point(self, x: float, y: float) -> list[float]:
-        """PcbDoc 坐标（mm）→ 相对用户原点的坐标，与 Altium、嘉立创EDA 界面上显示的相同。"""
-        return [round(x - mm(self.board.origin[0]), 3), round(y - mm(self.board.origin[1]), 3)]
+        return shown_at(self.board, x, y)
+
+    def _blame(self) -> str:
+        """图形差异里有多少是器件挪了位置带来的。"""
+        differences = [d for r in self.layers for d in r.differences]
+        moved = [d for d in differences if d.cause == "moved"]
+        if not moved:
+            return ""
+        names = list(dict.fromkeys(self.board.components[c].designator for d in moved for p in d.sources[:1] if (c := getattr(self.board, p.kind)[p.index].component) is not None))
+        who = "、".join(names[:5]) + (f" 等 {len(names)} 个器件" if len(names) > 5 else "")
+        return f"{len(differences)} 处图形差异" + ("都" if len(moved) == len(differences) else f"中，{len(moved)} 处") + f"是 {who} 挪了位置造成的。"
 
     def to_dict(self) -> dict:
         checks = {c.key: c for c in self.checks}
@@ -110,7 +119,7 @@ class Certificate:
                         "client_mm2": round(r.client.area, 3), "deviation_mm2": round(r.deviation, 3), "differences": len(r.differences), "rounded_corners": r.corners,
                         "text_mm2": round(r.text_area, 3)} for r in self.layers],
             "differences": [self._difference(r, d) for r in self.layers for d in r.differences],
-            "exceptions": self.notes or [],
+            "exceptions": located(self.board, self.notes or []),
         }
 
     def _difference(self, result: LayerResult, d) -> dict:
@@ -119,6 +128,31 @@ class Certificate:
         return {"layer": result.info.altium, "title": result.info.title, "side": d.side, "area_mm2": round(d.area, 4), "at_mm": self.point(centre.x, centre.y),
                 "size_mm": [round(x1 - x0, 3), round(y1 - y0, 3)], "cause": d.cause,
                 "source": [{"kind": p.kind, "index": p.index, "label": p.label, "net": p.net} for p in d.sources]}
+
+
+def shown_at(board: Board, x: float, y: float) -> list[float]:
+    """PcbDoc 坐标（mm）→ 相对用户原点的坐标，与 Altium、嘉立创EDA 界面上显示的相同。"""
+    return [round(x - mm(board.origin[0]), 3), round(y - mm(board.origin[1]), 3)]
+
+
+def located(board: Board, notes: list[dict]) -> list[dict]:
+    """转换说明里记的是图元的类别和序号，换成用户找得到的名称、网络和坐标。"""
+    def find(kind: str, index: int) -> dict | None:
+        if kind == "layers":
+            name = next((l.name for l in board.layers if l.id == index), None)
+            return name and {"kind": kind, "index": index, "label": f"内电层 {name}", "net": None, "at_mm": None}
+        items = getattr(board, kind) if kind in ("pads", "vias", "texts", "regions") else ()
+        if not (isinstance(index, int) and 0 <= index < len(items)):
+            return None  # 记录对不上源文件，例如换过源文件
+        item = items[index]
+        if kind == "regions":
+            xs, ys = [v.x for v in item.outline], [v.y for v in item.outline]
+            x, y, net = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, board.region_net(item)
+        else:
+            x, y, net = item.x, item.y, getattr(item, "net", None)
+        return {"kind": kind, "index": index, "label": owner(board, kind, item), "net": board.net_name(net), "at_mm": shown_at(board, mm(x), mm(y))}
+
+    return [{k: v for k, v in n.items() if k != "objects"} | ({"objects": [o for kind, index in n["objects"] if (o := find(kind, index))]} if n.get("objects") else {}) for n in notes]
 
 
 def _check_dict(c: Check) -> dict:
@@ -175,7 +209,45 @@ def _check_counts(documents, read: dict) -> Check:
     return Check("counts", "图元个数", "pass", f"工程文件里的 {sum(want.values())} 个图元，客户端全部读到", details)
 
 
-def _check_pins(board: Board, read: dict) -> Check:
+def find_pads(board: Board, read: dict) -> dict[int, tuple[float, float]]:
+    """客户端里各个焊盘的实际坐标，mm。只取位号和焊盘号都不重复的，才知道谁对谁。"""
+    names = Counter(c.designator for c in board.components)
+    designators, now, pads = {c[0]: c[1] for c in read["comps"]}, defaultdict(list), defaultdict(list)
+    for pad_id, number, x, y, _ in read["pads"]:
+        now[designators.get(pad_id[:16]), number].append((x * 0.0254, y * 0.0254))
+    for p in board.pads:
+        if p.component is not None and names[board.components[p.component].designator] == 1:
+            pads[board.components[p.component].designator, p.name].append(p.index)
+    return {old[0]: now[key][0] for key, old in pads.items() if len(old) == 1 and len(now.get(key, ())) == 1}
+
+
+def find_motions(board: Board, found: dict[int, tuple[float, float]]) -> dict[int, Motion]:
+    """整体不在原来位置的器件。按焊盘算：客户端给的器件坐标只到 0.1 mil，底面的旋转角也与 Altium 量法不同。"""
+    parts, limit, motions = defaultdict(list), PIN_TOLERANCE * 0.0254, {}
+    for k, place in found.items():
+        parts[board.pads[k].component].append(((mm(board.pads[k].x), mm(board.pads[k].y)), place))
+    for index, pairs in parts.items():
+        if all(math.dist(a, b) <= limit for a, b in pairs):
+            continue
+        centre, target = (tuple(sum(p[side][k] for p in pairs) / len(pairs) for k in (0, 1)) for side in (0, 1))
+        far = max(pairs, key=lambda p: math.dist(p[0], centre))
+        turn = 0.0
+        if math.dist(far[0], centre) > 0.1:
+            old, new = (math.atan2(p[1] - c[1], p[0] - c[0]) for p, c in ((far[0], centre), (far[1], target)))
+            turn = (math.degrees(new - old) + 180) % 360 - 180
+        motion = Motion(board.components[index].designator, target[0] - centre[0], target[1] - centre[1], 0.0 if abs(turn) < 0.05 else turn, centre)
+        if all(math.dist(motion(Point(a)).coords[0], b) <= 2 * limit for a, b in pairs):  # 焊盘之间的相对位置也变了的，不是整体移动
+            motions[index] = motion
+    return motions
+
+
+def moved_pads(board: Board, found: dict[int, tuple[float, float]], motions: dict[int, Motion]) -> dict[int, tuple[float, float]]:
+    """不在 PcbDoc 所写位置上的焊盘现在在哪里。编号重复的焊盘（例如几个接地脚都叫 5）跟着器件走。"""
+    places = {p.index: motions[p.component](Point(mm(p.x), mm(p.y))).coords[0] for p in board.pads if p.component in motions}
+    return places | {k: at for k, at in found.items() if math.dist(at, (mm(board.pads[k].x), mm(board.pads[k].y))) > PIN_TOLERANCE * 0.0254}
+
+
+def _check_pins(board: Board, read: dict, motions: dict[int, Motion]) -> Check:
     """逐个引脚对照：同一位号、同一焊盘号的位置和网络。对称器件转错 180° 只有这样才查得出来。"""
     designators = {c[0]: c[1] for c in read["comps"]}
     source = defaultdict(list)
@@ -196,7 +268,8 @@ def _check_pins(board: Board, read: dict) -> Check:
         if net != want:
             nets.append(f"{label(key)}：源文件为 {want or '未连接'}，客户端为 {net or '未连接'}")
     missing = max(0, len(board.pads) - len(read["pads"]))
-    problems = nets + misplaced + unknown + ([f"少了 {missing} 个焊盘"] if missing else [])
+    moved = [f"器件 {m.designator} 整体移动了 ({round(m.dx, 2) + 0.0:.2f}, {round(m.dy, 2) + 0.0:.2f}) mm" + (f"，转了 {m.angle:.1f}°" if m.angle else "") for m in motions.values()]
+    problems = nets + moved + misplaced + unknown + ([f"少了 {missing} 个焊盘"] if missing else [])
     details = {"pads": len(board.pads), "read": len(read["pads"]), "wrong_net": len(nets), "misplaced": len(misplaced), "unknown": len(unknown), "mismatch": len(nets) + len(misplaced) + len(unknown) + missing}
     if problems:
         return Check("netlist", "网表和引脚", "fail", f"{len(board.pads)} 个焊盘中，网络不同 {len(nets)} 个，位置不同 {len(misplaced)} 个，多出 {len(unknown)} 个，缺少 {missing} 个", details, problems[:10])
@@ -314,8 +387,10 @@ def _check_connectivity(board: Board, r: ConnectivityReport, against: str) -> Ch
         text += "，没有不同网络连在一起" if not r.shorted else f"；有 {len(r.shorted)} 处不同网络连在一起，原设计就是这样"
         text += f"；{'、'.join(r.open_nets[:5])} 没有全部连通，原设计就是这样" if r.open_nets else "，每个网络都连通"
         return Check("connectivity", "连通性", "pass", text, details)
+    net = lambda k: board.net_name(board.pads[k].net) or "没有网络的焊盘"
+    joined_now = lambda a, b: f"{net(a)} 与 {net(b)} 连在一起了，例如 {name(a)} 与 {name(b)}" if net(a) != net(b) else f"{net(a)} 的 {name(a)} 与 {name(b)} 本来是断开的，现在连上了"
     return Check("connectivity", "连通性", "fail", f"断开 {len(r.broken)} 组，多连 {len(r.merged)} 组", details,
-                 [f"{name(a)} 与 {name(b)} 断开了" for a, b in r.broken[:5]] + [f"{name(a)} 与 {name(b)} 连在一起了" for a, b in r.merged[:5]])
+                 [f"{net(a)} 的 {name(a)} 与 {name(b)} 断开了" for a, b in r.broken[:5]] + [joined_now(a, b) for a, b in r.merged[:5]])
 
 
 def _skipped(reason: str, done: set[str]) -> list[Check]:
@@ -354,32 +429,46 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | None = None
         return cert
     with eda.workspace() as folder:
         temp = Path(folder)
-        copies = [temp / "read" / project.name, temp / "edit" / project.name]
-        for copy in copies:
-            shutil.copytree(project, copy)
         has_planes = any(l.plane for l in board.layers)
+
+        def on_a_copy(name: str, work: Callable, *more):
+            """在工程的副本里做。隐藏窗口崩溃时换一份新的副本再做一次：崩溃的那份可能只存了一半。"""
+            for attempt in (1, 2):
+                copy = temp / f"{name}{attempt}" / project.name
+                shutil.copytree(project, copy)
+                try:
+                    return work(client, copy / index.name, *more)
+                except eda.WindowGone:
+                    if attempt == 2:
+                        raise
+                    progress("嘉立创EDA 的隐藏窗口崩溃了，再试一次")
+
         progress("客户端打开工程、读回、导出")
         with ThreadPoolExecutor(2) as pool:
-            reading = pool.submit(eda.read_and_export, client, copies[0] / index.name, has_planes)
-            editing = pool.submit(eda.move_save_reopen, client, copies[1] / index.name)
+            reading = pool.submit(on_a_copy, "read", eda.read_and_export, has_planes)
+            editing = pool.submit(on_a_copy, "edit", eda.move_save_reopen)
             cert.checks.append(_check_format(client.validate(pcb)))
             read = reading.result()
             try:
                 trip = _check_round_trip(*editing.result())
             except eda.ClientError as exc:
                 trip = Check("round_trip", "保存重开", "fail", "在工程的副本里移动一个器件后保存重开，没有完成", {}, [str(exc)])
-        cert.checks += [_check_counts(documents, read), _check_pins(board, read), _check_texts(board, documents, read), _check_drc(documents, read["drc"]), trip]
+        found = find_pads(board, read)
+        motions = find_motions(board, found)
+        cert.checks += [_check_counts(documents, read), _check_pins(board, read, motions), _check_texts(board, documents, read), _check_drc(documents, read["drc"]), trip]
         progress("逐层比对")
         files = eda.unpack(read["gerber"], exported or temp / "gerber")
         rebuilt = eda.unpack(read["rebuilt"]["gerber"], temp / "rebuilt") if read["rebuilt"] else None
-        _compare_files(cert, files, rebuilt, sources)
+        _compare_files(cert, files, rebuilt, sources, motions, moved_pads(board, found, motions))
         cert.exported = exported
+        if kind != "fab" and (exported or (project.parent / "gerber").is_dir()):
+            cert.reference_note += "。与工程放在一起的 gerber 文件夹是这份工程自己导出的，不能当参照"
     order = ["format", "counts", "netlist", "connectivity", "copper", "openings", "drills", "outline", "silk", "planes", "texts", "drc", "round_trip"]
     cert.checks.sort(key=lambda c: order.index(c.key))
     return cert
 
 
-def _compare_files(cert: Certificate, exported: Path, rebuilt: Path | None, fab_sources) -> None:
+def _compare_files(cert: Certificate, exported: Path, rebuilt: Path | None, fab_sources, motions: dict[int, Motion], places: dict[int, tuple[float, float]]) -> None:
     """客户端导出的制造文件与参照比对。"""
     board, against_fab = cert.board, cert.reference == "fab"
     against = "原厂文件" if against_fab else " PcbDoc "
@@ -403,7 +492,7 @@ def _compare_files(cert: Certificate, exported: Path, rebuilt: Path | None, fab_
         texts = source.texts(info.altium) if info.kind in ("copper", "silk") else None
         clip = source.silk_clip(info.altium, client[{33: 37, 34: 38}[info.altium]]) if info.kind == "silk" else None
         result = compare_layer(info, reference[info.altium], client[info.altium], texts, clip)
-        explain(result, source, info.altium in theirs)
+        explain(result, source, info.altium in theirs, motions)
         cert.layers.append(result)
     if borrowed:
         cert.reference_note += f"；原厂文件里没有{'、'.join(borrowed)}，这几层改用 PcbDoc 的读取结果"
@@ -416,7 +505,7 @@ def _compare_files(cert: Certificate, exported: Path, rebuilt: Path | None, fab_
     cert.checks.append(_check_outline(cert, exported, offset))
     cert.checks.append(_summary("silk", "丝印图形", [r for r in cert.layers if r.info.kind == "silk"], against))
     ids = [l.id for l in board.layers]
-    cert.connectivity = compare_connectivity(board, connect(board, {k: reference[k] for k in ids}, holes), connect(board, {k: client[k] for k in ids}, client_holes))
+    cert.connectivity = compare_connectivity(board, connect(board, {k: reference[k] for k in ids}, holes), connect(board, {k: client[k] for k in ids}, client_holes, places))
     cert.checks.append(_check_connectivity(board, cert.connectivity, against))
     if rebuilt is not None:
         cert.checks.append(_check_rebuilt(cert, gerber_files(rebuilt, board), offset, reference, holes))

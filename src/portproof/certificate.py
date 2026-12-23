@@ -17,6 +17,7 @@ from .verify import VERDICTS, Certificate
 STATUS = {"pass": "通过", "fail": "没通过", "skip": "没有做"}
 CAUSES = {
     "conversion": "PcbDoc 里不是这样，是转换或客户端造成的",
+    "moved": "器件挪了位置造成的",
     "source": "与 PcbDoc 的读取结果一致，但与原厂文件不同：可能是读取有误，也可能是原厂文件与 PcbDoc 本身不同",
 }
 SIDES = {"missing": "少了", "extra": "多了"}
@@ -48,6 +49,11 @@ def one_line(text: str, limit: int = 300) -> str:
 OUTDATED = "工程在出证书以后被改动过。下面的结论说的是改动之前的工程，要知道现在的情况，请重新核对。"
 
 
+def causes_of(data: dict) -> dict[str, str]:
+    """差异的原因怎么说。工程改动过时，分不清是改的还是转换错的。"""
+    return CAUSES | ({"conversion": "PcbDoc 里不是这样，是改动过的地方，或者转换造成的"} if data["project"].get("changed") else {})
+
+
 def advice(data: dict) -> list[str]:
     """接下来该做什么。命令行里给人看，AI 助手也照这个转告用户。"""
     verdict, recheck = data["verdict"], "手上有这块板的 Gerber 和钻孔文件时，拿来再核对一次"
@@ -57,7 +63,7 @@ def advice(data: dict) -> list[str]:
             lines.append(f"没有原厂制造文件，结论的依据是 PcbDoc 的读取结果。{recheck}，更稳妥。")
         return lines
     if verdict == "REVIEW":
-        return ["请逐条确认没有迁移或按推测处理的对象，确认之前不要拿去制板。", f"{recheck}，就能得出明确的结论。"]
+        return ["请逐个确认没有迁移或按推测处理的对象，确认之前不要拿去制板。列出了名称和坐标的，在嘉立创EDA 里找到它，与 Altium 里的原设计对照。", f"{recheck}，就能得出明确的结论。"]
     if verdict == "INCOMPLETE":
         return ["工程已经转换好，但没有核对过，不能当作没问题。",
                 f"先解决上面“没有做”的原因，再运行一次。电脑上没有嘉立创EDA 专业版的，到 {DOWNLOAD} 下载 4.1.70 及以上版本。"]
@@ -81,21 +87,24 @@ def to_text(data: dict, project: str | None = None, page: str | None = None, out
     reference = data["reference"]
     lines = ([f"注意：{OUTDATED}", ""] if outdated else []) + [f"结论：{VERDICTS[data['verdict']]}（{data['verdict']}）", one_line(data["conclusion"]), "",
              f"源文件：{one_line(data['source']['file'])}（{one_line(data['source']['format'])}）", f"工程：{project or one_line(data['project']['name'])}"]
-    causes = CAUSES | ({"conversion": "PcbDoc 里不是这样，是改动过的地方，或者转换造成的"} if data["project"].get("changed") else {})
+    causes = causes_of(data)
     lines += ([f"证书：{page}"] if page else []) + [f"参照：{one_line(reference['note'])}", f"客户端：{data['client']['version'] or '没有用到'}", "", "核对项目："]
     for c in data["checks"]:
         lines.append(f"  [{STATUS[c['status']]}] {c['title']}：{one_line(c['summary'], 500)}")
         lines += ["      · 原文见证书"] if c["key"] == "texts" and c["examples"] else [f"      · {one_line(e, 160)}" for e in c["examples"][:5]]
     if data["differences"]:
         lines += ["", f"差异 {len(data['differences'])} 处（坐标与 Altium、嘉立创EDA 界面上显示的相同，单位 mm）："]
-        for d in largest(data):
+        listed = largest(data)
+        for d in listed:
             lines.append(f"  {one_line(d['title'], 60)}：({d['at_mm'][0]}, {d['at_mm'][1]}) {SIDES[d['side']]} {d['area_mm2']} mm²" + (f"，在{sources_text(d)}" if d["source"] else "") + f"。{causes[d['cause']]}")
-        if len(data["differences"]) > MAX_LISTED:
-            lines.append(f"  其余 {len(data['differences']) - MAX_LISTED} 处见 certificate.json")
+        if len(data["differences"]) > len(listed):
+            lines.append(f"  其余 {len(data['differences']) - len(listed)} 处见 certificate.json" + ("，也都是器件挪了位置造成的" if _moved_only(data, listed) else ""))
     for effect, title in ((LOST, EFFECTS[LOST]), (ASSUMED, EFFECTS[ASSUMED]), (PENDING, "没有迁移，不影响制造，但继续改板之前要知道")):
         items = [n for n in data["exceptions"] if n["effect"] == effect]
         if items:
-            lines += ["", f"{title}："] + [f"  {one_line(n['note'])}：{n['count']}" for n in items]
+            lines += ["", f"{title}："]
+            for n in items:
+                lines += [f"  {one_line(n['note'])}：{n['count']}"] + ([f"      {'、'.join(where(n))}{more(n)}"] if n.get("objects") else [])
     lines += ["", "接下来："] + [f"  {line}" for line in advice(data)]
     return "\n".join(lines)
 
@@ -123,7 +132,23 @@ MAX_LISTED = 20  # 摘要里最多列这么多处差异
 
 
 def largest(data: dict) -> list[dict]:
-    return sorted(data["differences"], key=lambda d: -d["area_mm2"])[:MAX_LISTED]
+    """摘要里列出的差异，从大到小。器件挪了位置造成的，结论里已经说了是谁，只举几处；其余的才要逐处看。"""
+    ordered = sorted(data["differences"], key=lambda d: -d["area_mm2"])
+    others, moved = ([d for d in ordered if (d["cause"] == "moved") == wanted] for wanted in (False, True))
+    return others[:MAX_LISTED] + moved[:4]
+
+
+def _moved_only(data: dict, listed: list[dict]) -> bool:
+    return all(d["cause"] == "moved" for d in data["differences"] if d not in listed)
+
+
+def where(note: dict, limit: int = MAX_LISTED) -> list[str]:
+    """一条说明讲的是哪些图元，带坐标，用户照着能找到。"""
+    return [one_line(o["label"], 60) + (f" ({o['at_mm'][0]}, {o['at_mm'][1]})" if o["at_mm"] else "") for o in note.get("objects", [])[:limit]]
+
+
+def more(note: dict, limit: int = MAX_LISTED) -> str:
+    return " 等，其余见证书" if len(note.get("objects", [])) > limit else ""
 
 
 def sources_text(d: dict) -> str:
@@ -202,7 +227,7 @@ def _difference_rows(cert: Certificate, data: dict) -> str:
         body = canvas.path(result.client.intersection(frame), result.info.kind) + canvas.path(d.shape, d.side)
         rows.append(f'<tr><td class="crop">{canvas.svg(body, entry["title"])}<small>{2 * half:.1f} mm 见方</small></td><td><strong>{escape(entry["title"])}</strong><br>'
                     f'({entry["at_mm"][0]}, {entry["at_mm"][1]}) {SIDES[d.side]} {entry["area_mm2"]} mm²'
-                    + (f'<br>源图元：{escape(sources_text(entry))}' if entry["source"] else "") + f'<br><span class="muted">{CAUSES[d.cause]}</span></td></tr>')
+                    + (f'<br>源图元：{escape(sources_text(entry))}' if entry["source"] else "") + f'<br><span class="muted">{causes_of(data)[d.cause]}</span></td></tr>')
     more = f'<p class="muted">共 {len(items)} 处，这里画出最大的 {MAX_CROPS} 处，全部在 certificate.json 里。</p>' if len(items) > MAX_CROPS else ""
     return f'<table class="differences">{"".join(rows)}</table>{more}'
 
@@ -259,7 +284,7 @@ def to_html(cert: Certificate) -> str:
         for effect in (LOST, ASSUMED, PENDING, CHANGED):
             items = [n for n in data["exceptions"] if n["effect"] == effect]
             if items:
-                listed = "".join(f'<li>{escape(n["note"])}：{n["count"]}</li>' for n in items)
+                listed = "".join(f'<li>{escape(n["note"])}：{n["count"]}' + (f'<br><span class="muted">{escape("、".join(where(n, len(n["objects"]))))}</span>' if n.get("objects") else "") + "</li>" for n in items)
                 parts.append(f'<details{" open" if effect in (LOST, ASSUMED) else ""}><summary>{EFFECTS[effect]}（{len(items)} 类）</summary><ul class="plain">{listed}</ul></details>')
     parts.append(f'<h2>证书不包括什么</h2><ul class="plain">{"".join(f"<li>{escape(t)}</li>" for t in NOT_COVERED)}</ul>')
     parts.append("<h2>核对这份证书</h2><p>证书说的是下面这两份文件，改动过就不再适用。</p><dl>"

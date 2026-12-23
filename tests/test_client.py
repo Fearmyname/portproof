@@ -40,12 +40,19 @@ elif command == "open":
 elif command == "session list":
     value = now["sessions"]
 elif command == "session close":
-    now["sessions"] = [s for s in now["sessions"] if s["sessionId"] != args[args.index("--session") + 1]]
+    for s in now["sessions"]:  # 关掉的窗口还留在清单里，真的客户端也是这样
+        if s["sessionId"] == args[args.index("--session") + 1]:
+            s["status"] = "closed"
     value = {{"status": "closed"}}
 elif command == "stop":
-    now["running"], value = False, "stopping"
+    now["running"], now["sessions"], value = False, [], "stopping"
 elif command == "format":
     value = {{"summary": {{"error": 0, "warning": 0}}}}
+elif command == "invoke" and now.get("crashes"):
+    now["crashes"] -= 1
+    state.write_text(json.dumps(now))
+    print(json.dumps({{"ok": False, "error": {{"code": "SESSION_DEAD", "message": "session render is gone: render-process-gone: crashed"}}}}))
+    raise SystemExit
 elif command == "invoke":
     fcntl.flock(lock, fcntl.LOCK_UN)
     time.sleep(30)
@@ -66,7 +73,9 @@ class Program:
 
     @property
     def state(self):
-        return json.loads((self.folder / "state.json").read_text())
+        """关掉的窗口不算。"""
+        now = json.loads((self.folder / "state.json").read_text())
+        return now | {"sessions": [s for s in now["sessions"] if s["status"] == "alive"]}
 
     @property
     def calls(self):
@@ -87,6 +96,58 @@ def test_a_running_client_is_left_as_it_was(tmp_path):
         pass
     assert program.state == {"running": True, "count": 10, "sessions": [users]}
     assert [str(p) for p in eda.open_projects(program.path)] == ["/用户的/工程.eprj3"]
+
+
+def test_the_last_of_two_stops_it(tmp_path):
+    """两个助手同时在用：先来的启动了客户端，它先走也不能关，由后走的关。"""
+    program = Program(tmp_path)
+    with eda.Client(program.path):
+        second = eda.Client(program.path).__enter__()
+    assert program.state["running"] and [s["sessionId"] for s in program.state["sessions"]] == [second._window]
+    second.__exit__()
+    assert not program.state["running"]
+
+
+def test_nobody_joins_a_client_that_is_being_stopped(tmp_path, monkeypatch):
+    """一个正要关掉客户端，另一个这时来了：要等它关完再启动，不能接上一个马上就没有的。"""
+    program, leaving = Program(tmp_path), threading.Event()
+    first = eda.Client(program.path).__enter__()
+
+    def sessions(found=eda.Client.sessions):
+        listed = found(first)
+        leaving.set()
+        time.sleep(1.5)
+        return listed
+
+    monkeypatch.setattr(first, "sessions", sessions)
+    thread = threading.Thread(target=first.__exit__)
+    thread.start()
+    leaving.wait(10)
+    with eda.Client(program.path) as second:
+        thread.join()
+        assert program.state["running"] and [s["sessionId"] for s in program.state["sessions"]] == [second._window]
+    assert not program.state["running"]
+
+
+def test_a_hidden_client_of_another_tool_is_left_running(tmp_path):
+    program = Program(tmp_path, running=True, sessions=[{"sessionId": "1", "status": "closed", "path": "", "headless": True, "origin": "cli"}])
+    with eda.Client(program.path):
+        pass
+    assert program.state["running"] and "open" not in [c["command"] for c in program.calls]
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["", "另一个助手也在用"])
+def test_a_client_given_to_the_user_is_theirs(tmp_path, shared):
+    program = Program(tmp_path)
+    with eda.Client(program.path) as client:
+        other = eda.Client(program.path).__enter__() if shared else None
+        client.show(tmp_path / "工程.eprj3")
+    client.call("session", "close", "--session", program.state["sessions"][-1]["sessionId"])  # 用户关掉了工程，客户端还开着
+    if other:
+        other.__exit__()
+    with eda.Client(program.path):
+        pass
+    assert program.state["running"] and program.state["sessions"] == []
 
 
 def test_asking_for_open_projects_starts_nothing(tmp_path):
@@ -136,11 +197,12 @@ def test_cancelling_interrupts_the_work_and_closes_the_window(tmp_path):
     assert not program.state["running"]
 
 
-@pytest.mark.parametrize("running", [False, True], ids=["客户端没开", "用户开着客户端"])
+@pytest.mark.parametrize("running", [None, "用户", "另一个助手"], ids=["客户端没开", "用户开着客户端", "另一个助手在用"])
 def test_a_killed_service_still_leaves_everything_as_it_was(tmp_path, running):
     """助手退出时只给半秒：中断信号，0.1 秒后终止信号，0.4 秒后强行结束。隐藏窗口由另一个进程去关。"""
     users = {"sessionId": "1", "status": "alive", "path": "/用户的/工程.eprj3", "headless": False, "origin": "user"}
-    program = Program(tmp_path, running=running, sessions=[users] if running else [])
+    program = Program(tmp_path, running=running == "用户", sessions=[users] if running == "用户" else [])
+    other = eda.Client(program.path).__enter__() if running == "另一个助手" else None
     before = program.state
     (tmp_path / "板.PcbDoc").write_bytes(build_cfb(sample_pcbdoc()))
     environment = {**os.environ, "PYTHONPATH": str(Path(eda.__file__).parents[1])}
@@ -150,7 +212,7 @@ def test_a_killed_service_still_leaves_everything_as_it_was(tmp_path, running):
     service.stdin.write(json.dumps(call).encode() + b"\n")
     service.stdin.flush()
     deadline = time.monotonic() + 30
-    while sum(s["headless"] for s in program.state["sessions"]) < (2 if running else 3):  # 等两份副本都在隐藏窗口里打开
+    while sum("portproof-" in s["path"] for s in program.state["sessions"]) < 2:  # 等两份副本都在隐藏窗口里打开
         assert time.monotonic() < deadline and service.poll() is None
         time.sleep(0.05)
     service.send_signal(signal.SIGINT)
@@ -164,6 +226,25 @@ def test_a_killed_service_still_leaves_everything_as_it_was(tmp_path, running):
         assert time.monotonic() < deadline, program.state
         time.sleep(0.1)
     assert err == b"" and not (tmp_path / "板-portproof").exists()  # 没有核对完的结果，不出现在用户的文件夹里
+    if other:
+        other.__exit__()
+        assert not program.state["running"]
+
+
+def test_a_service_killed_while_starting_the_client_is_cleaned_up(tmp_path):
+    """窗口已经打开，编号还没拿到就被结束了：什么都没来得及记下。"""
+    program = Program(tmp_path, running=True, sessions=[{"sessionId": "11", "status": "alive", "path": "", "headless": True, "origin": "cli"}])
+    eda.clean_up({"process": 1, "clients": [{"executable": str(program.path), "window": None, "known": [], "before": [], "keep": False}]}, patience=0.5)
+    assert not program.state["running"]
+
+
+def test_a_crashed_window_is_told_apart_from_other_errors(tmp_path):
+    program = Program(tmp_path)
+    with eda.Client(program.path) as client:
+        (tmp_path / "state.json").write_text(json.dumps(json.loads((tmp_path / "state.json").read_text()) | {"crashes": 1}))
+        with pytest.raises(eda.WindowGone, match="SESSION_DEAD"):
+            client.run(tmp_path / "工程.eprj3", "return 1")
+    assert not program.state["running"]
 
 
 def test_only_our_own_stuck_process_is_ended(tmp_path, monkeypatch):

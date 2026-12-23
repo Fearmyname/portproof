@@ -234,7 +234,7 @@ def render_conversion(report: dict, full: bool = False) -> str:
     lines = [
         row("工程", display(Path(report["project"]), full)),
         row("文件", display(Path(report["pcb"]), full)),
-        row("模板", display(Path(report["template"])) if report["template"] else "内置最小模板（只有层和画布）；建议用客户端新建空工程的 PCB 文件作模板"),
+        *([row("模板", display(Path(report["template"])))] if report["template"] else []),
         row("文档", f"封装 {docs['footprints']}、器件 {docs['devices']}、PCB 1"),
         row("记录", records),
     ]

@@ -27,6 +27,7 @@ class PlaneError(RuntimeError):
     """内电层没法处理，例如没有安装 shapely。"""
 
 
+NESTED_MARGIN = round(0.4 * UNITS_PER_MIL)  # 约 10 µm，见 _without_nested()
 SEGMENTS = 16  # 合并相互重叠的图案时，四分之一圆用几段折线：0.7 mm 的圆，弦与弧最多差 0.5 µm
 
 
@@ -111,7 +112,7 @@ def zones(board: Board, layer: int, notes: Notes | None = None) -> list[tuple[in
 
     found = [(p.net, Polygon(flatten(p.outline)).buffer(0)) for p in board.polygons if p.layer == layer and encloses(p.outline)]
     if found:
-        return found
+        return _without_nested(found)
     info = next((l for l in board.layers if l.id == layer), None)
     net = next((n.index for n in board.nets if info and n.name == info.plane_net), None)
     if net is None or not encloses(board.outline):
@@ -121,6 +122,20 @@ def zones(board: Board, layer: int, notes: Notes | None = None) -> list[tuple[in
     if notes is not None:
         notes.add(ASSUMED, "内电层没有存分区，按整层一个网络、从板边内缩处理（没有样本核对过）", at=[("layers", layer)])
     return [(net, Polygon(flatten(board.outline)).buffer(-info.pullback, join_style="mitre"))]
+
+
+def _without_nested(areas: list[tuple[int | None, object]]) -> list[tuple[int | None, object]]:
+    """小分区可以整个套在大分区里，大分区存的外框不会挖掉它。这里挖掉，否则那一块会同时属于两个网络。
+
+    多挖 10 µm：分区的外框比分割线的边缩进去约 2 µm，只挖外框的话，贴着小分区会剩一圈细丝，网络还是大分区的。
+    """
+    out = []
+    for k, (net, area) in enumerate(areas):
+        inside = [other for j, (_, other) in enumerate(areas) if j != k and (other.area, j) < (area.area, k) and other.intersects(area)]
+        for other in inside:
+            area = area.difference(other.buffer(NESTED_MARGIN, join_style="mitre"))
+        out.append((net, area))
+    return out
 
 
 def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[PlaneHole]:
@@ -144,9 +159,9 @@ def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[Pl
             slot, angle = obj.slot_length - obj.hole, (obj.rotation + obj.slot_rotation) % 180
         elif kind == "pad" and obj.hole_shape == "square":
             notes.add(ASSUMED, "方孔在内电层上按圆孔处理（没有样本核对过）", at=here)
-        centre = Point(obj.x, obj.y)
+        body = Point(obj.x, obj.y).buffer(obj.hole / 2)  # 压着分区边界的孔也算在里面，孔心不必在界内
         place = (kind, obj.index, obj.x, obj.y, obj.hole, slot, angle)
-        if obj.net is not None and any(net == obj.net and zone.contains(centre) for net, zone in regions):
+        if obj.net is not None and any(net == obj.net and zone.intersects(body) for net, zone in regions):
             rule = first_match(connect, item, notes)
             if rule is None:
                 notes.add(ASSUMED, "没有适用的内电层连接规则的孔，按直接连接处理", at=here)
@@ -237,11 +252,13 @@ def solve_plane(board: Board, layer: int, notes: Notes | None = None) -> Plane:
     from shapely.ops import unary_union
     from shapely.strtree import STRtree
 
+    from .fonts import drawn_shape
     from .shapes import copper_shape
 
     # 内电层是负片，画在上面的线、填充、区域都表示去掉铜。分割线已经让出了位置，减不减都一样；边框线在分区以外
     drawn = [copper_shape(kind, o, segments=SEGMENTS) for kind in ("tracks", "arcs", "fills", "regions") for o in getattr(board, kind)
              if o.layer == layer and not o.keepout and not getattr(o, "plane_border", False)]
+    drawn += [drawn_shape(board, t) for t in board.texts if t.layer == layer]
     voids = unary_union([s for s in drawn if s is not None and any(area.intersection(s).area > UNITS_PER_MIL ** 2 for _, area in areas)])
     if not voids.is_empty:
         areas = [(net, area.difference(voids)) for net, area in areas]

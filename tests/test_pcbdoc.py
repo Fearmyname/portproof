@@ -17,13 +17,14 @@ from synthetic import (
     region_record,
     sample_pcbdoc,
     storage,
+    text_record,
     u32,
 )
 
 from portproof.cases import check_expectations
 from portproof.cfb import CompoundFile
 from portproof.ir import flatten, layer_from_v7, mm, polygon_area
-from portproof.pcbdoc import PcbDocError, Props, detect_codepage, read_compound
+from portproof.pcbdoc import PcbDocError, Props, detect_codepage, read_compound, split_wide_strings
 
 
 def read(streams: dict[str, bytes], **kwargs):
@@ -99,9 +100,9 @@ def test_pad_shapes_from_sub6():
                    sub6=pad_sub6(hole_shape=2, slot_length=60 * MIL, slot_rotation=90.0)),
     ]
     rounded, round_pad, slot = read(sample_pcbdoc(**storage("Pads6", pads))).pads
-    assert (rounded.shape_top, rounded.shape_bottom, rounded.corner_radius) == ("rounded_rect", "rounded_rect", (50, 50))
+    assert (rounded.shape_top, rounded.shape_bottom, rounded.corner_radius) == ("rounded_rect", "rounded_rect", (50, 50, 50))
     assert rounded.on_side(1) == ("rounded_rect", (40 * MIL, 20 * MIL), 5 * MIL)  # 50% × 短边的一半
-    assert (round_pad.shape_top, round_pad.corner_radius, round_pad.hole_shape) == ("round", (0, 0), "")
+    assert (round_pad.shape_top, round_pad.corner_radius, round_pad.hole_shape) == ("round", (0, 0, 0), "")
     assert (slot.hole_shape, slot.slot_length, slot.slot_rotation) == ("slot", 60 * MIL, 90.0)
 
 
@@ -309,3 +310,74 @@ def test_detect_codepage():
     assert detect_codepage([("排针", "排针".encode("gbk"))]) == ("gbk", 1)
     assert detect_codepage([("±1%", b"\xb11%")]) == ("cp1252", 1)
     assert detect_codepage([("10kΩ", b"10kO"), ("R1", b"R1")]) == (None, 0)  # 没有含非 ASCII 字节的样本
+
+
+# ---- 盲测的板子上才出现的写法 ----
+
+
+def test_empty_texts_take_no_room():
+    """空文本的字节数写着 2，后面却没有数据。原来当成有数据，20 块板里有 8 块因此读不了。"""
+    data = struct.pack("<II", 0, 2) + struct.pack("<II", 1, 6) + "AB\0".encode("utf-16-le") + struct.pack("<II", 2, 2)
+    assert split_wide_strings(data) == [(0, ""), (1, "AB"), (2, "")]
+
+
+def test_copper_off_the_hole_and_removed_rings():
+    pads = [pad_record("1", net=0, component=0, x=100 * MIL, y=100 * MIL, hole=20 * MIL, layer=74, rotation=90.0, sub6=pad_sub6(offset=(30 * MIL, 10 * MIL), hidden=(2, 5))),
+            pad_record("2", net=0, component=0, x=0, y=0, sub6=pad_sub6())]
+    board = read(sample_pcbdoc(**storage("Pads6", pads), **storage("Vias6", [via_record(net=0, x=0, y=0, diameter=24 * MIL, hole=12 * MIL, hidden=(3,))])))
+    shifted, plain = board.pads
+    assert [shifted.centre(side) for side in (1, 2, 32)] == [(90 * MIL, 130 * MIL)] * 3  # 偏移随焊盘转
+    assert shifted.hidden == {2, 5} and board.vias[0].hidden == {3}
+    assert (plain.offsets, plain.hidden, plain.centre(1)) == ((), frozenset(), (0, 0))
+
+
+def test_pads_on_other_layers_are_drawings():
+    board = read(sample_pcbdoc(**storage("Pads6", [pad_record("1", net=0, component=0, x=0, y=0), pad_record("2", net=1, component=0, x=0, y=0, hole=20 * MIL, layer=33),
+                                                   pad_record("3", net=1, component=0, x=0, y=0, layer=2)])))
+    assert [(p.graphic, p.buried, p.hole) for p in board.pads] == [(False, False, 0), (True, False, 0), (False, True, 0)]  # 只有贯穿各层的才钻孔
+    assert list(board.pad_netlist()) == [("R1", "1"), ("R1", "3")]
+
+
+def test_slot_shorter_than_its_width_lies_across():
+    slot = pad_record("1", net=0, component=0, x=0, y=0, hole=60 * MIL, layer=74, sub6=pad_sub6(hole_shape=2, slot_length=20 * MIL))
+    pad = read(sample_pcbdoc(**storage("Pads6", [slot]))).pads[0]
+    assert (pad.hole, pad.slot_length, pad.slot_rotation) == (20 * MIL, 60 * MIL, 90.0)
+
+
+def test_custom_pad_shape_points_back_to_its_region():
+    square = [(0, 0), (100 * MIL, 0), (100 * MIL, 50 * MIL), (0, 50 * MIL)]
+    regions = [region_record(square), region_record(square, pad=1)]
+    board = read(sample_pcbdoc(**storage("ShapeBasedRegions6", regions), **storage("Regions6", regions)))
+    assert [r.pad for r in board.regions] == [None, 1] and board.pads[1].custom == ((1, 1),) and board.pads[0].custom == ()
+
+
+def test_font_and_frame_of_a_text():
+    records = [text_record(b"A", wide_index=0, font=1, family="微软雅黑", bold=True, inverted=True, margin=5 * MIL, framed=True, justification=4, box=(400 * MIL, 100 * MIL)),
+               text_record(b"B", wide_index=1)]
+    label, plain = read(sample_pcbdoc(**storage("Texts6", records), **{"WideStrings6/Header": u32(2), "WideStrings6/Data": wide_strings([(0, "A"), (1, "B")])})).texts
+    assert (label.font, label.bold, label.italic, label.inverted, label.margin, label.framed, label.justification, label.box) == (
+        "微软雅黑", True, False, True, 5 * MIL, True, 4, (400 * MIL, 100 * MIL))
+    assert (plain.font, plain.inverted, plain.framed, plain.justification) == ("", False, False, 3)
+
+
+def test_linear_dimension_is_drawn():
+    """文件里只有参数，线和数值是 Altium 输出时才画的。画法是对着盲测 B5 的原厂丝印推出来的。"""
+    values = {"DIMENSIONKIND": "1", "REFERENCES_COUNT": "2", "ANGLE": "0", "LAYER": "TOPOVERLAY", "REFERENCE0POINTX": "100mil", "REFERENCE0POINTY": "100mil",
+              "REFERENCE1POINTX": "1100mil", "REFERENCE1POINTY": "100mil", "X1": "600mil", "Y1": "300mil", "LX": "95mil", "LY": "105mil", "HX": "1105mil", "HY": "310mil",
+              "LINEWIDTH": "10mil", "EXTENSIONLINEWIDTH": "10mil", "ARROWLINEWIDTH": "10mil", "EXTENSIONPICKGAP": "10mil", "ARROWSIZE": "60mil",
+              "TEXT1X": "500mil", "TEXT1Y": "280mil", "TEXTGAP": "10mil", "TEXTLINEWIDTH": "10mil", "TEXTHEIGHT": "60mil", "TEXTPRECISION": "2",
+              "TEXTDIMENSIONUNIT": "Millimeters", "TEXTFORMAT": "10mil"}
+    board = read(sample_pcbdoc(**storage("Dimensions6", [prop_record(values, prefix=b"\x01\x00"), prop_record({**values, "DIMENSIONKIND": "3"}, prefix=b"\x03\x00")])))
+    lines = {tuple(v // MIL for v in (t.x1, t.y1, t.x2, t.y2)) for t in board.tracks if t.dimension}
+    assert lines == {(100, 300, 480, 300), (680, 300, 1100, 300), (100, 110, 100, 310), (1100, 110, 1100, 310),
+                     (100, 300, 160, 320), (100, 300, 160, 280), (1100, 300, 1040, 320), (1100, 300, 1040, 280)}
+    assert [t.text for t in board.texts if t.source == "dimension"] == ["25.40mm"]
+    assert len(board.lost_dimensions) == 1  # 别的种类还不会画，要说明
+
+
+def test_via_sizes_per_layer():
+    sizes = (60 * MIL, *[24 * MIL] * 30, 40 * MIL)
+    vias = [via_record(net=0, x=0, y=0, diameter=60 * MIL, hole=12 * MIL, stack=sizes), via_record(net=0, x=0, y=0, diameter=60 * MIL, hole=12 * MIL)]
+    uneven, plain = read(sample_pcbdoc(**storage("Vias6", vias))).vias
+    assert uneven.stack == sizes and [uneven.on_layer(k) // MIL for k in (1, 2, 32)] == [60, 24, 40]
+    assert plain.stack == () and plain.on_layer(32) == 60 * MIL

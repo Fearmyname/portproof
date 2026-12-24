@@ -166,6 +166,8 @@ def _certificate_reply(data: dict, folder: Path, *, opened: bool = False, outdat
         "differences_total": len(data["differences"]),
         "differences": [{"layer": clean(d["title"], 60), "x_mm": d["at_mm"][0], "y_mm": d["at_mm"][1], "area_mm2": d["area_mm2"], "side": certificate.SIDES[d["side"]],
                          "source": certificate.sources_text(d), "cause": certificate.causes_of(data)[d["cause"]]} for d in certificate.largest(data)],
+        "fab_gaps_total": certificate.gaps_of(data)[0],
+        "fab_gaps": certificate.gaps_of(data)[1][:certificate.MAX_LISTED],
         "not_migrated": _not_migrated(data["exceptions"]),
         "next_steps": certificate.advice(data),
     })
@@ -243,6 +245,8 @@ _CERTIFICATE = {
         "differences": {"type": "array", "description": f"面积最大的 {certificate.MAX_LISTED} 处，坐标与 Altium、嘉立创EDA 界面上显示的相同", "items": {
             "type": "object", "properties": {"layer": _TEXT, "x_mm": {"type": "number"}, "y_mm": {"type": "number"}, "area_mm2": {"type": "number"}, "side": _TEXT, "source": _TEXT, "cause": _TEXT},
             "required": ["layer", "x_mm", "y_mm", "area_mm2", "side", "source", "cause"]}},
+        "fab_gaps_total": {"type": "integer"},
+        "fab_gaps": {"type": "array", "items": _TEXT, "description": "原厂文件与 PcbDoc 本来就不同的地方，与转换无关，工程跟的是 PcbDoc，要用户确认"},
         "not_migrated": _NOT_MIGRATED,
         "next_steps": {"type": "array", "items": _TEXT},
     },

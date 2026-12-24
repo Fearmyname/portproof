@@ -11,7 +11,7 @@ from urllib.request import url2pathname
 from .excellon import ExcellonError
 from .gerber import GerberError
 from .ir import Board
-from .precheck import PrecheckError, load_sources, precheck
+from .precheck import FabSet, PrecheckError, load_sources, precheck
 from .project import is_result
 
 _GERBER_NAME = re.compile(r"\.(gtl|gbl|gbr|ger)$", re.IGNORECASE)
@@ -105,11 +105,13 @@ def locate(target: str | Path) -> Path:
 # ---- 原厂制造文件 ----
 
 
-def find_fab(pcbdoc: Path, board: Board) -> tuple[Path | None, dict[Path, str]]:
+def find_fab(pcbdoc: Path, board: Board) -> tuple[FabSet | None, dict[Path, str]]:
     """在 PcbDoc 附近找原厂制造文件：同一目录往里 3 层，再看上一级里名字像制造输出的文件夹。
 
-    返回 (与 PcbDoc 对得上的一套, 看过但没有采用的和原因)。
+    返回 (与 PcbDoc 对得上的一套, 看过但没有采用的和原因)。完全对得上的优先；都没有时，只有零星几处不同的也行。
     """
+    from .artwork import Source
+
     budget, found = [_MAX_FILES], []
     near = list(walk(pcbdoc.parent, 3, budget))
     try:
@@ -127,20 +129,24 @@ def find_fab(pcbdoc: Path, board: Board) -> tuple[Path | None, dict[Path, str]]:
         if not any(o.is_relative_to(path) for o in others):  # 里层的文件夹已经说过，外层就不再重复
             others[path] = reason
 
+    source = None
     for path in found[:_MAX_CANDIDATES]:
+        if best and all(best[0][:2]) and best[1].path.is_relative_to(path):
+            continue  # 里层的已经完全对得上，也有钻孔文件，外层不用再算一遍
         try:
-            sources = load_sources(path)
+            sources = load_sources(path, pcbdoc.stem)
             if sources.top is None or sources.bottom is None:
                 continue
             if sources.from_easyeda:
                 refuse(path, "是嘉立创EDA 导出的，不是原厂文件")
                 continue
-            report = precheck(board, sources)
+            source = source or Source(board)
+            report = precheck(board, sources, source)
         except (PrecheckError, GerberError, ExcellonError, OSError):
             continue
-        score = (bool(sources.drills), len(sources.masks))
-        if report.verdict != "pass":
+        score = (report.verdict == "pass", bool(sources.drills), len(sources.masks))
+        if report.verdict not in ("pass", "close"):
             refuse(path, "与 PcbDoc 对不上，可能是别的板子或别的版本")
         elif best is None or score > best[0]:
-            best = (score, path)
+            best = (score, FabSet(path, sources, report, source))
     return (best[1] if best else None), others

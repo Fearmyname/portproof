@@ -186,6 +186,72 @@
             ]
           },
           "description": "源一致性预检：原厂制造文件与 PcbDoc 是不是同一版本"
+        },
+        "gaps": {
+          "type": "object",
+          "description": "原厂制造文件与 PcbDoc 本来就不同的地方，与转换无关；工程跟的是 PcbDoc",
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "places": {
+              "type": "array",
+              "description": "最多 200 处",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "at_mm": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "number"
+                    },
+                    "description": "相对用户原点的坐标"
+                  },
+                  "area_mm2": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "side": {
+                    "type": "string",
+                    "enum": [
+                      "fab",
+                      "pcbdoc",
+                      "both"
+                    ],
+                    "description": "fab：只有原厂文件里有；pcbdoc：只有 PcbDoc 里有"
+                  },
+                  "near": {
+                    "type": "string",
+                    "description": "附近的源图元"
+                  },
+                  "part": {
+                    "type": "string",
+                    "description": "在哪个器件上，不在器件上的为空"
+                  }
+                },
+                "required": [
+                  "title",
+                  "at_mm",
+                  "area_mm2",
+                  "side",
+                  "near",
+                  "part"
+                ]
+              }
+            }
+          },
+          "required": [
+            "count",
+            "places"
+          ]
         }
       },
       "required": [

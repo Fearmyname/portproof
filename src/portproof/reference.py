@@ -1,0 +1,123 @@
+"""原厂制造文件的图形：逐层还原，换到 PcbDoc 的坐标系，再与 PcbDoc 的读取结果相减。
+
+相减没有差别，就说明原厂文件与 PcbDoc 是同一版本，可以当参照。有差别时分三种情况：
+
+- Altium 的导出选项造成的，不算差别。目前认得两种：把某个机械层叠加到每一张图上（Mechanical Layers to Add to All
+  Plots）；不输出中间层上没有连接的焊环（没有勾 Include unconnected mid-layer pads）。
+- 只有零星几处：板子在导出 Gerber 以后改过一点。这几处改用 PcbDoc 的读取结果，其余照样以原厂文件为准，见 patched()。
+  其中小到不影响制造的（见 TRIFLE），多半是铺铜重灌时的舍入，不算差别，只提一句。
+- 到处都是：是别的版本，不能当参照。
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
+import numpy as np
+import shapely
+from shapely import STRtree
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
+
+from .artwork import Difference, LayerInfo, LayerResult, Source, compare_layer, copper_number, gerber_files, gerber_shape, grow, layer_list, resolution, subtract
+from .ir import BOTTOM_LAYER, TOP_LAYER, Board, default_layer_name, mm
+from .precheck import Sources
+from .shapes import copper_shape
+
+COVERED = 0.02  # mm：判断机械层是不是整个出现在一张图上时的余量
+AROUND = 0.05  # mm：改用 PcbDoc 的读取结果时，比有差别的地方往外多取这么多
+MECHANICAL = range(56, 73)  # Keep-Out 和 Mechanical 1–16
+TRIFLE = 0.001  # mm²：超出容差的部分比它还小，相当于 0.03 mm 见方，最细的走线也有它的两三倍宽
+
+
+@dataclass
+class FabLayer:
+    """原厂的一层。shape 已经去掉导出选项带来的差别。result 是它与 PcbDoc 读取结果相减的结果，missing 是原厂有、读取结果没有。"""
+
+    info: LayerInfo
+    file: str
+    shape: object
+    result: LayerResult
+    rings: int = 0  # 补回来的焊环个数
+    trifles: list[Difference] = field(default_factory=list)  # 小到可以忽略的差别，不在 result.differences 里
+
+
+@dataclass
+class FabArtwork:
+    layers: dict[int, FabLayer] = field(default_factory=dict)  # Altium 层编号 → 那一层
+    overlays: list[str] = field(default_factory=list)  # 叠加到每一张图上的机械层
+    slack: float = 0.0  # mm：原厂文件坐标的位数少，比较时要多放宽这么多
+    copper_layers: int = 0  # 原厂文件自己写明有几层铜，没有写的为 0
+
+    def differences(self, *kinds: str) -> list[tuple[FabLayer, Difference]]:
+        return [(layer, d) for layer in self.layers.values() if layer.info.kind in kinds for d in layer.result.differences]
+
+    def patched(self, layer: int, source: Source):
+        """当参照用的图形：与 PcbDoc 对不上的那几处，换成 PcbDoc 的读取结果。"""
+        found = self.layers[layer]
+        changed = found.result.differences + found.trifles
+        if not changed:
+            return found.shape
+        zone = unary_union([d.shape for d in changed]).buffer(found.info.tolerance + self.slack + AROUND)
+        return unary_union([subtract(found.shape, zone), source.artwork(layer).intersection(zone)])
+
+
+def _overlays(board: Board, raw: dict[int, object], planes: set[int]) -> dict[int, object]:
+    """整个出现在每一张图上的机械层：Altium 层编号 → 图形。内电层是负片，叠加上去表现为少了铜。"""
+    found = {}
+    if len(raw) < 3:
+        return found
+    for number in MECHANICAL:
+        shapes = [copper_shape(kind, o, mm(1)) for kind in ("tracks", "arcs", "fills", "regions") for o in getattr(board, kind) if o.layer == number]
+        shape = unary_union([s for s in shapes if s is not None])
+        if shape.is_empty:
+            continue
+        limit = shape.area / 1000
+        if all((shape.buffer(-COVERED).intersection(art).area if layer in planes else subtract(shape, grow(art, COVERED)).area) <= limit for layer, art in raw.items()):
+            found[number] = shape
+    return found
+
+
+def _with_rings(board: Board, source: Source, layer: int, shape) -> tuple[object, int]:
+    """把原厂文件省略的焊环补回来。只补碰不到别的网络的：碰得到就不是没用的焊环，要当差别报出来。"""
+    items = source.primitives(layer)
+    # 焊环靠里一点取一圈点，看有没有铜。贴着铜皮的焊环，边上会有一点重叠，所以不取边上的点
+    rings = [(p, core) for p in items if p.kind in ("pads", "vias") and getattr(board, p.kind)[p.index].hole > 0 and not (core := p.shape.buffer(-0.03)).is_empty]
+    if not rings:
+        return shape, 0
+    points = shapely.line_interpolate_point(np.array([core.exterior for _, core in rings])[:, None], np.linspace(0, 1, 24, endpoint=False)[None, :], normalized=True)
+    shapely.prepare(shape)
+    absent = shapely.contains_xy(shape, shapely.get_x(points), shapely.get_y(points)).mean(axis=1) < 0.5
+    tree = STRtree([p.shape for p in items])
+    add = [p.shape for (p, _), gone in zip(rings, absent) if gone and all(items[k].net == p.net for k in tree.query(p.shape, predicate="intersects"))]
+    return (unary_union([shape, *add]), len(add)) if add else (shape, 0)
+
+
+def read_fab(board: Board, sources: Sources, offset: tuple[int, int], source: Source) -> FabArtwork:
+    """sources 里每一层的图形，以及它与 PcbDoc 读取结果的差别。"""
+    files = gerber_files(sources, board)
+    infos = {info.altium: info for info in layer_list(board) if info.altium in files}
+    planes = {n for n, info in infos.items() if info.kind == "plane"}
+    pool = ThreadPoolExecutor(3)  # 图形运算不占着解释器，几层一起算能快不少
+    raw = dict(zip(infos, pool.map(lambda n: gerber_shape(*files[n], board, offset, infos[n].kind in ("copper", "plane")), infos)))
+    overlays = _overlays(board, raw, planes)
+    added = unary_union(list(overlays.values())).buffer(0.002) if overlays else Polygon()
+    art = FabArtwork(overlays=[default_layer_name(n) for n in overlays], slack=max((resolution(text) for _, text in files.values()), default=0.0),
+                     copper_layers=max((copper_number(text) for _, text in sources.gerbers), default=0))
+
+    def compare(n: int) -> FabLayer:
+        info, mine, shape, rings = infos[n], source.artwork(n), raw[n], 0
+        if overlays:
+            shape = unary_union([shape, added.intersection(mine)]) if n in planes else subtract(shape, subtract(added, mine))
+        if info.kind == "copper" and n not in (TOP_LAYER, BOTTOM_LAYER):
+            shape, rings = _with_rings(board, source, n, shape)
+        texts = unary_union([source.texts(n), *(source.texts(m) for m in overlays)])
+        result = compare_layer(info, shape, mine, texts, slack=art.slack)
+        trifles = [d for d in result.differences if d.area < TRIFLE]
+        result.differences = [d for d in result.differences if d.area >= TRIFLE]
+        return FabLayer(info, files[n][0], shape, result, rings, trifles)
+
+    with pool:
+        art.layers = dict(zip(infos, pool.map(compare, infos)))
+    return art

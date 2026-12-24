@@ -311,6 +311,20 @@ def text_size(t) -> tuple[float, float, float, float]:
     return f, s, bottom - (0.219 * f - 0.22 * s), start
 
 
+def text_anchor(t, size: float, stroke: float, rise: float, start: float) -> tuple[str, float, float]:
+    """文字在客户端里的 (对齐方式, 锚点沿书写方向的位置, 锚点往上的位置)，单位 mil，从 Altium 的锚点量起。
+
+    多数文字从锚点写起。放在固定大小的文字框里的，锚点是框的左下角，字按对齐方式摆在框里。客户端每行占的高度正好是字号，
+    大写字母的顶边在行顶下方 0.126 f − 0.13 s 处，中线比行的中线高 0.0465 f − 0.045 s（小试验量出来的）。
+    """
+    column, row = divmod(t.justification - 1, 3)
+    if not t.framed or t.justification == 3:
+        return "LEFT_BOTTOM", start, rise
+    width, height = (v / UNITS_PER_MIL for v in t.box)
+    up = (height + 0.126 * size - 0.13 * stroke, height / 2 - 0.0465 * size + 0.045 * stroke, rise)[row]
+    return f"{('LEFT', 'CENTER', 'RIGHT')[column]}_{('TOP', 'MIDDLE', 'BOTTOM')[row]}", width * column / 2 + (0.0 if column else start), up
+
+
 _EXPANSIONS = {"PAD": ("topSolderExpansion", "bottomSolderExpansion", "topPasteExpansion", "bottomPasteExpansion"),
                "VIA": ("topSolderExpansion", "bottomSolderExpansion")}
 

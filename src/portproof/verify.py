@@ -16,15 +16,18 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 from shapely.geometry import Point, Polygon
+from shapely.strtree import STRtree
 
 from . import __version__, client as eda, eprj3
 from .artwork import (OUTLINE_TOLERANCE, LayerResult, Motion, Source, board_contours, compare_layer, explain, gerber_contours, gerber_files, gerber_shape, joined,
                       layer_list, outline_shape, owner)
-from .connectivity import ConnectivityReport, compare_connectivity, connect, holes_from_board, holes_from_drills
-from .ir import UNITS_PER_MIL, Board, mm
+from .connectivity import ConnectivityReport, compare_connectivity, connect, holes_from_board, holes_from_drills, settled_holes, unique_holes
+from .fonts import drawn_shape
+from .ir import MULTI_LAYER, TOP_LAYER, Board, is_plane, mm
 from .notes import ASSUMED, LOST
-from .precheck import MASK_LAYERS, Check, PrecheckReport, _iter_files, load_sources, precheck
+from .precheck import Check, FabSet, PrecheckReport, _iter_files, align, load_sources, precheck
 from .project import VerifyError, project_digest, sha256
 
 SCHEMA = "portproof/certificate/1"
@@ -55,6 +58,7 @@ class Certificate:
     connectivity: ConnectivityReport | None = None
     notes: list[dict] | None = None  # 转换说明；不是由本工具转换的工程没有
     exported: Path | None = None
+    gaps: list[dict] = field(default_factory=list)  # 原厂文件与 PcbDoc 本来就不同的地方，工程跟的是 PcbDoc
     changed: bool | None = None  # 工程在转换以后有没有被改动过；不是本工具转换的，不知道
     created: datetime = field(default_factory=lambda: datetime.now().astimezone())
 
@@ -65,7 +69,7 @@ class Certificate:
         if any(c.status == "skip" and c.key in _REQUIRED for c in self.checks) or not _REQUIRED <= {c.key for c in self.checks}:
             return "INCOMPLETE"
         # 有原厂制造文件时，没迁移的东西如果影响制造，逐层比对就会露出来；没有时只能靠转换说明，要人看一眼
-        if self.reference != "fab" and any(n["effect"] in (LOST, ASSUMED) for n in self.notes or []):
+        if self.gaps or self.reference != "fab" and any(n["effect"] in (LOST, ASSUMED) for n in self.notes or []):
             return "REVIEW"
         return "PASS"
 
@@ -77,6 +81,12 @@ class Certificate:
         if self.verdict == "FAIL":
             failed = "有差异：" + "、".join(c.title for c in self.checks if c.status == "fail") + "没有通过，见下面的明细。"
             return failed + ("工程在转换以后被改动过，改动的地方也算在里面。" if self.changed else "") + self._blame()
+        if self.verdict == "REVIEW" and self.gaps:
+            # 挪动一个器件，每个焊盘、旁边的铺铜都会各算一处，说出是哪个器件，用户就知道看哪里了
+            (part, count), = Counter(g["part"] for g in self.gaps if g["part"]).most_common(1) or [("", 0)]
+            around = f"，大多在 {part} 附近" if count * 2 >= len(self.gaps) else ""
+            return (f"有 {len(self.gaps)} 处，原厂制造文件与 PcbDoc 本来就不同{around}，多半是导出制造文件以后又改过板子；工程跟的是 PcbDoc，请确认这几处。"
+                    "其余各项都与原厂制造文件一致。")
         if self.verdict == "REVIEW":
             count = sum(n["count"] for n in self.notes or [] if n["effect"] in (LOST, ASSUMED))
             return f"各项比对都与{against}一致，但有 {count} 个对象没有迁移或按推测处理，又没有原厂制造文件可以对照，需要人工确认。"
@@ -107,10 +117,11 @@ class Certificate:
             "conclusion": self.conclusion,
             "source": {"file": self.source.name, "sha256": sha256(self.source), "format": self.board.format_version},
             "project": {"name": self.project.name, "digest": project_digest(self.project), "changed": self.changed},
-            "board": {"copper_layers": len(self.board.layers), "components": len(self.board.components), "pads": len(self.board.pads), "nets": len(self.board.nets),
+            "board": {"copper_layers": len(self.board.layers), "components": len(self.board.components), "pads": len(self.board.copper_pads), "nets": len(self.board.nets),
                       "vias": len(self.board.vias), "width_mm": round(width, 3), "height_mm": round(height, 3)},
             "reference": {"kind": self.reference, "note": self.reference_note, "files": self.fab.name if self.fab else None,
-                          "precheck": [_check_dict(c) for c in self.precheck.checks] if self.precheck else None},
+                          "precheck": [_check_dict(c) for c in self.precheck.checks] if self.precheck else None,
+                          "gaps": {"count": len(self.gaps), "places": self.gaps[:200]}},
             "client": {"version": self.client_version or None},
             "netlist": {"pads": pins.details.get("pads", 0) if pins else 0, "mismatch": pins.details.get("mismatch") if pins else None},
             "drill": {"holes": drill.details.get("expected", 0) if drill else 0, "mismatch": drill.details.get("mismatch") if drill else None},
@@ -209,13 +220,18 @@ def _check_counts(documents, read: dict) -> Check:
     return Check("counts", "图元个数", "pass", f"工程文件里的 {sum(want.values())} 个图元，客户端全部读到", details)
 
 
+def _place(pad) -> tuple[float, float]:
+    """焊盘在客户端里的坐标，mm。客户端给的是铜皮的中心；Altium 给的是孔，铜皮偏在一边的焊盘两者不同。"""
+    return tuple(map(mm, pad.centre(TOP_LAYER if pad.layer == MULTI_LAYER else pad.layer)))
+
+
 def find_pads(board: Board, read: dict) -> dict[int, tuple[float, float]]:
     """客户端里各个焊盘的实际坐标，mm。只取位号和焊盘号都不重复的，才知道谁对谁。"""
     names = Counter(c.designator for c in board.components)
     designators, now, pads = {c[0]: c[1] for c in read["comps"]}, defaultdict(list), defaultdict(list)
     for pad_id, number, x, y, _ in read["pads"]:
         now[designators.get(pad_id[:16]), number].append((x * 0.0254, y * 0.0254))
-    for p in board.pads:
+    for p in board.placed_pads:
         if p.component is not None and names[board.components[p.component].designator] == 1:
             pads[board.components[p.component].designator, p.name].append(p.index)
     return {old[0]: now[key][0] for key, old in pads.items() if len(old) == 1 and len(now.get(key, ())) == 1}
@@ -225,7 +241,7 @@ def find_motions(board: Board, found: dict[int, tuple[float, float]]) -> dict[in
     """整体不在原来位置的器件。按焊盘算：客户端给的器件坐标只到 0.1 mil，底面的旋转角也与 Altium 量法不同。"""
     parts, limit, motions = defaultdict(list), PIN_TOLERANCE * 0.0254, {}
     for k, place in found.items():
-        parts[board.pads[k].component].append(((mm(board.pads[k].x), mm(board.pads[k].y)), place))
+        parts[board.pads[k].component].append((_place(board.pads[k]), place))
     for index, pairs in parts.items():
         if all(math.dist(a, b) <= limit for a, b in pairs):
             continue
@@ -243,17 +259,18 @@ def find_motions(board: Board, found: dict[int, tuple[float, float]]) -> dict[in
 
 def moved_pads(board: Board, found: dict[int, tuple[float, float]], motions: dict[int, Motion]) -> dict[int, tuple[float, float]]:
     """不在 PcbDoc 所写位置上的焊盘现在在哪里。编号重复的焊盘（例如几个接地脚都叫 5）跟着器件走。"""
-    places = {p.index: motions[p.component](Point(mm(p.x), mm(p.y))).coords[0] for p in board.pads if p.component in motions}
-    return places | {k: at for k, at in found.items() if math.dist(at, (mm(board.pads[k].x), mm(board.pads[k].y))) > PIN_TOLERANCE * 0.0254}
+    places = {p.index: motions[p.component](Point(_place(p))).coords[0] for p in board.placed_pads if p.component in motions}
+    return places | {k: at for k, at in found.items() if math.dist(at, _place(board.pads[k])) > PIN_TOLERANCE * 0.0254}
 
 
 def _check_pins(board: Board, read: dict, motions: dict[int, Motion]) -> Check:
     """逐个引脚对照：同一位号、同一焊盘号的位置和网络。对称器件转错 180° 只有这样才查得出来。"""
     designators = {c[0]: c[1] for c in read["comps"]}
     source = defaultdict(list)
-    for p in board.pads:
+    pads = board.placed_pads
+    for p in pads:
         owner = board.components[p.component].designator if p.component is not None else None
-        source[(owner, p.name)].append((p.x / UNITS_PER_MIL, p.y / UNITS_PER_MIL, board.net_name(p.net) or ""))
+        source[(owner, p.name)].append((*(v / 0.0254 for v in _place(p)), board.net_name(p.net) or ""))
     label = lambda key: f"{key[0] or '自由焊盘'}.{key[1]}"
     misplaced, nets, unknown = [], [], []
     for pad_id, number, x, y, net in read["pads"]:
@@ -267,23 +284,27 @@ def _check_pins(board: Board, read: dict, motions: dict[int, Motion]) -> Check:
             misplaced.append(f"{label(key)}：位置差 {distance * 0.0254:.3f} mm")
         if net != want:
             nets.append(f"{label(key)}：源文件为 {want or '未连接'}，客户端为 {net or '未连接'}")
-    missing = max(0, len(board.pads) - len(read["pads"]))
+    missing = max(0, len(pads) - len(read["pads"]))
     moved = [f"器件 {m.designator} 整体移动了 ({round(m.dx, 2) + 0.0:.2f}, {round(m.dy, 2) + 0.0:.2f}) mm" + (f"，转了 {m.angle:.1f}°" if m.angle else "") for m in motions.values()]
     problems = nets + moved + misplaced + unknown + ([f"少了 {missing} 个焊盘"] if missing else [])
-    details = {"pads": len(board.pads), "read": len(read["pads"]), "wrong_net": len(nets), "misplaced": len(misplaced), "unknown": len(unknown), "mismatch": len(nets) + len(misplaced) + len(unknown) + missing}
+    details = {"pads": len(pads), "read": len(read["pads"]), "wrong_net": len(nets), "misplaced": len(misplaced), "unknown": len(unknown), "mismatch": len(nets) + len(misplaced) + len(unknown) + missing}
     if problems:
-        return Check("netlist", "网表和引脚", "fail", f"{len(board.pads)} 个焊盘中，网络不同 {len(nets)} 个，位置不同 {len(misplaced)} 个，多出 {len(unknown)} 个，缺少 {missing} 个", details, problems[:10])
-    return Check("netlist", "网表和引脚", "pass", f"{len(board.pads)} 个焊盘逐个核对，位号、焊盘号、网络和位置都一致", details)
+        return Check("netlist", "网表和引脚", "fail", f"{len(pads)} 个焊盘中，网络不同 {len(nets)} 个，位置不同 {len(misplaced)} 个，多出 {len(unknown)} 个，缺少 {missing} 个", details, problems[:10])
+    buried = len(board.copper_pads) - len(pads)
+    also = f"；另有 {buried} 个只在内层上的焊盘写成了铜皮，不在此列" if buried else ""
+    return Check("netlist", "网表和引脚", "pass", f"{len(pads)} 个焊盘逐个核对，位号、焊盘号、网络和位置都一致{also}", details)
 
 
 def _check_texts(board: Board, documents, read: dict) -> Check:
     """板上文字和器件描述逐字对照。封装里的文字接口不列出来，不在此列。"""
     pcb = next(d for d in documents if d.doc_type == "PCB")
-    written, seen = Counter(r.body["text"] for r in pcb.records if r.type == "STRING"), Counter(read["strings"])
-    source = Counter(t.text for t in board.texts if t.component is None)
+    plain = lambda text: " ".join(text.split())  # 文字框里的字按框宽换过行，只比内容
+    written, seen = (Counter(map(plain, found)) for found in ((r.body["text"] for r in pcb.records if r.type == "STRING"), read["strings"]))
+    source = Counter(plain(t.text) for t in board.texts if t.component is None and t.text.strip() and not is_plane(t.layer) and drawn_shape(board, t) is None)
     differ = [f"板上文字 {t!r}" for t in (written - seen) + (seen - written) + (source - written)]
-    missing = Counter((c.designator, c.description) for c in board.components) - Counter(map(tuple, read["descriptions"]))  # 位号可能重复，不能拿它当键
-    differ += [f"{designator} 的描述 {description!r}" for designator, description in missing.elements()]
+    expected, found = Counter((c.designator, c.description) for c in board.components), Counter(map(tuple, read["descriptions"]))  # 位号可能重复，不能拿它当键
+    instead = dict((found - expected).elements())
+    differ += [f"{designator} 的描述是 {description!r}，客户端读到 {instead.get(designator, '')!r}" for designator, description in (expected - found).elements()]
     chinese = sum(1 for t in read["strings"] + [d for _, d in read["descriptions"]] if any("\u4e00" <= ch <= "\u9fff" for ch in t))
     details = {"strings": len(read["strings"]), "descriptions": len(read["descriptions"]), "chinese": chinese, "differ": len(differ)}
     if differ:
@@ -291,8 +312,19 @@ def _check_texts(board: Board, documents, read: dict) -> Check:
     return Check("texts", "文字", "pass", f"板上文字 {len(read['strings'])} 条、器件描述 {len(read['descriptions'])} 条逐字一致" + (f"，含中文 {chinese} 条" if chinese else ""), details)
 
 
-def _check_drc(documents, drc: list) -> Check:
-    """客户端 DRC 里两个不同网络的铜相碰。
+def touching_nets(source: Source) -> set[frozenset[str]]:
+    """原设计里本来就碰在一起的网络，例如倒 F 天线接地的一端、用铜皮做的网络连接点。"""
+    found = set()
+    for layer in (l.id for l in source.board.layers if not l.plane):
+        items = [p for p in source.primitives(layer) if p.net]
+        if items:
+            shapes = np.array([p.shape for p in items], dtype=object)
+            found |= {frozenset((items[a].net, items[b].net)) for a, b in zip(*STRtree(shapes).query(shapes, predicate="intersects")) if items[a].net != items[b].net}
+    return found
+
+
+def _check_drc(documents, drc: list, known: set[frozenset[str]] = frozenset()) -> Check:
+    """客户端 DRC 里两个不同网络的铜相碰。known：原设计里本来就碰在一起的网络，不算。
 
     没有网络的铜碰到焊盘不算，天线、异形焊盘本来就这样画。间距等规则没有迁移，不在这里判断。
     """
@@ -308,12 +340,14 @@ def _check_drc(documents, drc: list) -> Check:
                 net[f["id"]], label[f["id"]] = f["netName"], "内电层铜皮"
         elif r.body and "netName" in r.body:
             net[r.id], label[r.id] = r.body["netName"], {"FILL": "铜皮", "VIA": "过孔", "PAD": "焊盘"}.get(r.type, "走线")
-    shorts = [f"{label.get(a, a)}（{net.get(a, '')}）与 {label.get(b, b)}（{net.get(b, '')}）相碰"
-              for kind, a, a_type, b, b_type, gap in drc
-              if kind == "Safe Spacing" and gap is not None and gap <= 1e-6 and "Prohibited Region" not in (a_type, b_type) and net.get(a) and net.get(b) and net[a] != net[b]]
+    touching = [(a, b) for kind, a, a_type, b, b_type, gap in drc
+                if kind == "Safe Spacing" and gap is not None and gap <= 1e-6 and "Prohibited Region" not in (a_type, b_type) and net.get(a) and net.get(b) and net[a] != net[b]]
+    shorts = [f"{label.get(a, a)}（{net[a]}）与 {label.get(b, b)}（{net[b]}）相碰" for a, b in touching if frozenset((net[a], net[b])) not in known]
+    details, designed = {"shorts": len(shorts), "designed": len(touching) - len(shorts)}, len(touching) - len(shorts)
     if shorts:
-        return Check("drc", "短路", "fail", f"客户端 DRC 报不同网络的铜相碰 {len(shorts)} 处", {"shorts": len(shorts)}, shorts[:10])
-    return Check("drc", "短路", "pass", "客户端 DRC 没有报不同网络的铜相碰；间距、线宽等规则还没有迁移，没有检查", {"shorts": 0})
+        return Check("drc", "短路", "fail", f"客户端 DRC 报不同网络的铜相碰 {len(shorts)} 处", details, shorts[:10])
+    also = f"；另有 {designed} 处，原设计里这两个网络本来就碰在一起，不算" if designed else ""
+    return Check("drc", "短路", "pass", f"客户端 DRC 没有报不同网络的铜相碰{also}；间距、线宽等规则还没有迁移，没有检查", details)
 
 
 def _check_round_trip(before: dict, after: dict) -> Check:
@@ -331,8 +365,9 @@ def _check_round_trip(before: dict, after: dict) -> Check:
 # ---- 制造文件 ----
 
 
-def _check_drills(reference: list, exported: list, against: str) -> Check:
-    """逐孔一一配对。槽孔用两个端点比，方向不分先后。"""
+def _check_drills(reference: list, exported: list, against: str, precision: float = 0.0, repeated: int = 0) -> Check:
+    """逐孔一一配对。槽孔用两个端点比，方向不分先后。precision：参照的坐标位数少时，容差至少放到这么多。repeated：客户端导出的孔里完全重合的个数。"""
+    limit, wide = max(DRILL_TOLERANCE, precision), max(DIAMETER_TOLERANCE, precision)
     near: dict[tuple, list[int]] = defaultdict(list)
     for k, h in enumerate(exported):
         near[(round(h.start[0], 1), round(h.start[1], 1))].append(k)
@@ -343,7 +378,7 @@ def _check_drills(reference: list, exported: list, against: str) -> Check:
         for k in (k for cell in cells for k in near.get(cell, []) if k not in used):
             other = exported[k]
             distance = max(math.dist(h.start, other.start), math.dist(h.end, other.end))
-            if distance <= DRILL_TOLERANCE and abs(other.diameter - h.diameter) <= DIAMETER_TOLERANCE and other.plated == h.plated and (best is None or distance < best[0]):
+            if distance <= limit and abs(other.diameter - h.diameter) <= wide and other.plated == h.plated and (best is None or distance < best[0]):
                 best = (distance, k)
         if best is None:
             unmatched.append(h)
@@ -352,12 +387,13 @@ def _check_drills(reference: list, exported: list, against: str) -> Check:
             worst = max(worst, best[0])
     extra = [h for k, h in enumerate(exported) if k not in used]
     slots = sum(1 for h in reference if h.start != h.end)
-    details = {"expected": len(reference), "exported": len(exported), "matched": len(used), "slots": slots, "worst_mm": round(worst, 5), "mismatch": len(unmatched) + len(extra)}
+    twice = f"；另有 {repeated} 个孔与别的孔完全重合（原设计里两个焊盘叠在一起），客户端会重复输出，下单前请板厂合并" if repeated else ""
+    details = {"repeated": repeated, "expected": len(reference), "exported": len(exported), "matched": len(used), "slots": slots, "worst_mm": round(worst, 5), "mismatch": len(unmatched) + len(extra)}
     text = lambda h: f"({h.start[0]:.3f}, {h.start[1]:.3f}) 直径 {h.diameter:.3f} mm {'金属化' if h.plated else '非金属化'}"
     if unmatched or extra:
-        return Check("drills", "钻孔", "fail", f"{against.strip()} {len(reference)} 个孔，客户端 {len(exported)} 个，对上 {len(used)} 个", details,
+        return Check("drills", "钻孔", "fail", f"{against.strip()} {len(reference)} 个孔，客户端 {len(exported)} 个，对上 {len(used)} 个{twice}", details,
                      [f"客户端缺：{text(h)}" for h in unmatched[:5]] + [f"客户端多：{text(h)}" for h in extra[:5]])
-    return Check("drills", "钻孔", "pass", f"{len(reference)} 个孔" + (f"（含 {slots} 个槽孔）" if slots else "") + f"与{against}逐个对上，位置、孔径、金属化都一致", details)
+    return Check("drills", "钻孔", "pass", f"{len(reference)} 个孔" + (f"（含 {slots} 个槽孔）" if slots else "") + f"与{against}逐个对上，位置、孔径、金属化都一致{twice}", details)
 
 
 def _summary(key: str, title: str, results: list[LayerResult], against: str) -> Check:
@@ -398,23 +434,41 @@ def _skipped(reason: str, done: set[str]) -> list[Check]:
     return [Check(key, title, "skip", reason) for key, title in titles.items() if key not in done]
 
 
-def choose_reference(board: Board, fab: Path | None) -> tuple[str, str, PrecheckReport | None, object]:
-    """有原厂制造文件、而且与 PcbDoc 是同一版本，才拿它作参照。"""
+def choose_reference(board: Board, fab: Path | FabSet | None, source: Source | None = None) -> tuple[str, str, PrecheckReport | None, object]:
+    """有原厂制造文件、而且与 PcbDoc 是同一版本，或者只有零星几处不同，才拿它作参照。"""
     if fab is None:
         return "pcbdoc", "没有原厂制造文件，参照由 PcbDoc 的读取结果推出", None, None
-    sources = load_sources(fab)
+    known = isinstance(fab, FabSet)
+    sources = fab.sources if known else load_sources(fab, Path(board.path).stem)
     if sources.from_easyeda:
         return "pcbdoc", "给出的制造文件是嘉立创EDA 导出的，不是 Altium 的原厂文件，拿它作参照等于自己证明自己，改用 PcbDoc 的读取结果", None, None
-    report = precheck(board, sources)
+    report = fab.report if known else precheck(board, sources, source)
     if report.verdict == "fail":
         return "pcbdoc", "原厂制造文件与 PcbDoc 不是同一版本，不能作参照，改用 PcbDoc 的读取结果", report, None
     if report.verdict == "skip" or report.gerber_offset is None or sources.top is None or sources.bottom is None:
         return "pcbdoc", "原厂制造文件不齐，不能作参照，改用 PcbDoc 的读取结果", report, None
     made = f"（由 {sources.software} 输出）" if sources.software else ""
-    return "fab", f"原厂制造文件{made}与 PcbDoc 是同一版本，以它为准", report, sources
+    trifles = sum(len(layer.trifles) for layer in report.artwork.layers.values())
+    also = f"；另有 {trifles} 处每处不到 0.001 mm² 的差别，小到不影响制造，不算" if trifles else ""
+    if report.verdict == "close":
+        return "fab", f"原厂制造文件{made}与 PcbDoc 大体一致，以它为准；有几处本来就不同，那几处以 PcbDoc 为准{also}", report, sources
+    return "fab", f"原厂制造文件{made}与 PcbDoc 是同一版本，以它为准{also}", report, sources
 
 
-def verify(board: Board, source: Path, project: Path, *, fab: Path | None = None, client: eda.Client | None = None, notes: list[dict] | None = None,
+def _gaps(board: Board, report: PrecheckReport, source: Source) -> list[dict]:
+    """原厂文件与 PcbDoc 本来就不同的地方，坐标与界面上显示的相同。"""
+    found = []
+    for layer, d in sorted(report.artwork.differences("copper", "plane", "solder", "paste", "silk"), key=lambda t: -t[1].area):
+        at, near = d.shape.representative_point(), source.locate(layer.info.altium, d.shape, 2)
+        owners = [getattr(getattr(board, p.kind, None)[p.index], "component", None) for p in near if p.kind != "planes"]
+        found.append({"title": layer.info.title, "at_mm": shown_at(board, at.x, at.y), "area_mm2": round(d.area, 4),
+                      "side": "fab" if d.side == "missing" else "pcbdoc", "near": "、".join(p.label for p in near),
+                      "part": next((board.components[k].designator for k in owners if k is not None), "")})
+    drills = next(c for c in report.checks if c.key == "drills")
+    return [{"title": f"钻孔：{e}", "at_mm": None, "area_mm2": None, "side": "both", "near": "", "part": ""} for e in (drills.examples if drills.status == "fail" else [])] + found
+
+
+def verify(board: Board, source: Path, project: Path, *, fab: Path | FabSet | None = None, client: eda.Client | None = None, notes: list[dict] | None = None,
            exported: Path | None = None, progress: Callable[[str], None] = lambda text: None) -> Certificate:
     """核对 project。client 为 None 时只能做不需要客户端的部分，结论为没有验完。
 
@@ -422,8 +476,11 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | None = None
     """
     index, pcb = project_files(project)
     documents = eprj3.loads(pcb.read_text(encoding="utf-8"))
-    kind, why, report, sources = choose_reference(board, fab)
-    cert = Certificate(board, source, project, kind, why, fab, report, client.version if client else "", notes=notes)
+    artwork = fab.source if isinstance(fab, FabSet) else Source(board)
+    kind, why, report, sources = choose_reference(board, fab, artwork)
+    cert = Certificate(board, source, project, kind, why, fab.path if isinstance(fab, FabSet) else fab, report, client.version if client else "", notes=notes)
+    if kind == "fab" and report.verdict == "close":
+        cert.gaps = _gaps(board, report, artwork)
     if client is None:
         cert.checks = _skipped("没有客户端，没有做", set())
         return cert
@@ -455,11 +512,11 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | None = None
                 trip = Check("round_trip", "保存重开", "fail", "在工程的副本里移动一个器件后保存重开，没有完成", {}, [str(exc)])
         found = find_pads(board, read)
         motions = find_motions(board, found)
-        cert.checks += [_check_counts(documents, read), _check_pins(board, read, motions), _check_texts(board, documents, read), _check_drc(documents, read["drc"]), trip]
+        cert.checks += [_check_counts(documents, read), _check_pins(board, read, motions), _check_texts(board, documents, read), _check_drc(documents, read["drc"], touching_nets(artwork)), trip]
         progress("逐层比对")
         files = eda.unpack(read["gerber"], exported or temp / "gerber")
         rebuilt = eda.unpack(read["rebuilt"]["gerber"], temp / "rebuilt") if read["rebuilt"] else None
-        _compare_files(cert, files, rebuilt, sources, motions, moved_pads(board, found, motions))
+        _compare_files(cert, artwork, files, rebuilt, sources, motions, moved_pads(board, found, motions))
         cert.exported = exported
         if kind != "fab" and (exported or (project.parent / "gerber").is_dir()):
             cert.reference_note += "。与工程放在一起的 gerber 文件夹是这份工程自己导出的，不能当参照"
@@ -468,30 +525,30 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | None = None
     return cert
 
 
-def _compare_files(cert: Certificate, exported: Path, rebuilt: Path | None, fab_sources, motions: dict[int, Motion], places: dict[int, tuple[float, float]]) -> None:
+def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: Path | None, fab_sources, motions: dict[int, Motion], places: dict[int, tuple[float, float]]) -> None:
     """客户端导出的制造文件与参照比对。"""
     board, against_fab = cert.board, cert.reference == "fab"
     against = "原厂文件" if against_fab else " PcbDoc "
     client_sources = load_sources(exported)
-    checked = precheck(board, client_sources)
-    offset = checked.gerber_offset or board.origin
-    source = Source(board)
-    ours = gerber_files(exported, board)
-    theirs = gerber_files(cert.fab, board) if against_fab else {}
+    offset, drill_offset = align(board, client_sources)
+    offset = offset or board.origin
+    ours = gerber_files(client_sources, board)
+    fab = cert.precheck.artwork if against_fab else None
+    theirs, slack = (fab.layers, fab.slack) if fab else ({}, 0.0)
     reference, client = {}, {}
     borrowed = []  # 原厂文件里缺的层，改用 PcbDoc 的读取结果
     for info in layer_list(board):
         copper = info.kind in ("copper", "plane")
         if info.altium in theirs:
-            reference[info.altium] = gerber_shape(*theirs[info.altium], board, cert.precheck.gerber_offset, copper)
+            reference[info.altium] = fab.patched(info.altium, source)
         else:
             reference[info.altium] = source.artwork(info.altium)
             if against_fab and not reference[info.altium].is_empty:
                 borrowed.append(info.title)
         client[info.altium] = gerber_shape(*ours[info.altium], board, offset, copper) if info.altium in ours else Polygon()  # 没有图形的层，客户端不导出文件
-        texts = source.texts(info.altium) if info.kind in ("copper", "silk") else None
         clip = source.silk_clip(info.altium, client[{33: 37, 34: 38}[info.altium]]) if info.kind == "silk" else None
-        result = compare_layer(info, reference[info.altium], client[info.altium], texts, clip)
+        result = compare_layer(info, reference[info.altium], client[info.altium], source.texts(info.altium), clip, slack if info.altium in theirs else 0.0,
+                               source.square_corners(info.altium) if info.kind in ("solder", "paste") else None)
         explain(result, source, info.altium in theirs, motions)
         cert.layers.append(result)
     if borrowed:
@@ -499,13 +556,17 @@ def _compare_files(cert: Certificate, exported: Path, rebuilt: Path | None, fab_
     copper_layers = [r for r in cert.layers if r.info.kind in ("copper", "plane")]
     cert.checks.append(_summary("copper", "铜层", copper_layers, against))
     cert.checks.append(_summary("openings", "阻焊和锡膏开窗", [r for r in cert.layers if r.info.kind in ("solder", "paste")], against))
-    client_holes = holes_from_drills(client_sources, checked.drill_offset or offset)
-    holes = holes_from_drills(fab_sources, cert.precheck.drill_offset or cert.precheck.gerber_offset) if against_fab and fab_sources.drills else holes_from_board(board)
-    cert.checks.append(_check_drills(holes, client_holes, against if against_fab and fab_sources.drills else " PcbDoc "))
+    client_holes, repeated = unique_holes(holes_from_drills(client_sources, drill_offset or offset))
+    holes, precision = unique_holes(holes_from_board(board))[0], 0.0
+    from_fab = against_fab and bool(fab_sources.drills)
+    if from_fab:
+        precision = max(0.6 * mm(max(d.step, d.tool_step)) for d in fab_sources.drills)
+        holes = settled_holes(unique_holes(holes_from_drills(fab_sources, cert.precheck.drill_offset or cert.precheck.gerber_offset))[0], holes, precision)
+    cert.checks.append(_check_drills(holes, client_holes, against if from_fab else " PcbDoc ", precision, repeated))
     cert.checks.append(_check_outline(cert, exported, offset))
     cert.checks.append(_summary("silk", "丝印图形", [r for r in cert.layers if r.info.kind == "silk"], against))
     ids = [l.id for l in board.layers]
-    cert.connectivity = compare_connectivity(board, connect(board, {k: reference[k] for k in ids}, holes), connect(board, {k: client[k] for k in ids}, client_holes, places))
+    cert.connectivity = compare_connectivity(board, connect(board, {k: reference[k] for k in ids}, holes, slack=slack), connect(board, {k: client[k] for k in ids}, client_holes, places))
     cert.checks.append(_check_connectivity(board, cert.connectivity, against))
     if rebuilt is not None:
         cert.checks.append(_check_rebuilt(cert, gerber_files(rebuilt, board), offset, reference, holes))

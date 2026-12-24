@@ -12,7 +12,7 @@ import math
 from dataclasses import dataclass, field
 
 from .eprj3 import Document
-from .ir import UNITS_PER_MIL, Board, natural_key
+from .ir import MULTI_LAYER, TOP_LAYER, UNITS_PER_MIL, Board, natural_key
 from .writer import Placement
 
 
@@ -49,13 +49,20 @@ def pads(documents: list[Document]) -> list[ReadPad]:
             for r in footprint_of[cid].records:
                 if r.type != "PAD" or not r.body:
                     continue
-                x, y = place.to_board(r.body["centerX"], r.body["centerY"])
+                x, y = place.to_board(*_hole_or_centre(r.body))
                 out.append(ReadPad(designator_of.get(cid), r.body["num"], x, y, nets.get((cid, r.id)), r.body["plated"], r.body["hole"]))
         for r in pcb.records:
             if r.type == "PAD" and r.body:
                 b = r.body
-                out.append(ReadPad(None, b["num"], b["centerX"], b["centerY"], b.get("netName") or None, b["plated"], b["hole"]))
+                out.append(ReadPad(None, b["num"], *_hole_or_centre(b), b.get("netName") or None, b["plated"], b["hole"]))
     return out
+
+
+def _hole_or_centre(body: dict) -> tuple[float, float]:
+    """通孔焊盘的孔心，贴片焊盘的中心。centerX、centerY 是铜皮的中心，padOffset 从那里指向孔，方向随 padAngle 转。"""
+    a = math.radians(body["padAngle"])
+    dx, dy = body.get("padOffsetX") or 0, body.get("padOffsetY") or 0
+    return body["centerX"] + dx * math.cos(a) - dy * math.sin(a), body["centerY"] + dx * math.sin(a) + dy * math.cos(a)
 
 
 def pad_netlist(documents: list[Document]) -> dict[tuple[str, str], str | None]:
@@ -86,24 +93,24 @@ class Comparison:
 
     @property
     def ok(self) -> bool:
-        return not self.net_diffs and self.pins == self.pins_read and self.pads == self.pads_read and not self.pads_missing and self.worst_offset < 0.001
+        return not self.net_diffs and self.pins == self.pins_read and self.pads == self.pads_read and not self.pads_missing and self.worst_offset < 0.01  # 共用封装时容许差 0.005 mil，见 writer.SAME_TOLERANCE
 
 
 def compare(board: Board, documents: list[Document]) -> Comparison:
     """回读的焊盘级网表、焊盘数量和位置，与读取器从 PcbDoc 得到的逐项对照。"""
-    want, got = board.pad_netlist(), pad_netlist(documents)
+    want, got = board.pad_netlist(board.placed_pads), pad_netlist(documents)
     diffs = [(k, want.get(k), got.get(k)) for k in sorted(set(want) | set(got), key=lambda k: (natural_key(k[0]), natural_key(k[1]))) if want.get(k) != got.get(k)]
     read = pads(documents)
     by_key: dict[tuple, list[ReadPad]] = {}
     for p in read:
         by_key.setdefault((p.designator, p.num), []).append(p)
     missing, worst = 0, 0.0
-    for pad in board.pads:
+    for pad in board.placed_pads:
         designator = board.components[pad.component].designator if pad.component is not None else None
         candidates = by_key.get((designator, pad.name), [])
         if not candidates:
             missing += 1
             continue
-        x, y = pad.x / UNITS_PER_MIL, pad.y / UNITS_PER_MIL
+        x, y = (v / UNITS_PER_MIL for v in ((pad.x, pad.y) if pad.hole > 0 else pad.centre(TOP_LAYER if pad.layer == MULTI_LAYER else pad.layer)))
         worst = max(worst, min(math.hypot(c.x - x, c.y - y) for c in candidates))
-    return Comparison(len(want), len(got), diffs, len(board.pads), len(read), missing, worst)
+    return Comparison(len(want), len(got), diffs, len(board.placed_pads), len(read), missing, worst)

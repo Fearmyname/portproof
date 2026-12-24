@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import json
-import math
 import re
 from html import escape
 from pathlib import Path
 
-from .artwork import SILK_LAYERS, outline_shape
+from .artwork import outline_shape
 from .notes import ASSUMED, CHANGED, EFFECTS, LOST, PENDING
 from .precheck import PrecheckError
 from .project import project_digest
@@ -62,6 +61,8 @@ def advice(data: dict) -> list[str]:
         if data["reference"]["kind"] != "fab":
             lines.append(f"没有原厂制造文件，结论的依据是 PcbDoc 的读取结果。{recheck}，更稳妥。")
         return lines
+    if verdict == "REVIEW" and gaps_of(data)[0]:
+        return ["请看一遍原厂文件与 PcbDoc 不同的那几处。工程里写的是 PcbDoc 的样子：要是导出 Gerber 以后确实改过板子，就可以接着用；没有改过，说明手上的 PcbDoc 不是出 Gerber 的那一版，先找到对的文件。"]
     if verdict == "REVIEW":
         return ["请逐个确认没有迁移或按推测处理的对象，确认之前不要拿去制板。列出了名称和坐标的，在嘉立创EDA 里找到它，与 Altium 里的原设计对照。", f"{recheck}，就能得出明确的结论。"]
     if verdict == "INCOMPLETE":
@@ -99,6 +100,9 @@ def to_text(data: dict, project: str | None = None, page: str | None = None, out
             lines.append(f"  {one_line(d['title'], 60)}：({d['at_mm'][0]}, {d['at_mm'][1]}) {SIDES[d['side']]} {d['area_mm2']} mm²" + (f"，在{sources_text(d)}" if d["source"] else "") + f"。{causes[d['cause']]}")
         if len(data["differences"]) > len(listed):
             lines.append(f"  其余 {len(data['differences']) - len(listed)} 处见 certificate.json" + ("，也都是器件挪了位置造成的" if _moved_only(data, listed) else ""))
+    count, places = gaps_of(data)
+    if count:
+        lines += ["", f"原厂文件与 PcbDoc 本来就不同的 {count} 处，工程跟的是 PcbDoc（坐标同上，单位 mm）："] + [f"  {line}" for line in places[:10]] + ([f"  其余 {count - 10} 处见 certificate.json"] if count > 10 else [])
     for effect, title in ((LOST, EFFECTS[LOST]), (ASSUMED, EFFECTS[ASSUMED]), (PENDING, "没有迁移，不影响制造，但继续改板之前要知道")):
         items = [n for n in data["exceptions"] if n["effect"] == effect]
         if items:
@@ -126,6 +130,18 @@ def read(path: Path) -> tuple[dict, Path, bool]:
         raise PrecheckError(f"{source} 不是 PortProof 的证书") from exc
     project = source.parent / data["project"]["name"]
     return data, source.parent, project.is_dir() and project_digest(project) != data["project"]["digest"]
+
+
+def gaps_of(data: dict) -> tuple[int, list[str]]:
+    """原厂文件与 PcbDoc 本来就不同的地方：(一共几处, 逐处的说明)。早期的证书没有这一项。"""
+    gaps = data["reference"].get("gaps") or {"count": 0, "places": []}
+    lines = []
+    for g in gaps["places"]:
+        if g["at_mm"] is None:
+            lines.append(one_line(g["title"], 160))
+        else:
+            lines.append(f"{one_line(g['title'], 60)}：({g['at_mm'][0]}, {g['at_mm'][1]}) 只有{'原厂文件' if g['side'] == 'fab' else ' PcbDoc '}里有的图形 {g['area_mm2']} mm²" + (f"，在{one_line(g['near'], 80)}" if g["near"] else ""))
+    return gaps["count"], lines
 
 
 MAX_LISTED = 20  # 摘要里最多列这么多处差异
@@ -275,6 +291,10 @@ def to_html(cert: Certificate) -> str:
     if data["differences"]:
         parts.append(f'<h2>差异</h2><p>坐标与 Altium、嘉立创EDA 界面上显示的相同，单位 mm。<span class="key" style="background:var(--missing)"></span>参照里有、工程里没有'
                      f'<span class="key" style="background:var(--extra)"></span>工程里多出来的</p>{_difference_rows(cert, data)}')
+    count, places = gaps_of(data)
+    if count:
+        parts.append(f'<h2>原厂文件与 PcbDoc 本来就不同的 {count} 处</h2><p>与转换无关。工程跟的是 PcbDoc，请确认这几处是不是导出制造文件以后改的。坐标单位 mm。</p>'
+                     f'<ul class="plain">{"".join(f"<li>{escape(line)}</li>" for line in places)}</ul>')
     if cert.layers:
         edge = outline_shape(cert.board)
         parts.append('<h2>逐层图</h2><p class="muted">画的是嘉立创EDA 导出的制造文件，有差异的地方用圆圈标出。点一下放大。</p>'

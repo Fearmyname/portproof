@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -48,14 +49,41 @@ def holes_from_drills(sources: Sources, offset: tuple[int, int]) -> list[Hole]:
 
 
 def holes_from_board(board: Board) -> list[Hole]:
-    import math
-
     out = [Hole((mm(v.x), mm(v.y)), (mm(v.x), mm(v.y)), mm(v.hole), True) for v in board.vias if v.hole > 0]
     for p in (p for p in board.pads if p.hole > 0):
         half = mm(p.slot_length - p.hole) / 2 if p.hole_shape == "slot" and p.slot_length > p.hole else 0
         a = math.radians(p.rotation + p.slot_rotation)
         dx, dy = half * math.cos(a), half * math.sin(a)
         out.append(Hole(*sorted([(mm(p.x) - dx, mm(p.y) - dy), (mm(p.x) + dx, mm(p.y) + dy)]), mm(p.hole), p.plated))
+    return out
+
+
+def unique_holes(holes: list[Hole]) -> tuple[list[Hole], int]:
+    """完全重合的孔只留一个，返回 (留下的, 去掉几个)。"""
+    kept, seen = [], defaultdict(list)
+    for h in holes:
+        cells = [(round(h.start[0] * 100) + i, round(h.start[1] * 100) + j) for i in (-1, 0, 1) for j in (-1, 0, 1)]
+        if any(max(math.dist(h.start, o.start), math.dist(h.end, o.end)) <= 0.001 and abs(h.diameter - o.diameter) <= 0.005 and h.plated == o.plated for c in cells for o in seen.get(c, ())):
+            continue
+        seen[cells[4]].append(h)
+        kept.append(h)
+    return kept, len(holes) - len(kept)
+
+
+def settled_holes(fab: list[Hole], board: list[Hole], precision: float) -> list[Hole]:
+    """当参照用的孔：PcbDoc 的每个孔，原厂文件里对得上的用原厂的，对不上的（板子后来改过）用 PcbDoc 的。"""
+    near, limit = defaultdict(list), max(0.01, precision)
+    for k, h in enumerate(fab):
+        near[round(h.start[0] * 10), round(h.start[1] * 10)].append(k)
+    used, out = set(), []
+    for h in board:
+        cells = [(round(h.start[0] * 10) + i, round(h.start[1] * 10) + j) for i in (-1, 0, 1) for j in (-1, 0, 1)]
+        options = [(max(math.dist(h.start, fab[k].start), math.dist(h.end, fab[k].end)), k) for c in cells for k in near.get(c, ())
+                   if k not in used and abs(fab[k].diameter - h.diameter) <= max(0.005, precision) and fab[k].plated == h.plated]
+        distance, k = min(options, default=(math.inf, -1))
+        out.append(fab[k] if distance <= limit else h)
+        if distance <= limit:
+            used.add(k)
     return out
 
 
@@ -71,13 +99,14 @@ class Connectivity:
         return {frozenset(m) for m in self.members.values() if len(m) > 1}
 
 
-def connect(board: Board, layers: dict[int, object], holes: list[Hole], places: dict[int, tuple[float, float]] | None = None) -> Connectivity:
-    """layers：Altium 铜层编号 → 铜皮。places：不在 PcbDoc 所写位置上的焊盘（序号 → 实际坐标，mm）。"""
+def connect(board: Board, layers: dict[int, object], holes: list[Hole], places: dict[int, tuple[float, float]] | None = None, slack: float = 0.0) -> Connectivity:
+    """layers：Altium 铜层编号 → 铜皮。places：不在 PcbDoc 所写位置上的焊盘（序号 → 实际坐标，mm）。
+    slack：坐标只精确到多少。位数少的文件里，刚好边贴着边的铜会舍入成隔着一点。"""
     nodes: list = []
     where: dict[int, tuple[np.ndarray, int]] = {}
     for layer, copper in layers.items():
         # 零尺寸的焊盘会导出成一个点，那不是铜
-        copper = unary_union([p for p in getattr(copper, "geoms", [copper]) if p.area > _DUST]).buffer(_JOIN)
+        copper = unary_union([p for p in getattr(copper, "geoms", [copper]) if p.area > _DUST]).buffer(_JOIN + slack / 2)
         parts = [p for p in getattr(copper, "geoms", [copper]) if not p.is_empty]
         shapely.prepare(parts)
         where[layer] = (np.array(parts, dtype=object), len(nodes))
@@ -106,15 +135,17 @@ def connect(board: Board, layers: dict[int, object], holes: list[Hole], places: 
             parent[find(k)] = find(plated[a][0])
     # 贴片焊盘看中心落在哪片铜上；通孔焊盘的中心在孔里，看孔壁
     places = places or {}
-    probes = [Point(places.get(p.index, (mm(p.x), mm(p.y)))).buffer(mm(p.hole) / 2 + _CONTACT if p.hole > 0 else 0.01) for p in board.pads]
+    centre = lambda p: (mm(p.x), mm(p.y)) if p.hole > 0 else tuple(map(mm, p.centre(p.layer)))
+    pads = board.copper_pads
+    probes = [Point(places.get(p.index) or centre(p)).buffer(mm(p.hole) / 2 + _CONTACT if p.hole > 0 else 0.01) for p in pads]
     hits: dict[int, int] = {}
     for layer in layers:
         for a, k in touching(layer, probes):
-            if board.pads[a].layer in (layer, MULTI_LAYER) or board.pads[a].hole > 0:
+            if pads[a].layer in (layer, MULTI_LAYER):
                 hits.setdefault(a, k)
     group: dict[int, int | None] = {}
     members: dict[int, list[int]] = defaultdict(list)
-    for a, p in enumerate(board.pads):
+    for a, p in enumerate(pads):
         group[p.index] = find(hits[a]) if a in hits else None
         if a in hits:
             members[group[p.index]].append(p.index)
@@ -159,5 +190,5 @@ def compare_connectivity(board: Board, reference: Connectivity, client: Connecti
 
     shorted, opened = _nets(board, client)
     shorted_before, open_before = _nets(board, reference)
-    return ConnectivityReport(len(board.pads), reference.partition() == client.partition(), differences(reference, client), differences(client, reference),
+    return ConnectivityReport(len(board.copper_pads), reference.partition() == client.partition(), differences(reference, client), differences(client, reference),
                               shorted, opened, shorted_before, open_before)

@@ -17,7 +17,7 @@ from portproof.artwork import Source, board_contours
 from portproof.cases import default_data_dir, load_cases
 from portproof.ir import UNITS_PER_MIL, from_mm, mm
 from portproof.pcbdoc import read_pcbdoc
-from portproof.precheck import _iter_files, load_sources, precheck
+from portproof.precheck import _iter_files, align, load_sources
 from portproof.verify import project_files
 
 CASES = [c for c in ("C1", "C2", "C3") if load_cases()[c].pcbdoc_path(default_data_dir()).is_file()]
@@ -91,7 +91,7 @@ class FakeClient:
 def fab_as_export(case_id):
     """原厂的 Gerber 和钻孔，加上一份按客户端习惯命名的板框。"""
     board, folder = board_of(case_id), fab_of(case_id)
-    offset = precheck(board, load_sources(folder)).gerber_offset
+    offset = align(board, load_sources(folder))[0]
     files = {name: data.decode("latin-1") for name, data in _iter_files(folder) if not name.upper().endswith(".GKO")}
     ring = [(from_mm(x) - offset[0], from_mm(y) - offset[1]) for x, y in board_contours(board)[0][1].exterior.coords]
     files["Gerber_BoardOutlineLayer.GKO"] = gerber_text(path=ring)
@@ -101,12 +101,12 @@ def fab_as_export(case_id):
 def fab_with_a_moved_part(case_id, designator, dx, dy):
     """有人在客户端里把一个顶面的器件挪走以后导出的样子：顶面各层照 PcbDoc 画，只有它的图形平移（mm），走线不动。"""
     board, files = board_of(case_id), fab_as_export(case_id)
-    offset = precheck(board, load_sources(fab_of(case_id))).gerber_offset
+    offset = align(board, load_sources(fab_of(case_id)))[0]
     part, source = next(c.index for c in board.components if c.designator == designator), Source(board)
     for layer, ending in ((1, ".GTL"), (37, ".GTS"), (35, ".GTP"), (33, ".GTO")):
         shapes = [translate(p.shape, dx, dy) if getattr(board, p.kind)[p.index].component == part else p.shape for p in source.primitives(layer)]
         # 它的丝印文字也跟着走，画一小块代替笔画
-        shapes += [Point(mm(t.x) + dx, mm(t.y) + dy).buffer(0.2) for t in board.texts if t.component == part and t.layer == layer and t.text.strip()]
+        shapes += [Point(mm(t.x) + dx, mm(t.y) + dy).buffer(0.2) for t in board.texts if t.component == part and t.layer == layer and board.shown(t)]
         area = unary_union(shapes)
         rings = [(r, dark) for g in getattr(area, "geoms", [area]) for r, dark in [(g.exterior, True), *((h, False) for h in g.interiors)]]
         rings.sort(key=lambda t: -Polygon(t[0]).area)  # 从外到里：先画外圈，再挖里面的洞
@@ -121,7 +121,7 @@ def run(case_id, tmp_path, monkeypatch, *, files=None, change=None, fab=True, sh
     monkeypatch.setattr(migrate.eda, "Client", lambda *given: client)
     monkeypatch.setattr(migrate.eda, "open_projects", lambda *given: [])
     source = load_cases()[case_id].pcbdoc_path(default_data_dir())
-    result = migrate.run(board, source, tmp_path / "out", fab=fab_of(case_id) if fab else None, show=show)
+    result = migrate.run(board, source, tmp_path / "out", fab=fab_of(case_id) if fab is True else fab or None, show=show)
     return result, json.loads(result.json.read_text(encoding="utf-8")), client
 
 

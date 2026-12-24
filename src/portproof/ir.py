@@ -251,16 +251,39 @@ class Pad:
     shape_bottom: str = ""
     size_mid: tuple[int, int] = (0, 0)
     shape_mid: str = ""
-    corner_radius: tuple[int, int] = (0, 0)  # 顶层、底层圆角：占短边一半的百分比（0–100），只对 rounded_rect 有意义
+    corner_radius: tuple[int, int, int] = (0, 0, 0)  # 顶层、底层、中间层圆角：占短边一半的百分比（0–100），只对 rounded_rect 有意义
     hole_shape: str = ""  # round / square / slot；贴片焊盘为空
     slot_length: int = 0  # 槽孔全长，含两端半圆；不是槽孔时为 0
     slot_rotation: float = 0.0
     stack_mode: int = 0  # 0 简单，1 顶-中-底，2 全叠层（各中间层的尺寸尚未展开）
     mask: MaskSetting | None = None  # None：记录太短，没有这些字段
+    offsets: tuple[tuple[int, int], ...] = ()  # 铜皮中心相对 (x, y) 的偏移：顶层、中间层、底层，没有旋转时的方向；空表示都没有偏移
+    hidden: frozenset[int] = frozenset()  # 去掉了焊环的中间信号层（Altium 的 Remove Unused Pad Shapes）。铺铜会靠得更近，把焊环画回去就可能短路
+    custom: tuple[tuple[int, int], ...] = ()  # 自定义形状：((层, 区域序号), …)，这一层的铜皮是基本形状加上那块区域
+
+    @property
+    def graphic(self) -> bool:
+        """画在丝印、阻焊、锡膏、机械等层上的“焊盘”：只是一块图形，没有铜，也不是引脚。"""
+        return self.layer != MULTI_LAYER and not is_copper(self.layer)
+
+    @property
+    def buried(self) -> bool:
+        """只画在某个内层上的焊盘，例如放在内层的网络连接点。嘉立创EDA 的焊盘只能在顶层、底层或者贯穿各层。"""
+        return self.layer not in (TOP_LAYER, BOTTOM_LAYER, MULTI_LAYER) and is_copper(self.layer)
+
+    def centre(self, side: int) -> tuple[int, int]:
+        """这一层上铜皮的中心。有偏移的焊盘，(x, y) 是孔的位置，铜皮不以它为中心；贴片焊盘也可以有偏移。"""
+        if not self.offsets:
+            return self.x, self.y
+        dx, dy = self.offsets[0 if side == TOP_LAYER else 2 if side == BOTTOM_LAYER else 1]
+        a = math.radians(self.rotation)
+        return round(self.x + dx * math.cos(a) - dy * math.sin(a)), round(self.y + dx * math.sin(a) + dy * math.cos(a))
 
     def on_side(self, side: int) -> tuple[str, tuple[int, int], int]:
-        """顶层（1）或底层（32）上的 (形状, 尺寸, 圆角半径)，圆角半径为内部单位。"""
-        if side == BOTTOM_LAYER:
+        """某一层上的 (形状, 尺寸, 圆角半径)，圆角半径为内部单位。中间层都一样，给哪一层的编号都行。"""
+        if side not in (TOP_LAYER, BOTTOM_LAYER) and self.size_mid != (0, 0):
+            shape, size, percent = self.shape_mid or self.shape_top, self.size_mid, self.corner_radius[2]
+        elif side == BOTTOM_LAYER:
             shape, size, percent = self.shape_bottom or self.shape_top, self.size_bottom, self.corner_radius[1]
             if size == (0, 0):
                 size = self.size_top
@@ -282,6 +305,12 @@ class Via:
     layer_end: int
     component: int | None = None  # 属于器件的过孔，例如芯片散热焊盘下的过孔
     mask: MaskSetting | None = None
+    hidden: frozenset[int] = frozenset()  # 同 Pad.hidden
+    stack: tuple[int, ...] = ()  # 第 1–32 层各自的直径；各层都与 diameter 相同时为空
+
+    def on_layer(self, layer: int) -> int:
+        """某一铜层上的直径。"""
+        return self.stack[layer - 1] if self.stack and layer <= 32 else self.diameter
 
 
 @dataclass(frozen=True)
@@ -299,6 +328,7 @@ class Track:
     plane_border: bool = False  # 内电层边界线：铺铜索引为 0xFFFE，只出现在内电层上
     keepout: bool = False  # 禁止布线用的线，不输出到制造文件；标志位与区域相同（第 2 字节的 0x02）
     union: int | None = None  # 所属联合体（SmartUnions 的 UNIONINDEX），例如等长调节图案
+    dimension: bool = False  # 尺寸标注上的线。文件里只存标注的参数，线是按参数画出来的，排在文件里的走线后面
 
 
 @dataclass(frozen=True)
@@ -331,12 +361,19 @@ class Text:
     text: str
     is_designator: bool
     is_comment: bool
-    source: str  # "unicode"：取自 WideStrings6；"legacy"：8 位副本按代码页解码
+    source: str  # "unicode"：取自 WideStrings6；"legacy"：8 位副本按代码页解码；"dimension"：尺寸标注的数值
     legacy_lossy: bool  # 8 位副本与 UTF-16 副本不一致（例如 Ω 被写成 O）
     mirrored: bool = False  # C1–C4 里底层丝印上的文字都是镜像的
     stroke_width: int = 0  # 笔画宽度；TrueType 文字也有这个值，但不参与绘制
     font_type: int = 0  # 0 笔画字体，1 TrueType，2 条形码
     box: tuple[int, int] = (0, 0)  # 文字框的宽和高；没有时为 0
+    font: str = ""  # TrueType 字体名
+    bold: bool = False
+    italic: bool = False
+    inverted: bool = False  # 反白：一块底，字是镂空的
+    margin: int = 0  # 反白的底比字每边大多少
+    framed: bool = False  # 放在固定大小的文字框里（尺寸见 box），锚点是框的左下角；否则锚点是字的起点
+    justification: int = 3  # 文字在框里的位置：1–3 靠左，4–6 居中，7–9 靠右；每组依次为上、中、下
 
 
 @dataclass(frozen=True)
@@ -385,6 +422,7 @@ class Region:
     holes: tuple[tuple[tuple[int, int], ...], ...] = ()
     name: str = ""
     cutout: bool = False  # 板内开槽（ISBOARDCUTOUT）：把这一块板子挖掉，例如连接器的定位孔
+    pad: int | None = None  # 属于哪个自定义形状的焊盘（焊盘序号），见 Pad.custom
 
 
 @dataclass(frozen=True)
@@ -487,6 +525,27 @@ class Board:
     origin: tuple[int, int] = (0, 0)  # 用户原点（ORIGINX、ORIGINY）：Altium 界面上显示的坐标以它为零点
     copper_openings: list[CopperOpening] = field(default_factory=list)
     custom_mask_pads: tuple[int, ...] = ()  # 在 CustomMaskShapes 里另存了开窗形状的焊盘，含义没有核对过，未采用
+    lost_dimensions: tuple[tuple[int, int, int], ...] = ()  # 画在制造层上、但没有画出来的尺寸标注：(层, x, y)
+    fonts: object = field(default=None, repr=False, compare=False)  # 嵌在文件里的字体，见 fonts.FontSet
+
+    @property
+    def copper_pads(self) -> list[Pad]:
+        """真正的焊盘，不含画在丝印等层上的（见 Pad.graphic）。"""
+        return [p for p in self.pads if not p.graphic]
+
+    @property
+    def placed_pads(self) -> list[Pad]:
+        """在嘉立创EDA 里能写成焊盘的。只在内层上的写成了铜皮，不在其中（见 Pad.buried）。"""
+        return [p for p in self.copper_pads if not p.buried]
+
+    def shown(self, text: Text) -> bool:
+        """这条文字画不画出来：空的不画，器件的位号和注释可以关掉。"""
+        if not text.text.strip():
+            return False
+        if text.component is None:
+            return True
+        owner = self.components[text.component]
+        return not (text.is_designator and not owner.name_on or text.is_comment and not owner.comment_on)
 
     def region_net(self, region: Region) -> int | None:
         if region.net is not None or region.polygon is None:
@@ -502,23 +561,23 @@ class Board:
     def net_name(self, index: int | None) -> str | None:
         return None if index is None else self.nets[index].name
 
-    def _pins(self) -> dict[tuple[str, str], set[str | None]]:
+    def _pins(self, pads: list[Pad] | None = None) -> dict[tuple[str, str], set[str | None]]:
         pins: dict[tuple[str, str], set[str | None]] = {}
-        for pad in self.pads:
+        for pad in self.copper_pads if pads is None else pads:
             if pad.component is None:
                 continue  # 不属于器件的自由焊盘不进网表
             key = (self.components[pad.component].designator, pad.name)
             pins.setdefault(key, set()).add(self.net_name(pad.net))
         return pins
 
-    def pad_netlist(self) -> dict[tuple[str, str], str | None]:
-        """焊盘级网表：(位号, 焊盘号) → 网络名，未连接为 None。
+    def pad_netlist(self, pads: list[Pad] | None = None) -> dict[tuple[str, str], str | None]:
+        """焊盘级网表：(位号, 焊盘号) → 网络名，未连接为 None。pads 不给时是全部焊盘。
 
         同一器件里同名的多个焊盘（如散热焊盘分成几块）网络一致时合并为一个引脚；
         网络不一致的引脚见 pin_conflicts()，这里取名称排序后的第一个。
         """
         netlist = {}
-        for key, nets in self._pins().items():
+        for key, nets in self._pins(pads).items():
             named = sorted(n for n in nets if n is not None)
             netlist[key] = named[0] if named else None
         return dict(sorted(netlist.items(), key=lambda kv: (natural_key(kv[0][0]), natural_key(kv[0][1]))))
@@ -535,7 +594,7 @@ class Board:
         counts = {
             "nets": len(self.nets),
             "components": len(self.components),
-            "pads": len(self.pads),
+            "pads": len(self.copper_pads),
             "through_hole_pads": sum(1 for p in self.pads if p.hole > 0),
             "pins": len(self._pins()),
             "vias": len(self.vias),
@@ -605,7 +664,7 @@ class Board:
                 "fills": len(self.fills),
                 "keepout_fills": sum(1 for f in self.fills if f.keepout),
             },
-            "pad_shapes": dict(sorted(Counter(p.shape_top for p in self.pads).items())),
+            "pad_shapes": dict(sorted(Counter(p.shape_top for p in self.copper_pads).items())),
             "hole_shapes": dict(sorted(Counter(p.hole_shape for p in self.pads if p.hole > 0).items())),
             "rules": {
                 "total": len(self.rules),

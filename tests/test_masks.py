@@ -1,9 +1,10 @@
 """阻焊、锡膏开窗。真实工程上的核对在 test_cases.py（与原厂的阻焊、锡膏 Gerber 逐个对照）。"""
 
+import math
 from dataclasses import replace
 
 import pytest
-from synthetic import MIL, build_cfb, codepoints, gerber_text, pad_record, prop_record, region_record, sample_pcbdoc, storage, via_record
+from synthetic import MIL, build_cfb, gerber_text, pad_record, prop_record, region_record, sample_pcbdoc, storage, via_record
 
 from portproof.cfb import CompoundFile
 from portproof.ir import CopperOpening, MaskSetting, Region, Rule, Vertex
@@ -71,15 +72,14 @@ def test_rule_without_an_expansion_is_not_used():
     assert notes == {"开窗规则 Percent 没有参数 EXPANSION，没有采用": 1}
 
 
-def test_records_without_settings_follow_the_rule_and_are_not_prechecked(tmp_path):
+def test_records_without_settings_follow_the_rule(tmp_path):
     board = read(pads=[smd("1", 1000)], vias=[])
     board = replace(board, pads=[replace(board.pads[0], mask=None)])
     assert Masks(board).opening(board.pads[0]) is None
-    pad = [(1000 * MIL, 500 * MIL, "R,0.02000X0.02400")]
-    for name, function in (("t", "Copper,L1,Top,Signal"), ("s", "Soldermask,Top")):
-        (tmp_path / f"{name}.gbr").write_text(gerber_text(pad, file_function=function))
+    for name, size, function in (("t", "R,0.02000X0.02400", "Copper,L1,Top,Signal"), ("s", "R,0.02800X0.03200", "Soldermask,Top")):
+        (tmp_path / f"{name}.gbr").write_text(gerber_text([(1000 * MIL, 500 * MIL, size)], file_function=function))
     check = next(c for c in precheck(board, load_sources(tmp_path)).checks if c.key == "openings")
-    assert check.status == "skip" and "没有开窗设置" in check.summary
+    assert check.status == "pass", check.examples
 
 
 def test_copper_shapes_with_their_own_openings():
@@ -96,23 +96,26 @@ def test_copper_shapes_with_their_own_openings():
     assert masks.on_copper("fills", board.regions[0]) == []
 
 
-def test_grown_region_keeps_sharp_corners_and_shrinks_holes():
+def test_grown_region_gets_round_corners_and_its_holes_shrink():
+    """Altium 放大铜皮的开窗时，拐角是圆的，与盲测 B5、B8 的原厂阻焊文件一致。"""
     ring = tuple(Vertex(x * MIL, y * MIL) for x, y in ((0, 0), (100, 0), (100, 60), (0, 60)))
     region = Region(0, 1, None, None, None, False, 0, ring, (tuple((x * MIL, y * MIL) for x, y in ((40, 20), (60, 20), (60, 40), (40, 40))),))
     assert grown(region, 0) == [region]
     (big,) = grown(region, 3 * MIL)
-    corners = {(v.x // MIL, v.y // MIL) for v in big.outline}
-    assert corners == {(-3, -3), (103, -3), (103, 63), (-3, 63)} and {(x // MIL, y // MIL) for x, y in big.holes[0]} == {(43, 23), (57, 23), (57, 37), (43, 37)}
+    xs, ys = [v.x / MIL for v in big.outline], [v.y / MIL for v in big.outline]
+    assert (min(xs), min(ys), max(xs), max(ys)) == (-3, -3, 103, 63)
+    assert min(math.hypot(x + 3, y + 3) for x, y in zip(xs, ys)) == pytest.approx(3 * (math.sqrt(2) - 1), abs=0.05)  # 离尖角最近的点在圆弧中间
+    assert {(x // MIL, y // MIL) for x, y in big.holes[0]} == {(43, 23), (57, 23), (57, 37), (43, 37)}
     assert grown(replace(region, holes=()), -30 * MIL) == []
 
 
-@pytest.mark.parametrize("change, status, words", [
-    ({}, "pass", "4 个开窗全部对上（顶层阻焊 3、顶层锡膏 1）"),
-    ({"size": (29, 32)}, "fail", "形状或尺寸不同 1 个"),
-    ({"drop": True}, "fail", "Gerber 里缺 1 个"),
-    ({"extra": True}, "fail", "Gerber 多出 1 个"),
+@pytest.mark.parametrize("change, differences, example", [
+    ({}, 0, ""),
+    ({"size": (29, 32)}, 2, "原厂文件多出 0.002"),  # 左右各宽 0.5 mil，超出 10 µm 的容差
+    ({"drop": True}, 1, "原厂文件少了 0.5174 mm²，在过孔 #1"),
+    ({"extra": True}, 1, "原厂文件多出"),
 ])
-def test_precheck_pairs_openings_with_the_mask_gerbers(tmp_path, change, status, words):
+def test_precheck_compares_openings_with_the_mask_gerbers(tmp_path, change, differences, example):
     """顶层：一个按规则的贴片焊盘（20 × 24，扩 4）、一个手动扩 0 的通孔焊盘、一个不盖油的过孔；底层都盖油。"""
     board = read(pads=[smd("1", 1000), smd("2", 1500, layer=74, hole=10 * MIL, shape=1, size=(30 * MIL, 30 * MIL), solder=0, solder_bottom=NEVER)],
                  vias=[via_record(net=0, x=500 * MIL, y=500 * MIL, diameter=24 * MIL, hole=12 * MIL, tent=0x40)])
@@ -128,4 +131,18 @@ def test_precheck_pairs_openings_with_the_mask_gerbers(tmp_path, change, status,
     for name, flashes, function in (("t", copper, "Copper,L1,Top,Signal"), ("s", solder, "Soldermask,Top"), ("p", [at(1000, rect(20, 24))], "Paste,Top")):
         (tmp_path / f"{name}.gbr").write_text(gerber_text(flashes, file_function=function))
     check = next(c for c in precheck(board, load_sources(tmp_path)).checks if c.key == "openings")
-    assert (check.status, words in check.summary) == (status, True), check.summary
+    assert (check.status, check.details["layers"], check.details["differences"]) == ("fail" if differences else "pass", 2, differences), check.examples
+    assert example in "".join(check.examples)
+
+
+def test_rule_with_separate_expansions_for_the_two_sides():
+    apart = Rule("Solder", "SolderMaskExpansion", True, 1, "All", params={"EXPANSION": "4mil", "EXPANSIONBOTTOM": "2mil", "USESEPARATEEXPANSIONS": "TRUE", "ISTENTINGTOP": "FALSE"})
+    square = [(0, 0), (100 * MIL, 0), (100 * MIL, 50 * MIL), (0, 50 * MIL)]
+    info = [prop_record({"PRIMITIVEINDEX": str(k), "PRIMITIVEOBJECTID": "Region", "TYPE": "Mask", "SOLDERMASKEXPANSIONMODE": "Rule", "PASTEMASKEXPANSIONMODE": "None"}) for k in (0, 1)]
+    board = read(pads=[smd("1", 100), smd("2", 200, layer=32)], rules=[apart, RULES[1]],
+                 **storage("ShapeBasedRegions6", [region_record(square), region_record(square, layer=32)]), **storage("ExtendedPrimitiveInformation", info))
+    masks = Masks(board)
+    assert masks.default == Opening((4 * MIL, 2 * MIL), 0) and [masks.opening(p) for p in board.pads] == [None, None]
+    assert [(w.layer, w.expansion // MIL) for w in masks.windows() if w.kind == "pad" and w.layer in (37, 38)] == [(37, 4), (38, 2)]
+    assert [masks.on_copper("regions", r) for r in board.regions] == [[(37, 4 * MIL)], [(38, 2 * MIL)]]
+    assert Masks(replace(board, rules=[replace(apart, params={**apart.params, "USESEPARATEEXPANSIONS": "FALSE"}), RULES[1]])).default == Opening((4 * MIL, 4 * MIL), 0)

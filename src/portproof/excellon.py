@@ -53,6 +53,12 @@ class DrillFile:
     tools: dict[int, int] = field(default_factory=dict)  # 刀具号 → 直径
     hits: list[DrillHit] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    tool_step: int = 0  # 刀具直径最后一位是多少，内部单位
+
+    @property
+    def step(self) -> int:
+        """坐标最后一位是多少，内部单位。"""
+        return (from_inch if self.units == "inch" else from_mm)(10 ** -self.digits[1])
 
 
 _TOOL_DEF = re.compile(r"T(\d+)(?:[A-BD-Z][-+\d.]*)*C(\d*\.?\d+)")
@@ -82,6 +88,7 @@ def parse_excellon(text: str, name: str = "") -> DrillFile:
     plated: bool | None = None
     tool_defs: dict[int, tuple[float, bool | None]] = {}
     warnings: list[str] = []
+    decimals = 0
 
     # ---- 文件头 ----
     i = 0
@@ -109,6 +116,7 @@ def parse_excellon(text: str, name: str = "") -> DrillFile:
         match = _TOOL_DEF.fullmatch(line)
         if match:
             tool_defs[int(match.group(1))] = (float(match.group(2)), plated)
+            decimals = max(decimals, len(match.group(2).partition(".")[2]))
             continue
         if line in ("FMAT,2", "ICI,OFF", "VER,1", "G90"):
             continue
@@ -134,7 +142,7 @@ def parse_excellon(text: str, name: str = "") -> DrillFile:
             body = body.ljust(n_int + n_dec, "0")
         return to_units(sign * int(body) / 10**n_dec)
 
-    result = DrillFile(name, units, digits, zeros, {t: to_units(d) for t, (d, _) in tool_defs.items()}, [], warnings)
+    result = DrillFile(name, units, digits, zeros, {t: to_units(d) for t, (d, _) in tool_defs.items()}, [], warnings, to_units(10 ** -decimals))
 
     # ---- 正文 ----
     tool: int | None = None

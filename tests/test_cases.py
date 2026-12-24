@@ -3,6 +3,7 @@
 import functools
 import math
 import os
+from collections import Counter
 
 import pytest
 
@@ -11,9 +12,10 @@ from portproof.cases import check_expectations, default_data_dir, load_cases
 from portproof.cli import main
 from portproof.gerber import aperture_shape, parse_gerber
 from portproof.ir import BOTTOM_LAYER, TOP_LAYER, UNITS_PER_MIL, from_mm
+from portproof.masks import Masks
 from portproof.pcbdoc import FRAMING, read_pcbdoc
 from portproof.planes import plane_holes
-from portproof.precheck import _iter_files, load_sources, precheck
+from portproof.precheck import _iter_files, align, load_sources, precheck
 from portproof.writer import LayerMap, convert
 
 CASES = load_cases()
@@ -105,7 +107,7 @@ def test_plane_holes_match_the_fab_negatives(case_board):
     if case.id not in PLANES:
         return
     folder = case.local_path(default_data_dir(), "gerber")
-    dx, dy = precheck(board, load_sources(folder)).gerber_offset
+    dx, dy = align(board, load_sources(folder))[0]
     texts = {name: data.decode("latin-1") for name, data in _iter_files(folder)}
     for layer, ending in PLANES[case.id].items():
         gerber = parse_gerber(next(t for n, t in texts.items() if n.endswith(ending)), ending)
@@ -159,15 +161,16 @@ def test_through_pads_are_hidden_only_on_planes_they_do_not_join(case_board):
         assert joined == PLANE_PADS[case.id][layer.id][1]
 
 
-# 用例 → 阻焊层、锡膏层上应有的开窗数。都与原厂文件逐个对上
-OPENINGS = {"C1": (172, 47, 125, 0), "C2": (124, 65, 63, 0), "C3": (497, 242, 469, 214)}
+# 用例 → 顶层阻焊、底层阻焊、顶层锡膏、底层锡膏上焊盘和过孔的开窗数
+OPENINGS = {"C1": (172, 47, 125, 0), "C2": (124, 65, 59, 0), "C3": (411, 242, 441, 210)}
 
 
 def test_openings_match_the_fab_masks(case_board):
-    """每个焊盘、过孔的阻焊和锡膏开窗，与原厂文件逐个配对：位置、形状、尺寸都要一致，不多不少。"""
+    """每个焊盘、过孔的阻焊和锡膏开窗，与原厂文件逐层相减没有差别。"""
     case, board = case_board
     if case.id not in OPENINGS:
         return
     check = next(c for c in precheck(board, load_sources(case.local_path(default_data_dir(), "gerber"))).checks if c.key == "openings")
-    assert check.status == "pass" and check.details["absent"] == [], check.summary
-    assert tuple(check.details["layers"].values()) == OPENINGS[case.id]
+    assert (check.status, check.details["layers"], check.details["absent"]) == ("pass", 4, []), check.summary
+    counts = Counter(w.layer for w in Masks(board).windows())
+    assert tuple(counts[k] for k in (37, 38, 35, 36)) == OPENINGS[case.id]

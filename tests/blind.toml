@@ -1,0 +1,1310 @@
+# 盲测清单：30 块没见过的公开板子，外加 7 块候补。说明和规则见 docs/blind-test.md。
+#
+# 格式与 cases.toml 相同。编号 B1–B30 与文档里的编号一致，R1–R7 是候补。
+# role：core 为先测的 20 块；stretch 为留作验收的 10 块和候补，用到时才下载。
+#
+#   portproof fetch --cases-file tests/blind.toml           # 只下载先测的 20 块，约 192 MB
+#   portproof migrate cases/B1/L-ink.PcbDoc --gerber cases/B1/gerber
+
+schema = 1
+
+[[case]]
+id = "B1"
+title = "L-ink 电子墨水屏 NFC 卡片"
+repo = "peng-zhihui/L-ink_Card"
+commit = "e564ff6e246ad2e57836813481b42121a3032d55"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "L-ink.PcbDoc"
+files = [
+  { path = "Hardware/source/L-ink.PcbDoc", size = 4905472, blob = "9149b0f6d68bc6ba3caec4ed66ea597c623be6a0", to = "L-ink.PcbDoc" },
+  { path = "Hardware/release/Gerber/L-ink-RoundHoles.TXT", size = 924, blob = "cb9f240f993787cc1f86181584115d770f4a1c58", to = "gerber/L-ink-RoundHoles.TXT" },
+  { path = "Hardware/release/Gerber/L-ink-SlotHoles.TXT", size = 242, blob = "906ea9a2ad3821a726909ed33e552ef468206500", to = "gerber/L-ink-SlotHoles.TXT" },
+  { path = "Hardware/release/Gerber/L-ink.DRR", size = 1448, blob = "e88754dee0373155e98457086bf886695ff9220a", to = "gerber/L-ink.DRR" },
+  { path = "Hardware/release/Gerber/L-ink.EXTREP", size = 1682, blob = "d7aa019c2b0c074bc8dbcf1e35140d4e9a6477e6", to = "gerber/L-ink.EXTREP" },
+  { path = "Hardware/release/Gerber/L-ink.GBL", size = 46461, blob = "99d0aefd35311a1eb548079826bec31ff063be2c", to = "gerber/L-ink.GBL" },
+  { path = "Hardware/release/Gerber/L-ink.GBO", size = 15264, blob = "d0fcf5b58b7f47f100836af67ee58c1e7b6b87d9", to = "gerber/L-ink.GBO" },
+  { path = "Hardware/release/Gerber/L-ink.GBP", size = 2095, blob = "fd5cf4ba0c10421eb29cc3e99f413ba765297c93", to = "gerber/L-ink.GBP" },
+  { path = "Hardware/release/Gerber/L-ink.GBS", size = 26938, blob = "6f3987206b22272bf2fef47ac7175e7c47193632", to = "gerber/L-ink.GBS" },
+  { path = "Hardware/release/Gerber/L-ink.GKO", size = 272, blob = "df2c3c958f566636d769c81bb82c87cd5211eaad", to = "gerber/L-ink.GKO" },
+  { path = "Hardware/release/Gerber/L-ink.GM1", size = 46357, blob = "d014b43ab71457f12fbdd5045f8318e921b9bbaa", to = "gerber/L-ink.GM1" },
+  { path = "Hardware/release/Gerber/L-ink.GM13", size = 8634, blob = "ff26005f055fef2fcc021865268a40c7c012c492", to = "gerber/L-ink.GM13" },
+  { path = "Hardware/release/Gerber/L-ink.GM14", size = 6088, blob = "e44ff936605866156cd31c456bce058857c322a1", to = "gerber/L-ink.GM14" },
+  { path = "Hardware/release/Gerber/L-ink.GM15", size = 553, blob = "2fd8af60887cd286a6610428b6993a10456957ad", to = "gerber/L-ink.GM15" },
+  { path = "Hardware/release/Gerber/L-ink.GM4", size = 150, blob = "e19b7c9118dd74c6921c600e3a5b4eafe0e86bdc", to = "gerber/L-ink.GM4" },
+  { path = "Hardware/release/Gerber/L-ink.GTL", size = 116822, blob = "5493185da13614c12b4ac82c86c1168948d8df41", to = "gerber/L-ink.GTL" },
+  { path = "Hardware/release/Gerber/L-ink.GTO", size = 48095, blob = "4e4d4c2715ca797157d8d3b5ca10e18e97583873", to = "gerber/L-ink.GTO" },
+  { path = "Hardware/release/Gerber/L-ink.GTP", size = 12049, blob = "da9e2f27eddc3b8ab16f904dc3f4b5d7224e79f0", to = "gerber/L-ink.GTP" },
+  { path = "Hardware/release/Gerber/L-ink.GTS", size = 12272, blob = "8edc01310b25eab6e6a33e23e3e02bb91189156d", to = "gerber/L-ink.GTS" },
+  { path = "Hardware/release/Gerber/L-ink.LDP", size = 270, blob = "5bd9d97c9ef01862b80eac00d7017162087a8e5d", to = "gerber/L-ink.LDP" },
+  { path = "Hardware/release/Gerber/L-ink.REP", size = 5992, blob = "1b54df421047b3359843cc62165aa2b1f499aa23", to = "gerber/L-ink.REP" },
+]
+
+[[case]]
+id = "B2"
+title = "Dream 96 无线键盘"
+repo = "Moxu0212/Wireless-Keyboard"
+commit = "5b2cde191701c60038b038f7f7b05e589d9cca5f"
+license = "GPL-3.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "Dream_96_V2.0.PcbDoc"
+files = [
+  { path = "HW/Dream_96_V2.0.PcbDoc", size = 11204096, blob = "2a1b8192cce6424bd7c79b10ac6a6b79004859f9", to = "Dream_96_V2.0.PcbDoc" },
+  { path = "Gerber/Dream_96_V2.0-RoundHoles-NonPlated.TXT", size = 3984, blob = "2d94c3edfa43ae58537ec1f35db5dd0cb393c265", to = "gerber/Dream_96_V2.0-RoundHoles-NonPlated.TXT" },
+  { path = "Gerber/Dream_96_V2.0-RoundHoles-Plated.TXT", size = 5469, blob = "d33b5c5fa72ef6d3ee38d9b3f7995fb3e48e6136", to = "gerber/Dream_96_V2.0-RoundHoles-Plated.TXT" },
+  { path = "Gerber/Dream_96_V2.0-SlotHoles-NonPlated.TXT", size = 288, blob = "58d7602b9452c3a7b752e14caa699001087d3e37", to = "gerber/Dream_96_V2.0-SlotHoles-NonPlated.TXT" },
+  { path = "Gerber/Dream_96_V2.0-SlotHoles-Plated.TXT", size = 339, blob = "274bd7f29484fe53d007f86cde758d297260e7d2", to = "gerber/Dream_96_V2.0-SlotHoles-Plated.TXT" },
+  { path = "Gerber/Dream_96_V2.0.DRR", size = 2950, blob = "75672f2b50f242838c342a4223c6d99a4675420c", to = "gerber/Dream_96_V2.0.DRR" },
+  { path = "Gerber/Dream_96_V2.0.EXTREP", size = 1592, blob = "dd93eb5752fae50e0d73128218426509424d5aa1", to = "gerber/Dream_96_V2.0.EXTREP" },
+  { path = "Gerber/Dream_96_V2.0.GBL", size = 1569094, blob = "12886495a30a0f19fd32209bc2ee59018a6ffec5", to = "gerber/Dream_96_V2.0.GBL" },
+  { path = "Gerber/Dream_96_V2.0.GBO", size = 217997, blob = "6d2b6cad0eb2295a938960b685de2bec6921e155", to = "gerber/Dream_96_V2.0.GBO" },
+  { path = "Gerber/Dream_96_V2.0.GBP", size = 2637, blob = "745eeef1afdcad4bd01651a5e15be512aabda7d7", to = "gerber/Dream_96_V2.0.GBP" },
+  { path = "Gerber/Dream_96_V2.0.GBS", size = 15628, blob = "64ab3f0462be501f858912e3ce41580eee1e3325", to = "gerber/Dream_96_V2.0.GBS" },
+  { path = "Gerber/Dream_96_V2.0.GKO", size = 4493, blob = "c1076dc24c9f5c34e17275f98252f55a2e750d8a", to = "gerber/Dream_96_V2.0.GKO" },
+  { path = "Gerber/Dream_96_V2.0.GM1", size = 75, blob = "9a6babd061035797413bad9fe5e218624d2eaaa5", to = "gerber/Dream_96_V2.0.GM1" },
+  { path = "Gerber/Dream_96_V2.0.GM13", size = 354, blob = "1cf2fd83ae819f6fb8a13919b156abde9b82142d", to = "gerber/Dream_96_V2.0.GM13" },
+  { path = "Gerber/Dream_96_V2.0.GM15", size = 18112, blob = "e20bd94bbb364261abab38b2016cd2af9e62a728", to = "gerber/Dream_96_V2.0.GM15" },
+  { path = "Gerber/Dream_96_V2.0.GTL", size = 1518928, blob = "bf7acb137a401e4120a8d738450b053a93bd5669", to = "gerber/Dream_96_V2.0.GTL" },
+  { path = "Gerber/Dream_96_V2.0.GTO", size = 27590, blob = "ac4e3fd1d5ca97d0750b5582f4dad8fda223c367", to = "gerber/Dream_96_V2.0.GTO" },
+  { path = "Gerber/Dream_96_V2.0.GTP", size = 1013, blob = "d0e6ed430b78bb92da01fe557745caa317d9bda2", to = "gerber/Dream_96_V2.0.GTP" },
+  { path = "Gerber/Dream_96_V2.0.GTS", size = 14024, blob = "7978453a554e94763a3171fea25efceb76be107c", to = "gerber/Dream_96_V2.0.GTS" },
+  { path = "Gerber/Dream_96_V2.0.LDP", size = 537, blob = "e8c2971c62c3ac8653a16c0a66978fc7249937be", to = "gerber/Dream_96_V2.0.LDP" },
+  { path = "Gerber/Dream_96_V2.0.REP", size = 5950, blob = "478d3bcb6675668e778b1a6a8da4a002833c4a53", to = "gerber/Dream_96_V2.0.REP" },
+  { path = "Gerber/Status Report.Txt", size = 485, blob = "178e6c35bb746b56631ff3a44ed1205e0026456c", to = "gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "B3"
+title = "声音采集器（课程项目）"
+repo = "siyouluo/SoundCollector"
+commit = "5969cdf3316200b89dc493844d62cf18fc13ec1e"
+license = "GPL-3.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "soundcollector.PcbDoc"
+files = [
+  { path = "AltiumDesignerProject/soundcollector.PcbDoc", size = 9648640, blob = "6f11ae5d3911b64f49c56ed9c5e80594d9b49ad9", to = "soundcollector.PcbDoc" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/Status Report.Txt", size = 390, blob = "1343a42a859925044a4c1b03fa9a83984fdb4a26", to = "gerber/Status Report.Txt" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector-RoundHoles.TXT", size = 935, blob = "7e3aac73f1a48fc6ca65ab5665ec49cc0c4f6f19", to = "gerber/soundcollector-RoundHoles.TXT" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector-SlotHoles.TXT", size = 296, blob = "49afce054a0020fdb6788fdf5c199d541c03fb3b", to = "gerber/soundcollector-SlotHoles.TXT" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.DRL", size = 914, blob = "ef825e4d84356b0224ba0853992e238bc183ad65", to = "gerber/soundcollector.DRL" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.DRR", size = 1491, blob = "6dd3b62dcab6ff2f3ef35e771647b7099192bc89", to = "gerber/soundcollector.DRR" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.EXTREP", size = 714, blob = "ae748876e5b668a8a02214c4c2e15429d1ff1229", to = "gerber/soundcollector.EXTREP" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.GBL", size = 8464, blob = "7f1250a76b9a9d4ff088a0b8437519a805b0d807", to = "gerber/soundcollector.GBL" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.GBS", size = 3095, blob = "ea15c78b7dd5c0691650ae0eaa526cc21f1e8fe7", to = "gerber/soundcollector.GBS" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.GM1", size = 1284, blob = "d8938f7aaa92c69a4beec5260991652715597f7e", to = "gerber/soundcollector.GM1" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.GM13", size = 4925, blob = "8cd9c0ebb3b522d1e528cf6416a29d7fab694015", to = "gerber/soundcollector.GM13" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.GM15", size = 6723, blob = "369f9889a09ce914cbdb9202cd980bd439b76158", to = "gerber/soundcollector.GM15" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.GTL", size = 24197, blob = "c464a81cb75de234ba356dece016e5fe74dbc020", to = "gerber/soundcollector.GTL" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.GTO", size = 181898, blob = "2e36cac505009ef75bdc6fc1d5348dd44b2abfc7", to = "gerber/soundcollector.GTO" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.GTP", size = 2799, blob = "73510f5ba26df1334d26641dc5a85b715cc8b413", to = "gerber/soundcollector.GTP" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.GTS", size = 5184, blob = "ba5137a4340baa5a51a58879555106b5b80d6a5f", to = "gerber/soundcollector.GTS" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.LDP", size = 298, blob = "bc9d37b9f8cc22aea8fcc270bac1d02da52c7a31", to = "gerber/soundcollector.LDP" },
+  { path = "AltiumDesignerProject/Project Outputs for SoundCollector/soundcollector.REP", size = 790, blob = "c7a0fdccb52f28aeab25529e4c6e38e22b190912", to = "gerber/soundcollector.REP" },
+]
+
+[[case]]
+id = "B4"
+title = "四位辉光钟"
+repo = "kmakise/NixieX4V1"
+commit = "dc4166f00542cd0341babcf9fc3b09f44bef5f9c"
+license = "BSD-3-Clause"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "NixiePCB_V1.00.PcbDoc"
+files = [
+  { path = "PCBproject/NixieProject/NixiePCB_V1.00.PcbDoc", size = 12391424, blob = "48f5e864811aeb37a82ffc113970c024aef1155b", to = "NixiePCB_V1.00.PcbDoc" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00-RoundHoles.TXT", size = 4941, blob = "0a2f7da40fa02f81acfa4b209a2b4560cce8e005", to = "gerber/NixiePCB_V1.00-RoundHoles.TXT" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00-SlotHoles.TXT", size = 218, blob = "b983b8bdfb178edfe9a0e0bbc572175f3f0b1d52", to = "gerber/NixiePCB_V1.00-SlotHoles.TXT" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.DRR", size = 1608, blob = "3cd67dbce3de163e5580e943392b2bf6cf19a306", to = "gerber/NixiePCB_V1.00.DRR" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.EXTREP", size = 1141, blob = "d6f7c3f9509016804931aa88bb06b15cefc1362b", to = "gerber/NixiePCB_V1.00.EXTREP" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.GBL", size = 202191, blob = "7dfd3e55d11938861b2c9fbbb1a78bdccf0269c7", to = "gerber/NixiePCB_V1.00.GBL" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.GBO", size = 1542152, blob = "369257ded1b40296d7b550dd21f2d621851b1e82", to = "gerber/NixiePCB_V1.00.GBO" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.GBP", size = 15165, blob = "680b5934ec72757a5dbabbde04a4afcbc16fe502", to = "gerber/NixiePCB_V1.00.GBP" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.GBS", size = 17108, blob = "de6b26fa2f178a814575e9f2897894c9d9fe9659", to = "gerber/NixiePCB_V1.00.GBS" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.GKO", size = 419, blob = "2fb4119959b6099f3d2bd0c0587275c420474d9a", to = "gerber/NixiePCB_V1.00.GKO" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.GTL", size = 104114, blob = "7f80ab1ea4ea2e1d2bc242ecad5ed2ef9c261d71", to = "gerber/NixiePCB_V1.00.GTL" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.GTO", size = 351345, blob = "95beee43908799e70e04309e625f4a98a2bf4fd7", to = "gerber/NixiePCB_V1.00.GTO" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.GTP", size = 453, blob = "d31b4487323915964095832d16465af7c961916b", to = "gerber/NixiePCB_V1.00.GTP" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.GTS", size = 2337, blob = "4130ec9dc319c4a539e1b852c0b387a6b896c778", to = "gerber/NixiePCB_V1.00.GTS" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.LDP", size = 295, blob = "64a85cd2cf3ab80aa584040ac3bb5f6a8f364b11", to = "gerber/NixiePCB_V1.00.LDP" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/NixiePCB_V1.00.REP", size = 4142, blob = "72fc016a3047b40b188e8279bf49ccadaef25a50", to = "gerber/NixiePCB_V1.00.REP" },
+  { path = "PCBproject/NixieProject/Project Outputs for NixieProject/Status Report.Txt", size = 350, blob = "a75cb46dbbfea6883b08fdcea0162d69dcedda57", to = "gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "B5"
+title = "100 路售货机电机驱动板"
+repo = "RenBuyi-code/vending-machine-100ch"
+commit = "c55243cbbc695788bde7e73f6f8764eebf393e1d"
+license = "Apache-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "货道电机驱动板.PcbDoc"
+files = [
+  { path = "HW/弹簧货道电机驱动板V0816/PCB/货道电机驱动板.PcbDoc", size = 32186368, blob = "8fe163646064f01ed5057081742f729186dbd056", to = "货道电机驱动板.PcbDoc" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/Status Report.Txt", size = 892, blob = "5b673a01e231f1ef2bcb32e1dc0e551da328d323", to = "gerber/Status Report.Txt" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板-Plated.TXT", size = 5447, blob = "1a47ae82ec03150b658ec1bcd794af0e3035d5b2", to = "gerber/货道电机驱动板-Plated.TXT" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.DRR", size = 1559, blob = "cc2f6468e0a84b381c75ceba157a216086cefdae", to = "gerber/货道电机驱动板.DRR" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.EXTREP", size = 1507, blob = "e3d7068c117ae64a438594e5157a5acf1decc20c", to = "gerber/货道电机驱动板.EXTREP" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GBL", size = 108061, blob = "af1e8fa7442fa17757e05833041c316526c7a7e0", to = "gerber/货道电机驱动板.GBL" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GBO", size = 247, blob = "4a27f125a037a09f8f2797205b8d1ea26e9c1673", to = "gerber/货道电机驱动板.GBO" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GBP", size = 245, blob = "52766752b10fe3015fce9a24bf3ef586dc42c636", to = "gerber/货道电机驱动板.GBP" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GBS", size = 1823, blob = "d6415be01658fb577de55253cc08d4831f7c8965", to = "gerber/货道电机驱动板.GBS" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GKO", size = 250, blob = "2d2527c392c4f64f4c5a2c286621252b7de2fa61", to = "gerber/货道电机驱动板.GKO" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GM1", size = 315, blob = "853ee13a8df1c9c89789352a62ec6d0bfe8462b6", to = "gerber/货道电机驱动板.GM1" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GM13", size = 5105, blob = "f4e979baf5519eeb66424b1175e9961f588acf71", to = "gerber/货道电机驱动板.GM13" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GM15", size = 12769, blob = "13eed2720a91726098b43bb8ae8595f50b56c6b4", to = "gerber/货道电机驱动板.GM15" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GTL", size = 542239, blob = "c478e35df89b64f453672a82a1709c623a79365c", to = "gerber/货道电机驱动板.GTL" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GTO", size = 842313, blob = "959eaeb6c6e28d0ed82185f4c09de32985f173e7", to = "gerber/货道电机驱动板.GTO" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GTP", size = 14024, blob = "93bd5a5ef9d4e85fee2aa355ba980fd15e57f3c4", to = "gerber/货道电机驱动板.GTP" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.GTS", size = 16338, blob = "45501d1b7f8a5b52f9aa3ac56462c48f63924cd8", to = "gerber/货道电机驱动板.GTS" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.LDP", size = 213, blob = "e250efb6739dead4ff33155a46b79ef4b67df13c", to = "gerber/货道电机驱动板.LDP" },
+  { path = "HW/弹簧货道电机驱动板V0816/Project/Project Outputs for 电机驱动/货道电机驱动板.REP", size = 6731, blob = "68955cdf7abbef4a0ef1a805d1bbce5c188ce328", to = "gerber/货道电机驱动板.REP" },
+]
+
+[[case]]
+id = "B6"
+title = "K001 三键键盘（量产产品）"
+repo = "SonicloudTech/sonicloud-open-hardware"
+commit = "51b6f28ff5f2b1dc65ccbf602ea2a2c287f19aab"
+license = "CERN-OHL-P-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "K001_3K_3M_ARGB V1.0三键键盘.PcbDoc"
+files = [
+  { path = "K001_FR2012/K001三键键盘-B85_打板/K001_3K_3M_ARGB V1.0三键键盘/K001_3K_3M_ARGB V1.0三键键盘.PcbDoc", size = 5712384, blob = "ecedca13959586146b7d1334fb006def3c5c94bd", to = "K001_3K_3M_ARGB V1.0三键键盘.PcbDoc" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘-RoundHoles.TXT", size = 3610, blob = "cef7ceb9242ed23b721645fd39af88976d4557d3", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘-RoundHoles.TXT" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘-SlotHoles.TXT", size = 383, blob = "b92e46fe8fdbc404a60059a165c525b86c4bd4dd", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘-SlotHoles.TXT" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.DRL", size = 3427, blob = "87cbe923f5d245b521d2a9bd238f02d9b479f5a1", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.DRL" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.DRR", size = 1717, blob = "09fbd3eaf7159fded18463326f2b039ebbd7e403", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.DRR" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.EXTREP", size = 1422, blob = "61e4e173720f0c73c51ee621950102157de7ed1b", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.EXTREP" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.GBL", size = 207958, blob = "9a3346e2c1688dd694c8bacb52b2843cfa58a9ff", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.GBL" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.GBO", size = 197100, blob = "8f0dd7e26387a060f786c152098ec8c37a97286a", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.GBO" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.GBP", size = 18744, blob = "7181b57826045eb40ee9b2f4673196c4732433ec", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.GBP" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.GBS", size = 12587, blob = "e3dcdcb2722151c2386e3380304be098a028d144", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.GBS" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.GM1", size = 8668, blob = "5666bbadeb9764fe740ef38df5b8a1b8e6277813", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.GM1" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.GTL", size = 96376, blob = "4a30da3ab133c7239cecae6d5990c2a5ad1f195f", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.GTL" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.GTO", size = 9926, blob = "b00f9cf9e0b5aee10f1bdfd3cb25edc80af4c810", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.GTO" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.GTP", size = 4749, blob = "e2e53f99f2919b4620a0be6c4b707ffbeca553c2", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.GTP" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.GTS", size = 5265, blob = "063dae64500acf72c36c3a7a3e75fb9f17739074", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.GTS" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.LDP", size = 358, blob = "4d452fbad550d7583cdfe2f96185023344a6e03e", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.LDP" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/K001_3K_3M_ARGB V1.0三键键盘.REP", size = 6998, blob = "78f29783fec52ce278d056939c0c31ba3bc34ce9", to = "gerber/K001_3K_3M_ARGB V1.0三键键盘.REP" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/Gerber/Project Outputs for MTX_T28_USB_2.4_BL-2012-B1/Status Report.Txt", size = 489, blob = "6c08370de015e8fc05a2565669b8f68858bc18da", to = "gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "B7"
+title = "HoloSpin 旋转 LED 显示屏"
+repo = "zhupingqi/HoloSpin"
+commit = "f2ac7d8d0a87c38471b5964bb483e2048605162e"
+license = "Apache-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "3208屏幕x8.PcbDoc"
+files = [
+  { path = "hardware/3208led2层板/3208屏幕x8.PcbDoc", size = 6830080, blob = "8374ad8691e91c93d2654dd6e0889601652b7206", to = "3208屏幕x8.PcbDoc" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.DRR", size = 1318, blob = "e808bcc16e2f9bee6cef3ff6515b9c7e4bfc1153", to = "gerber/3208屏幕x8.DRR" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.EXTREP", size = 1466, blob = "a5a7915a531a3fd25a82c2f9f9bef54fb7777433", to = "gerber/3208屏幕x8.EXTREP" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.GBL", size = 260698, blob = "25a2d27597510099bc578bba6f0a6a6d74d9f237", to = "gerber/3208屏幕x8.GBL" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.GBO", size = 45130, blob = "44320d9cd1eaeba0e794b206b0d9513286f74595", to = "gerber/3208屏幕x8.GBO" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.GBP", size = 7814, blob = "58bf23f23d24ab35d90dc257411616582ca6b81b", to = "gerber/3208屏幕x8.GBP" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.GBS", size = 8110, blob = "1b92b71398622ac5693a0afcc09f159e51df5cfb", to = "gerber/3208屏幕x8.GBS" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.GKO", size = 287, blob = "832bddf0d7e9f704aa77336099e0eb7fd2fda4c1", to = "gerber/3208屏幕x8.GKO" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.GM1", size = 748, blob = "d346790a9b1c85cd687efc93b1ffd98a5b7bdf9a", to = "gerber/3208屏幕x8.GM1" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.GTL", size = 257617, blob = "630885cfce516c470271156d70d3c677157347f5", to = "gerber/3208屏幕x8.GTL" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.GTO", size = 42886, blob = "9f549ba0acb60a9810b6e067cdd978a3ade8fdd0", to = "gerber/3208屏幕x8.GTO" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.GTP", size = 85988, blob = "506fd4c35ac2ff4590bb5f17059aab58358b9077", to = "gerber/3208屏幕x8.GTP" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.GTS", size = 86279, blob = "e90621945f95dacc36f3ed12ade81eda36ed1d60", to = "gerber/3208屏幕x8.GTS" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.LDP", size = 161, blob = "d98588087e32e5da51dbb846d31d5b57ab76a959", to = "gerber/3208屏幕x8.LDP" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.REP", size = 4498, blob = "b826d33031d376be40196a708e770193ac29eb48", to = "gerber/3208屏幕x8.REP" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/3208屏幕x8.TXT", size = 24288, blob = "251063aaf8f88710b8b72071bebc2ce8597c766a", to = "gerber/3208屏幕x8.TXT" },
+  { path = "hardware/3208led2层板/Project Outputs for 2层板屏幕/Status Report.Txt", size = 289, blob = "63854009bbc7e4fd377aad3bca9289e1992dee2f", to = "gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "B8"
+title = "BitDogLab V7 教学板"
+repo = "BitDogLab/BitDogLab"
+commit = "2e8317f3d0a103579e7ed7ee13387519c898c074"
+license = "CERN-OHL-S-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "BitDogLab V7.PcbDoc"
+files = [
+  { path = "pcb-prototyping/BitDogLab V7/BitDogLab V7.PcbDoc", size = 12289536, blob = "0286af0dbd9cade565c90c65b1983c3fdbddc314", to = "BitDogLab V7.PcbDoc" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.DRR", size = 1818, blob = "37ebf592d56968785cba33ce6757e1997b2dd298", to = "gerber/BitDogLab V7.DRR" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.EXTREP", size = 1220, blob = "600c0141208ae6401925f8898644b38919438f40", to = "gerber/BitDogLab V7.EXTREP" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.GBL", size = 139128, blob = "3c57bba2bc0525ebcd20eed2c428c44f82a49cf4", to = "gerber/BitDogLab V7.GBL" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.GBO", size = 511938, blob = "180efdf9c8ebe1379f4b0d24d5ff02202a0af7b4", to = "gerber/BitDogLab V7.GBO" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.GBP", size = 3854, blob = "bb59be4503a956686f0650a0b3d06bba0ca47137", to = "gerber/BitDogLab V7.GBP" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.GBS", size = 45604, blob = "b727f85b082ed939aaa2a3d977bc34a274469cdb", to = "gerber/BitDogLab V7.GBS" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.GM1", size = 1073, blob = "d89adbc43b282fb5b9cd8eea1f2e6999e014f958", to = "gerber/BitDogLab V7.GM1" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.GTL", size = 270240, blob = "b97b104e9f83141933303cde75de067339c17777", to = "gerber/BitDogLab V7.GTL" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.GTO", size = 253067, blob = "b2374724e85a5c0fab17915f9be60a1c6eee5d13", to = "gerber/BitDogLab V7.GTO" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.GTP", size = 15671, blob = "f25d84ad9ec81d28182286549534f13919e8e094", to = "gerber/BitDogLab V7.GTP" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.GTS", size = 14832, blob = "42b0b6f39a73cb6860d5ab0fc3e5081d72820aa4", to = "gerber/BitDogLab V7.GTS" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.LDP", size = 228, blob = "7a47409052be60ad60b12403086fa64748bbd8ed", to = "gerber/BitDogLab V7.LDP" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.REP", size = 4641, blob = "ce07070fe053585bb5c1fd329365e954227a6ca7", to = "gerber/BitDogLab V7.REP" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/BitDogLab V7.TXT", size = 1699, blob = "089a3ec0ab4a9f9ec6d06e30bd05e5bca6e45114", to = "gerber/BitDogLab V7.TXT" },
+  { path = "pcb-prototyping/BitDogLab V7/Project Outputs for BitDogLab V7/Status Report.Txt", size = 286, blob = "1330ccc337a6a1cf3dbceca727e9bb0d84aa5605", to = "gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "B9"
+title = "USB 转 DMX512 适配器（俄文文件名）"
+repo = "S-LABc/Adapter-USB-DMX512"
+commit = "2867ab45717f86db3869f83caa4c801c8767e2ac"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Адаптер_USB-DMX512.PcbDoc"
+files = [
+  { path = "Altium_Designer_Project/Адаптер_USB-DMX512.PcbDoc", size = 1832448, blob = "74f4519878237f41725c135801ff23a0615a5b02", to = "Адаптер_USB-DMX512.PcbDoc" },
+  { path = "Altium_Designer_OUT/Файлы Gerber/Адаптер_USB-DMX512.EXTREP", size = 1024, blob = "037f7212c3e3ab8bc7933b5d1d76b47cc20331c4", to = "gerber/Файлы Gerber/Адаптер_USB-DMX512.EXTREP" },
+  { path = "Altium_Designer_OUT/Файлы Gerber/Адаптер_USB-DMX512.GBL", size = 2438, blob = "7f68e852910ad572915400e9afec963a35b81747", to = "gerber/Файлы Gerber/Адаптер_USB-DMX512.GBL" },
+  { path = "Altium_Designer_OUT/Файлы Gerber/Адаптер_USB-DMX512.GBO", size = 28326, blob = "51c647df4dc673d84beccb47daff23205522edeb", to = "gerber/Файлы Gerber/Адаптер_USB-DMX512.GBO" },
+  { path = "Altium_Designer_OUT/Файлы Gerber/Адаптер_USB-DMX512.GBS", size = 933, blob = "05c9af4824af21831de1502dbc9af7e30de5c143", to = "gerber/Файлы Gerber/Адаптер_USB-DMX512.GBS" },
+  { path = "Altium_Designer_OUT/Файлы Gerber/Адаптер_USB-DMX512.GKO", size = 356, blob = "799b0b3aae7f153f230421d96f436355542d80d3", to = "gerber/Файлы Gerber/Адаптер_USB-DMX512.GKO" },
+  { path = "Altium_Designer_OUT/Файлы Gerber/Адаптер_USB-DMX512.GTL", size = 4171, blob = "220c7b2d52d936a633807ad18a454e2b39b1ab9b", to = "gerber/Файлы Gerber/Адаптер_USB-DMX512.GTL" },
+  { path = "Altium_Designer_OUT/Файлы Gerber/Адаптер_USB-DMX512.GTO", size = 118547, blob = "eee6aba9b78230248ac3dc3573e10c97753cf728", to = "gerber/Файлы Gerber/Адаптер_USB-DMX512.GTO" },
+  { path = "Altium_Designer_OUT/Файлы Gerber/Адаптер_USB-DMX512.GTS", size = 1397, blob = "600cc2f3d9f71e8bf82c473b551ac72697da40d1", to = "gerber/Файлы Gerber/Адаптер_USB-DMX512.GTS" },
+  { path = "Altium_Designer_OUT/Файлы Gerber/Адаптер_USB-DMX512.REP", size = 2373, blob = "26a0e1b7f40342b8887d0c0372464d0b53fb4889", to = "gerber/Файлы Gerber/Адаптер_USB-DMX512.REP" },
+  { path = "Altium_Designer_OUT/Файлы NC Drill/Адаптер_USB-DMX512.DRR", size = 1558, blob = "8fe01e63be5c28b4e0f4efb4406f3a90cf316bff", to = "gerber/Файлы NC Drill/Адаптер_USB-DMX512.DRR" },
+  { path = "Altium_Designer_OUT/Файлы NC Drill/Адаптер_USB-DMX512.LDP", size = 196, blob = "bffb87ff34b8874722b9ab1c74c7b20971e83639", to = "gerber/Файлы NC Drill/Адаптер_USB-DMX512.LDP" },
+  { path = "Altium_Designer_OUT/Файлы NC Drill/Адаптер_USB-DMX512.TXT", size = 439, blob = "540172da91fa6c1ced312b51917df61cd1df553b", to = "gerber/Файлы NC Drill/Адаптер_USB-DMX512.TXT" },
+]
+
+[[case]]
+id = "B10"
+title = "以太网转 CAN 转换板"
+repo = "MikhailBerezhanov/CNCU-01"
+commit = "38aca4e3e0b9030017653cf75c057f95de9694cc"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "ETH_CAN.PcbDoc"
+files = [
+  { path = "pcb/ETH_CAN.PcbDoc", size = 13633284, blob = "8bd390fb11c091258ab6a26171e7d99f606f4de2", to = "ETH_CAN.PcbDoc" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.DRR", size = 2782, blob = "03b00863313d99ae4532dfbff26b33d9aec8617c", to = "gerber/ETH_CAN.DRR" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.EXTREP", size = 1196, blob = "517d358a78f6edd19da65f40bd761fae5a5161d5", to = "gerber/ETH_CAN.EXTREP" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.GBL", size = 95341, blob = "45fbb55b85101a7156a6ef2b35957c6744c7e7ad", to = "gerber/ETH_CAN.GBL" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.GBO", size = 40489, blob = "72b298ff65f781fc39e290fa1dae754dafd35a50", to = "gerber/ETH_CAN.GBO" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.GBP", size = 3366, blob = "1e427e19949fe7b676b1a5ec615d0ccc4bfeaed1", to = "gerber/ETH_CAN.GBP" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.GBS", size = 8107, blob = "66473e74d0775c16b6cf959f1c17c1e6978694c4", to = "gerber/ETH_CAN.GBS" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.GM20", size = 1800, blob = "cc1690cc305eef1794a786a5aac61ae17ce68a00", to = "gerber/ETH_CAN.GM20" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.GM4", size = 173, blob = "387bf5e3a6e21f3c2816075a6f8914327f244c6f", to = "gerber/ETH_CAN.GM4" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.GTL", size = 137894, blob = "cb120801cc3a734575d42f4498aae0c4eed081ed", to = "gerber/ETH_CAN.GTL" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.GTO", size = 59664, blob = "942c07a67236b3f968ce874d978f1c809c8d98b5", to = "gerber/ETH_CAN.GTO" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.GTP", size = 9244, blob = "f98df755095950869d5c2fda24209b403c36f492", to = "gerber/ETH_CAN.GTP" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.GTS", size = 14013, blob = "a6be49eda283257df45214feec4d107d145161da", to = "gerber/ETH_CAN.GTS" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.LDP", size = 202, blob = "05b6ec966251b9c50f7de55e3fb94c00306be336", to = "gerber/ETH_CAN.LDP" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.REP", size = 5362, blob = "2b907ec5ae9312951f0166d9648116d03d000c87", to = "gerber/ETH_CAN.REP" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/ETH_CAN.TXT", size = 2857, blob = "4b90865bb1e18d345d68dcf62a6b50ca76a76819", to = "gerber/ETH_CAN.TXT" },
+  { path = "pcb/Project Outputs for ETH_CAN_converter/Status Report.Txt", size = 276, blob = "f3a2d44d82355a0009bb851365048ec7f3362f76", to = "gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "B11"
+title = "水下机器人声呐板"
+repo = "cheehieu/usc-auv-passive-sonar"
+commit = "f0b1bf64e74dd17d6ca36cb65259e7c69c0f6a5b"
+license = "GPL-2.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "sonar.PcbDoc"
+files = [
+  { path = "hw/Altium/sonar.PcbDoc", size = 1006080, blob = "52c60fc1d01f79935f9bf3c8b6b52593a22ca253", to = "sonar.PcbDoc" },
+  { path = "hw/Altium/Project Outputs for sonar/Status Report.Txt", size = 360, blob = "adaf5060f31a9c237dbc47ed24424b92f28c88b8", to = "gerber/Status Report.Txt" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.DRL", size = 1327, blob = "6d639dab90217f8e4d40e511d5f2ff9f9fefd56f", to = "gerber/sonar.DRL" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.DRR", size = 1072, blob = "4d8d01530ba67425ce7a18227880431e245883f8", to = "gerber/sonar.DRR" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.EXTREP", size = 780, blob = "648c53f1d583f09fe252f490467c7d5d77b09d24", to = "gerber/sonar.EXTREP" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GBL", size = 25515, blob = "bdb0197c47d4accc02f05e367361cadfcbbcdd68", to = "gerber/sonar.GBL" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GBO", size = 12777, blob = "189f61b5428264cf1966d8e73afc2dccf0752884", to = "gerber/sonar.GBO" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GBP", size = 7147, blob = "4cdf127c1f49d94b342b8d48a6beb19365874ee0", to = "gerber/sonar.GBP" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GBS", size = 16073, blob = "2133eb3b154c1cf453817b955f54038180c07186", to = "gerber/sonar.GBS" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GKO", size = 12950, blob = "b7546d66b33d06aa65f6b75e3c17375c33742152", to = "gerber/sonar.GKO" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GM1", size = 12950, blob = "b7546d66b33d06aa65f6b75e3c17375c33742152", to = "gerber/sonar.GM1" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GM13", size = 23860, blob = "c1e01701827344836f3f58a101a568cf02c38dfb", to = "gerber/sonar.GM13" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GM15", size = 28894, blob = "bdf920f42ead8dbb11d5b6ed8b8a1608399926ba", to = "gerber/sonar.GM15" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GTL", size = 31964, blob = "1a1dc98053a61e666f0f916eb61fdf5dc0e4f506", to = "gerber/sonar.GTL" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GTO", size = 53148, blob = "073117e9905d080d71a3d90f52a8236ce3f90657", to = "gerber/sonar.GTO" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GTP", size = 11627, blob = "71b60bd0d8655a07a09047de4ba4fb91fc92d9c2", to = "gerber/sonar.GTP" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.GTS", size = 14079, blob = "5ed86b0e7c5df5a7b0fc8d211fda330c63e64da2", to = "gerber/sonar.GTS" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.LDP", size = 145, blob = "575954645a95d4b0c2b66cca4b45db68e9453330", to = "gerber/sonar.LDP" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.REP", size = 1370, blob = "dcc8b765c464e791c1b14005f516571f7c26a5ca", to = "gerber/sonar.REP" },
+  { path = "hw/Altium/Project Outputs for sonar/sonar.TXT", size = 1509, blob = "f32ccd6c9860ed6e7384a1cb8230fe04775e7728", to = "gerber/sonar.TXT" },
+]
+
+[[case]]
+id = "B12"
+title = "19×19 超声相控阵的放大器板"
+repo = "ultrasonic-phased-array/hardware"
+commit = "dbfc3d3d0eec2a1b173f12a997998f27d9cd7326"
+license = "GPL-3.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "amp.PcbDoc"
+files = [
+  { path = "amp.PcbDoc", size = 41442926, blob = "60062b5fbbb474ee99f1313f83927f6347e5efd9", to = "amp.PcbDoc" },
+  { path = "Project Outputs for amp/amp.DRR", size = 1438, blob = "ee66ce90f9c4df1c38717db102c8b0cc47bcfa92", to = "gerber/amp.DRR" },
+  { path = "Project Outputs for amp/amp.GBL", size = 4482470, blob = "24c5e9299ffbaa83c10b8ca990384bf270b78169", to = "gerber/amp.GBL" },
+  { path = "Project Outputs for amp/amp.GBO", size = 9727959, blob = "dc0f991537f3a1fa409923aad447e48ed03a0487", to = "gerber/amp.GBO" },
+  { path = "Project Outputs for amp/amp.GBP", size = 83998, blob = "0278232aebaa65818c44b05043d01c2276ce0ce3", to = "gerber/amp.GBP" },
+  { path = "Project Outputs for amp/amp.GBS", size = 118905, blob = "59fa1f80460aac1e4d6d6c9a31eed12b4db76f7b", to = "gerber/amp.GBS" },
+  { path = "Project Outputs for amp/amp.GM1", size = 193138, blob = "0f66ba4b284310db6d1035575a83265e1d7c9777", to = "gerber/amp.GM1" },
+  { path = "Project Outputs for amp/amp.GTL", size = 3307573, blob = "51b396bbbc7d99f2724febca6ad76ed6f779a30b", to = "gerber/amp.GTL" },
+  { path = "Project Outputs for amp/amp.GTO", size = 622806, blob = "a82cdaedab4bbdc0bc69ce9fefb893cd8abbfcf0", to = "gerber/amp.GTO" },
+  { path = "Project Outputs for amp/amp.GTP", size = 16465, blob = "9aa3eefdcb7bac62bb32261854ac5475a42985a9", to = "gerber/amp.GTP" },
+  { path = "Project Outputs for amp/amp.GTS", size = 56552, blob = "01e1d8881b360038bb8136dda8a1274aff58fabc", to = "gerber/amp.GTS" },
+  { path = "Project Outputs for amp/amp.LDP", size = 172, blob = "2ba6add8c617a0d3dd34fadbf6be01cfe658fbc6", to = "gerber/amp.LDP" },
+  { path = "Project Outputs for amp/amp.REP", size = 4139, blob = "57e9cb3df0da6fb6a2b4bb98cb651f0c9dae58d7", to = "gerber/amp.REP" },
+  { path = "Project Outputs for amp/amp.TXT", size = 79947, blob = "aabe29e72e92d16c50f0c9bdd15473a41de54969", to = "gerber/amp.TXT" },
+]
+
+[[case]]
+id = "B13"
+title = "超声成像开发套件的 ADC 板"
+repo = "kelu124/murgen-dev-kit"
+commit = "61cf772e4a7915d606a14c878e415dbfab5014b2"
+license = "TAPR OHL 1.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "echOpen_ADC_Card.PcbDoc"
+files = [
+  { path = "hardware/Altium/PCB/echOpen_ADC_Card.PcbDoc", size = 8871424, blob = "65dd8d3654a9e8998e8230eaab1da73bfe01a3d3", to = "echOpen_ADC_Card.PcbDoc" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/Custom XYRS.txt", size = 7625, blob = "e9caceb47fa1cba8ddddfd59c86e98a7386539cf", to = "gerber/Custom XYRS.txt" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/Pick Place for echOpen_ADC_Card.txt", size = 17951, blob = "aadf0fffb50545ffa027cc6c29dbc20863a93003", to = "gerber/Pick Place for echOpen_ADC_Card.txt" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/Status Report.Txt", size = 339, blob = "496d90659989f52e5dbdcb61e5c0f15c683f14ad", to = "gerber/Status Report.Txt" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.DRR", size = 1549, blob = "8add68d11567c4c8dc64b97f797c4aa3a3f59aff", to = "gerber/echOpen_ADC_Card.DRR" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.EXTREP", size = 1329, blob = "d2fbf4ce718705a113fcaefb19104d3a1be1d440", to = "gerber/echOpen_ADC_Card.EXTREP" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GBL", size = 84938, blob = "eeca8adb2ef598b69a410eba46f38e9457193a49", to = "gerber/echOpen_ADC_Card.GBL" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GBO", size = 11898, blob = "59c1df895acc01a422da228fb2497822c920c3b3", to = "gerber/echOpen_ADC_Card.GBO" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GBS", size = 9423, blob = "414aa5b454f9266f8202471c04d2d0b8d8525dd1", to = "gerber/echOpen_ADC_Card.GBS" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GKO", size = 418, blob = "cc2c6b07917dcdc23cb00bd205f8ac24b1a3ecf3", to = "gerber/echOpen_ADC_Card.GKO" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GM15", size = 14839, blob = "ae6d011bad632aedab74dd1960981770206b0535", to = "gerber/echOpen_ADC_Card.GM15" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GM8", size = 4905, blob = "69bd13e1284e01aa86365a5e9189155f51db5012", to = "gerber/echOpen_ADC_Card.GM8" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GP1", size = 6124, blob = "ef1eb3375e134a636d101586e476c7b40de79c45", to = "gerber/echOpen_ADC_Card.GP1" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GP2", size = 13526, blob = "e3b3dddcee4c2c9ab775f7efca58fe0cca3f8e14", to = "gerber/echOpen_ADC_Card.GP2" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GTL", size = 128316, blob = "4c8eb65f5d178f2b6b62431776e3b9b81a4a7b5f", to = "gerber/echOpen_ADC_Card.GTL" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GTO", size = 51927, blob = "2c625e91106638b2f04fbe58234de3f03b97c0e9", to = "gerber/echOpen_ADC_Card.GTO" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GTP", size = 7268, blob = "aac26775be58c6a94c3a30447241d7d9d34a9f8a", to = "gerber/echOpen_ADC_Card.GTP" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.GTS", size = 16597, blob = "36655085e09f27649d3bf2a1dae297c14d038baa", to = "gerber/echOpen_ADC_Card.GTS" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.LDP", size = 204, blob = "3881008889d28c6ff59744536cc6d9db54f15859", to = "gerber/echOpen_ADC_Card.LDP" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.REP", size = 4819, blob = "63246420a810327b776f6094107208f881db4e9e", to = "gerber/echOpen_ADC_Card.REP" },
+  { path = "hardware/Altium/Project Outputs for echOpen_ADC_Card/echOpen_ADC_Card.TXT", size = 5761, blob = "fac701090b48c9b80caa33088cd6cd5b1508e6f4", to = "gerber/echOpen_ADC_Card.TXT" },
+]
+
+[[case]]
+id = "B14"
+title = "Battman 锂电池管理板"
+repo = "raphaelchang/battman-hardware"
+commit = "04a6c9663a0b5401d90a234c7c3801d88d8ed309"
+license = "LGPL-3.0"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "BMS.PcbDoc"
+files = [
+  { path = "BMS/BMS.PcbDoc", size = 10078208, blob = "eec666156a2fb7ce74083f6d9ed5b222884493b5", to = "BMS.PcbDoc" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.EXTREP", size = 1274, blob = "57de8cf0a99f2f285af337e938f140e53ef7f0ce", to = "gerber/Gerber/BMS.EXTREP" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.GBL", size = 115770, blob = "34796a5c72d536eb7302f40f9334ea7c86f32093", to = "gerber/Gerber/BMS.GBL" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.GBO", size = 81957, blob = "99b02a71ab54ae7c461cde642aa467b3b6e14c70", to = "gerber/Gerber/BMS.GBO" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.GBP", size = 9828, blob = "f6222e6a8aaa1742e0e6d0961360e140d7b8682f", to = "gerber/Gerber/BMS.GBP" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.GBS", size = 24618, blob = "01af7737b5c06ce6e51f0d2647759857b271a426", to = "gerber/Gerber/BMS.GBS" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.GKO", size = 1071, blob = "23540a4c47ad6f487c74959c8cb23dbda4702d76", to = "gerber/Gerber/BMS.GKO" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.GP1", size = 10760, blob = "ae61c6d74716157e5f71fbf304d45e75026a103d", to = "gerber/Gerber/BMS.GP1" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.GP2", size = 13150, blob = "e1c96ac2b6294c312e4d6a32856da68347819c0a", to = "gerber/Gerber/BMS.GP2" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.GTL", size = 115978, blob = "4a33494c3e2da291ed45c0013b3215a6f9c01067", to = "gerber/Gerber/BMS.GTL" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.GTO", size = 203391, blob = "4b5f7165b19a766204e57fcaa4a17be17b72a757", to = "gerber/Gerber/BMS.GTO" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.GTP", size = 10553, blob = "c8858aecb4b143b1a72e3eecab60280c719dec5e", to = "gerber/Gerber/BMS.GTP" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.GTS", size = 37514, blob = "d08168f3d9441cca75ec62a2cb28747ddc4c8f92", to = "gerber/Gerber/BMS.GTS" },
+  { path = "BMS/Project Outputs for Battman/Gerber/BMS.REP", size = 5725, blob = "1439159916322e868730563f6ed0728adf28fa13", to = "gerber/Gerber/BMS.REP" },
+  { path = "BMS/Project Outputs for Battman/NC Drill/BMS.DRR", size = 1554, blob = "3d03762fd6a4d08806c0a77383e92f254640e707", to = "gerber/NC Drill/BMS.DRR" },
+  { path = "BMS/Project Outputs for Battman/NC Drill/BMS.LDP", size = 194, blob = "c1e827fb0078e0742fea8e4c3ff4ed20dbe8be5f", to = "gerber/NC Drill/BMS.LDP" },
+  { path = "BMS/Project Outputs for Battman/NC Drill/BMS.TXT", size = 7322, blob = "0b25c0777dd3fe1baf9d86fb2d29bbecf712ebd9", to = "gerber/NC Drill/BMS.TXT" },
+]
+
+[[case]]
+id = "B15"
+title = "NetLoc UWB 定位扩展板"
+repo = "BerndBaumann/NetLoc"
+commit = "5ebe292abec3d42ba367a888483c9b2bfd6853f0"
+license = "GPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "PCB2.PcbDoc"
+files = [
+  { path = "hardware/altium_project/PCB2.PcbDoc", size = 1491968, blob = "cc3c9fbebdd67e87dda6c9a8ff4e4e9009708874", to = "PCB2.PcbDoc" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.DRR", size = 1450, blob = "b7612823a4b284b1b77355bce088797304c6ed42", to = "gerber/PCB2.DRR" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.EXTREP", size = 1925, blob = "b564776162befd5ecf19076741a816edc4a8c0b9", to = "gerber/PCB2.EXTREP" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GBL", size = 9521, blob = "f1552da4b2ff32cd4f629242de5e5273d976ee3f", to = "gerber/PCB2.GBL" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GBO", size = 2238, blob = "7f93751363bd12b827b8a4fcfbf30816519961ef", to = "gerber/PCB2.GBO" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GBP", size = 430, blob = "4ff0fb853fc53d2e3e91c19da45b58207b90419d", to = "gerber/PCB2.GBP" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GBS", size = 4350, blob = "345b7f27afb6e2eb8b5df1a7cb6a3116289580e8", to = "gerber/PCB2.GBS" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GKO", size = 68, blob = "e48cd5b1bfecdb47d900dea659909a33fa42fb4d", to = "gerber/PCB2.GKO" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GM1", size = 162, blob = "a289185ffbb423beb93bdbe2352f46cf8834fc04", to = "gerber/PCB2.GM1" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GM13", size = 5469, blob = "e92d70a8dedcd0863057d4465137ce32d11c1b69", to = "gerber/PCB2.GM13" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GM15", size = 8642, blob = "14e30d5e3d37b9bde53f517db5273733a1649582", to = "gerber/PCB2.GM15" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GM7", size = 474, blob = "46e17e1ca3218eca1f42bcbcf70e664161e0bf56", to = "gerber/PCB2.GM7" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GML", size = 1192, blob = "77326c56f6b4634c0a723567f9413f99194598f1", to = "gerber/PCB2.GML" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GP1", size = 2641, blob = "3dc13a5a8f17168dacea29a92a9d49c861e6622f", to = "gerber/PCB2.GP1" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GP2", size = 4292, blob = "480389cf8a67cfc0ec30e0b64d76267ebe5a5ba2", to = "gerber/PCB2.GP2" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GTL", size = 18122, blob = "c50119631cf11a54632a1878ef83ddffc3755a65", to = "gerber/PCB2.GTL" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GTO", size = 27536, blob = "6bd9944daae6f1305b848138f068a0d7ae71ed94", to = "gerber/PCB2.GTO" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GTP", size = 3757, blob = "2ba5b02fac62ec1c86b471f9053269c9d797c4a0", to = "gerber/PCB2.GTP" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.GTS", size = 7616, blob = "2d4f779aaf55b94a1934bdd9b6c4568d4ae2322f", to = "gerber/PCB2.GTS" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.LDP", size = 200, blob = "8477d64fb89aea422208deb65594fc6c03eccf3f", to = "gerber/PCB2.LDP" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.REP", size = 7626, blob = "e3d4a155e1e5c63afe2f22b5111ba4b38efa06c0", to = "gerber/PCB2.REP" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2.TXT", size = 2540, blob = "16249ad86db13356497a204ab9061dec89e4624f", to = "gerber/PCB2.TXT" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Copper_Plane_1.gbr", size = 4962, blob = "f4cc0aeb1a601a2e9ea52e7cc7f7a4ec4b6e3cd1", to = "gerber/PCB2_Copper_Plane_1.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Copper_Plane_2.gbr", size = 6370, blob = "05c15170d92d40c3d3f8cfd23871c3b97fe5ef2f", to = "gerber/PCB2_Copper_Plane_2.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Copper_Signal_Bot.gbr", size = 13216, blob = "429e834007b2e7397af3dd0ea4be859e307e86ee", to = "gerber/PCB2_Copper_Signal_Bot.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Copper_Signal_Top.gbr", size = 24275, blob = "550187ae25fedbe8c1d83fbed8026c93342a3069", to = "gerber/PCB2_Copper_Signal_Top.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Drawing_1.gbr", size = 31316, blob = "04e857be052f1bd2cb0225941291c4219ca9788a", to = "gerber/PCB2_Drawing_1.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Drillmap_1.gbr", size = 12179, blob = "0341a14ec0fe7f6ed332abce0dd74ea4c1293c5f", to = "gerber/PCB2_Drillmap_1.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Keep-out.gbr", size = 156, blob = "7421d78c05ca8834e8c934cbe274d2b8ef494808", to = "gerber/PCB2_Keep-out.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Legend_Bot.gbr", size = 1064, blob = "1002c5584bcfda9770c39ef5c21f3296254f3bba", to = "gerber/PCB2_Legend_Bot.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Legend_Top.gbr", size = 43492, blob = "f69a2ba276055a2a925939ade8193503481c30bd", to = "gerber/PCB2_Legend_Top.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Mechanical_1.gbr", size = 150, blob = "8e514b843e3210713c6efa465aaa3a32f486ff19", to = "gerber/PCB2_Mechanical_1.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Mechanical_13.gbr", size = 7958, blob = "10957a9f638c32c15b1e7e0a70a3f58c75f38f99", to = "gerber/PCB2_Mechanical_13.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Mechanical_15.gbr", size = 10736, blob = "adc3a3818e54732f3a49536ff21d0b8374b75ed7", to = "gerber/PCB2_Mechanical_15.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Mechanical_7.gbr", size = 427, blob = "c3f992643d17020923d0268055d2e618c3ec76d9", to = "gerber/PCB2_Mechanical_7.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_NPTH_Drill.gbr", size = 161, blob = "3b6e6a6033f3a53f6e2593f1c5c68b8abd468c67", to = "gerber/PCB2_NPTH_Drill.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_PTH_Drill.gbr", size = 3338, blob = "b6b111a6734da1b303673927d08a684087d7348e", to = "gerber/PCB2_PTH_Drill.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Pads_Bot.gbr", size = 1315, blob = "373a780c3f87624bee2e720ee07c80435d4c294e", to = "gerber/PCB2_Pads_Bot.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Pads_Top.gbr", size = 4314, blob = "c929c36d95bbb8615d22feef4b01cc1738ee744b", to = "gerber/PCB2_Pads_Top.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Paste_Bot.gbr", size = 313, blob = "47367847b4d11af2024196d884666363f9fa200a", to = "gerber/PCB2_Paste_Bot.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Paste_Top.gbr", size = 3752, blob = "3d6a51cd6da4038768c75be798b5060abf448332", to = "gerber/PCB2_Paste_Top.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Profile.gbr", size = 113, blob = "ef739a1b4567b5f54248a62af5cf6d3ff8ed0dae", to = "gerber/PCB2_Profile.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Soldermask_Bot.gbr", size = 3748, blob = "1c1a6e3d32a3de0a85d05c8af9d86527695cc1a7", to = "gerber/PCB2_Soldermask_Bot.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/PCB2_Soldermask_Top.gbr", size = 6849, blob = "09f0785d05f83446bd60dedbd47ed8e5cee43d87", to = "gerber/PCB2_Soldermask_Top.gbr" },
+  { path = "hardware/altium_project/Project Outputs for extension_shield/Status Report.Txt", size = 209, blob = "79f270cc92601a8e8cdee8f94f94ded42a4e8f7e", to = "gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "B16"
+title = "IRIS-2 成像仪的 CPU 板"
+repo = "bultza/IRIS2-hardware"
+commit = "1f6fd6500413d8342d47f82c2771fda27092832a"
+license = "CERN-OHL-W-2.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "IRIS2_PCB_CPU.PcbDoc"
+files = [
+  { path = "IRIS2_PCB_CPU/IRIS2_PCB_CPU.PcbDoc", size = 2599424, blob = "0712ff23c5446e96ce6c7324ece8f54c81632801", to = "IRIS2_PCB_CPU.PcbDoc" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.GBL", size = 85227, blob = "4dd41365090692841003f68639bdee99574d017d", to = "gerber/IRIS2_PCB_CPU.GBL" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.GBO", size = 232837, blob = "5ce1dcb6615093b760c5c4b42a1c1dffa637c88f", to = "gerber/IRIS2_PCB_CPU.GBO" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.GBP", size = 662, blob = "48d8cdf9030278b5e15895046d2768728d852f43", to = "gerber/IRIS2_PCB_CPU.GBP" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.GBS", size = 2320, blob = "7be7b8fe65ac53872d892e8c6157e5b321c948e3", to = "gerber/IRIS2_PCB_CPU.GBS" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.GKO", size = 614, blob = "15cff437c4a914ec2a2e5c197aead47626f955e9", to = "gerber/IRIS2_PCB_CPU.GKO" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.GP1", size = 5056, blob = "678ce58790bf42f959963c88d361ef67001c5b32", to = "gerber/IRIS2_PCB_CPU.GP1" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.GP2", size = 8395, blob = "4bf083cfdceda07f1ebca19ccfbd8488a03f1959", to = "gerber/IRIS2_PCB_CPU.GP2" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.GTL", size = 71762, blob = "278a271bf889ad8eaa6b1237215cbdd7869c7519", to = "gerber/IRIS2_PCB_CPU.GTL" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.GTO", size = 179363, blob = "d9ed7f733826a664f129766a0997dfe4e9794039", to = "gerber/IRIS2_PCB_CPU.GTO" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.GTP", size = 7396, blob = "7d5b2f83bb2336df394a073c3061d595b59192a2", to = "gerber/IRIS2_PCB_CPU.GTP" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.GTS", size = 9047, blob = "0fc1a2973323bdcff01aa21ff523b837c0cb0fcf", to = "gerber/IRIS2_PCB_CPU.GTS" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/IRIS2_PCB_CPU.TXT", size = 4060, blob = "fd2ceef64a5274b0a26fa5bc73fcca4bbdb92999", to = "gerber/IRIS2_PCB_CPU.TXT" },
+  { path = "IRIS2_PCB_CPU/Project Outputs for IRIS2_PCB_CPU/Pick Place for IRIS2_PCB_CPU.txt", size = 22570, blob = "8b1210b73859db73a6d0224270d8846c16b01bfb", to = "gerber/Pick Place for IRIS2_PCB_CPU.txt" },
+]
+
+[[case]]
+id = "B17"
+title = "6502 电脑的 CPU 板 V1.2"
+repo = "TerryAbs/ABSDataSystems"
+commit = "6f6c2ea544874621265399182abdb39df3e4d08c"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "6502_CPU_MainBoard_PCB_V1_2.PcbDoc"
+files = [
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/6502_CPU_MainBoard_PCB_V1_2.PcbDoc", size = 6304768, blob = "e8a7cd7187896e1ed12445c0efd16e99eea516b7", to = "6502_CPU_MainBoard_PCB_V1_2.PcbDoc" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.EXTREP", size = 1889, blob = "fbf3a415b8f72cdb44be0ed68d1d09be5abfe29e", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.EXTREP" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GBL", size = 133265, blob = "3b3cb8bdae6858b8a3eafb566ee0546f0417839f", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GBL" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GBO", size = 66421, blob = "4885e542271dc9c89045bf28305d363082c59066", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GBO" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GBP", size = 5211, blob = "a3b07f6256ff37780d4a152c3c0d9867c835b264", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GBP" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GBS", size = 29920, blob = "69eb176c03c67df709367647f8fa6278704c9e2f", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GBS" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GKO", size = 271, blob = "d90f9ddc69be74e6429c63c6b6b1260c3541f6ca", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GKO" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GM1", size = 429, blob = "d018543301a13a878bae2a68cb40d3953b0bfcbf", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GM1" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GM13", size = 1392, blob = "6c5964575477f0bb7c274075f7b91370fad07bb3", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GM13" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GM15", size = 24129, blob = "b806bba940fc17110edcdd360abeb066620dc07c", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GM15" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GM20", size = 22838, blob = "66b504590377edf031a2722f18a95b3e3508b365", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GM20" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GML", size = 10004, blob = "25f6f447a7ebbc0d782bb13e18eac833a51edc40", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GML" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GP1", size = 25989, blob = "6fe9ddbac37066c775b2f5e976b75a88d12d0a3e", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GP1" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GP2", size = 25971, blob = "fdf920cdcd8f2dde631a8e5b4a66b5103dcb1880", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GP2" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GTL", size = 205902, blob = "b73396f25fdd26b9eb081b68aac6023cd75ec514", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GTL" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GTO", size = 188540, blob = "fa0791d446e6318c19ca885435cef249311f1c1c", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GTO" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GTP", size = 15463, blob = "cdfd345c3b7cec02b0cd38417d9e606edf034c74", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GTP" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.GTS", size = 40167, blob = "6bc85f3c8fb3ccdf179a875c4372861190eb94a7", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.GTS" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/Gerber/6502_CPU_MainBoard_PCB_V1_2.REP", size = 7741, blob = "df4010b98e1442ed8938118837f6ff8335f59446", to = "gerber/Gerber/6502_CPU_MainBoard_PCB_V1_2.REP" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/NC Drill/6502_CPU_MainBoard_PCB_V1_2.DRR", size = 1591, blob = "59a430bb3c53cce6edf5bb3bb9332067703256fa", to = "gerber/NC Drill/6502_CPU_MainBoard_PCB_V1_2.DRR" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/NC Drill/6502_CPU_MainBoard_PCB_V1_2.LDP", size = 228, blob = "f886b0d51cc1bdceb5773f20d07c9233d849201f", to = "gerber/NC Drill/6502_CPU_MainBoard_PCB_V1_2.LDP" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Project Outputs for CPU_Board_V1_2/NC Drill/6502_CPU_MainBoard_PCB_V1_2.TXT", size = 9316, blob = "455777519930feb136d0d1bb6fcaf20034aab8df", to = "gerber/NC Drill/6502_CPU_MainBoard_PCB_V1_2.TXT" },
+]
+
+[[case]]
+id = "B18"
+title = "PW-Sat2 卫星的 RadFET 辐射测量板"
+repo = "PW-Sat2/hardware"
+commit = "a2742a9148948ea3165d61e52f095e15a023c17d"
+license = "AGPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "pcb.PcbDoc"
+files = [
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/pcb.PcbDoc", size = 4196864, blob = "38398db669a23a4017dcadf5e397181c2dc44a14", to = "pcb.PcbDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/Status Report.Txt", size = 257, blob = "74bdeba45e54de650b8f13463f61ec51e3134c3c", to = "gerber/Status Report.Txt" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.DRR", size = 1271, blob = "a6b5a623ce0c4aee37e2af64fb5087f5b772935b", to = "gerber/pcb.DRR" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.EXTREP", size = 1680, blob = "7c259f80cab0c87adc8d631b3e8a5bbbc39e776d", to = "gerber/pcb.EXTREP" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.G1", size = 41975, blob = "34404f681479061fcf406eff2316813d84e3c05c", to = "gerber/pcb.G1" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.G2", size = 40854, blob = "05706e49f4115b12cbbab0c6ee846b9567011a6a", to = "gerber/pcb.G2" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GBL", size = 20506, blob = "577525249d794d85e386f6494eaeb12004b9943f", to = "gerber/pcb.GBL" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GBO", size = 31967, blob = "e74943bdd20bf4fd1c8d25538cbc7d793662c86e", to = "gerber/pcb.GBO" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GBP", size = 3453, blob = "849ef46fd005a7c4957a58c6be7c2511edb6c6f2", to = "gerber/pcb.GBP" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GBS", size = 8072, blob = "c66e892cf1a9591da1785a89152ee6150486922f", to = "gerber/pcb.GBS" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GKO", size = 68, blob = "0025f09223b16bedc1498009c6ff4c219444fbbc", to = "gerber/pcb.GKO" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GM1", size = 68, blob = "0025f09223b16bedc1498009c6ff4c219444fbbc", to = "gerber/pcb.GM1" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GM13", size = 1133, blob = "77127cb6a7d9a55b5096fd8149855afa04a03787", to = "gerber/pcb.GM13" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GM15", size = 1351, blob = "0f3275ebea41766fa4171398867f1d597e702f0d", to = "gerber/pcb.GM15" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GM6", size = 173, blob = "f9ba2ae2b8a7e125ccd5a7c65d7f6a0dc13d3195", to = "gerber/pcb.GM6" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GM8", size = 65, blob = "0797e02eec5081af91ae49522336004791a908e7", to = "gerber/pcb.GM8" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GTL", size = 25153, blob = "873e399f856f00c0de7c52901c25c79297bd31c0", to = "gerber/pcb.GTL" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GTO", size = 24243, blob = "567e99a0366f5cac170863abdafc32faace035a2", to = "gerber/pcb.GTO" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GTP", size = 4319, blob = "7e016def94bab1239112dcfd00e121d39e04ef02", to = "gerber/pcb.GTP" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.GTS", size = 8929, blob = "a7d4b0ba8cd516fe418722e3b806b2d2c0abfec7", to = "gerber/pcb.GTS" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.LDP", size = 163, blob = "d81e40d42333cf81f879d322a8ff45044ea43ed3", to = "gerber/pcb.LDP" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.REP", size = 6950, blob = "195410cbd03f77d35165c918b673a8a2deedc4d3", to = "gerber/pcb.REP" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/Project Outputs for radFET-EM1/pcb.TXT", size = 3137, blob = "06539a02a193fd65b980727e29f6dd000c4e2ad4", to = "gerber/pcb.TXT" },
+]
+
+[[case]]
+id = "B19"
+title = "OVT13 开源笔记本的键盘板"
+repo = "OV-Tech-GmbH/OVT13"
+commit = "ec9f51d904c814e3c11d6047c5246116b7554162"
+license = "CERN-OHL-S-2.0"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "KB-PCB-R02.PcbDoc"
+files = [
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/PCB/KB-PCB-R02.PcbDoc", size = 11722752, blob = "d90bbcc98749474acfa48f722d53f3db0f389a7f", to = "KB-PCB-R02.PcbDoc" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Drill/KB-PCB-R02.DRR", size = 1680, blob = "e540580635ed4fe618394491f5e39c0be686b7dd", to = "gerber/Drill/KB-PCB-R02.DRR" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Drill/KB-PCB-R02.LDP", size = 283, blob = "9e7689c76b2db528686b1e19e773f2c4760660be", to = "gerber/Drill/KB-PCB-R02.LDP" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Drill/KB-PCB-R02.TXT", size = 14107, blob = "dc74f9567ae3c45fc59245a7eeca38020aa342d2", to = "gerber/Drill/KB-PCB-R02.TXT" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Drill/Status Report.Txt", size = 278, blob = "3b157fa951d3e953efd317d894d33972198344e3", to = "gerber/Drill/Status Report.Txt" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.EXTREP", size = 2175, blob = "cd08aa3fd3913c3e1821a5674c8052515316bc7a", to = "gerber/Gerber/KB-PCB-R02.EXTREP" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.G1", size = 188590, blob = "b783350c17785bc776416b3aa6159d9a374aa3bb", to = "gerber/Gerber/KB-PCB-R02.G1" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.G2", size = 245281, blob = "5ad62fa405f4788d71e3ad57b62a9cd751b824a9", to = "gerber/Gerber/KB-PCB-R02.G2" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GBL", size = 89226, blob = "88945358f5c29a9cc2e4133e1b31f0f598712855", to = "gerber/Gerber/KB-PCB-R02.GBL" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GBO", size = 31048, blob = "978e1ef3e96cf5ee3d12a455895340864e08b614", to = "gerber/Gerber/KB-PCB-R02.GBO" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GBP", size = 11307, blob = "4efc23c51c5550caea5cdcebdecbfdfff6a79440", to = "gerber/Gerber/KB-PCB-R02.GBP" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GBS", size = 22909, blob = "a5fd3ac9b7ebf3ab04e8ef767e932ff25c5518d0", to = "gerber/Gerber/KB-PCB-R02.GBS" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GM1", size = 6822, blob = "17e663b8a736bc4adcb9ad90d8c594fe11e8c79f", to = "gerber/Gerber/KB-PCB-R02.GM1" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GM13", size = 2899083, blob = "c18ec30645253d4e2b9b537c1183366e12b07b73", to = "gerber/Gerber/KB-PCB-R02.GM13" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GM14", size = 14603, blob = "7ef8e0bc9473b091fe4cf2a5ad33e04eaaab0a38", to = "gerber/Gerber/KB-PCB-R02.GM14" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GM15", size = 129532, blob = "cc6b93fd1194435de8b9b35f43a6ed915d745ad6", to = "gerber/Gerber/KB-PCB-R02.GM15" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GM16", size = 26991, blob = "5b8b9f558e57cb79315e4ab98292187fe55e55f1", to = "gerber/Gerber/KB-PCB-R02.GM16" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GM2", size = 869949, blob = "247410233cb1c5694748eed1085937fa98f66602", to = "gerber/Gerber/KB-PCB-R02.GM2" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GM29", size = 8317114, blob = "09b2a2144aee6eb7ce5f1271b3c1232b4ccb40c5", to = "gerber/Gerber/KB-PCB-R02.GM29" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GM3", size = 14253, blob = "ad96ccf13462a8044d815c26e04d1d1e65ca4ca1", to = "gerber/Gerber/KB-PCB-R02.GM3" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GM30", size = 1838069, blob = "2b798d9f8b3ba988af775d3717610865028e42c6", to = "gerber/Gerber/KB-PCB-R02.GM30" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GM4", size = 268, blob = "00b89c9b25d8cb64858660e235e7f9356e0a8b37", to = "gerber/Gerber/KB-PCB-R02.GM4" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GM5", size = 271, blob = "8b1b6dc67f68a68b8fdcbb2071a3ac0ef4fc76c5", to = "gerber/Gerber/KB-PCB-R02.GM5" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GTL", size = 186743, blob = "8ff29ca6d0d947bc3da8208f3501b6c072bd6716", to = "gerber/Gerber/KB-PCB-R02.GTL" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GTO", size = 348274, blob = "72459f29f8b52f44fff8d48a843ec14b6dcf4ce1", to = "gerber/Gerber/KB-PCB-R02.GTO" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GTP", size = 26209, blob = "7dc8398ecd43e866037885adf484637c2c6f9351", to = "gerber/Gerber/KB-PCB-R02.GTP" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.GTS", size = 46224, blob = "b7c54dafd29672d7e55564a748a9af911f353e61", to = "gerber/Gerber/KB-PCB-R02.GTS" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/KB-PCB-R02.REP", size = 8777, blob = "6e334a14dccac863df1a49a258103a3ab01e3c2c", to = "gerber/Gerber/KB-PCB-R02.REP" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/OUTPUT/Gerber/Status Report.Txt", size = 1160, blob = "efe54f01cf5f50f6f54681138127362555e55865", to = "gerber/Gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "B20"
+title = "立方星电源板"
+repo = "Dominik-Workshop/cube-sat-eps"
+commit = "dda97a1e6d9d0d365c1fea1a4fddc5343510604a"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "EPS.PcbDoc"
+files = [
+  { path = "pcb/EPS.PcbDoc", size = 7193600, blob = "228b16c684611fb89e56cf07c2fc8461fea720c6", to = "EPS.PcbDoc" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.DRR", size = 1908, blob = "e1ca9859ebf72782c871bdea9d705aba93a6e3e9", to = "gerber/EPS.DRR" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.EXTREP", size = 1558, blob = "fedea53576f7303bd1d5355dd7e3e7a0c047f690", to = "gerber/EPS.EXTREP" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.G1", size = 70821, blob = "e090f56dddd41c722f0a269a56cce3081aa23ff7", to = "gerber/EPS.G1" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.G2", size = 70824, blob = "627b804d08c61a84fe7708524421d3b3c94d90bb", to = "gerber/EPS.G2" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.GBL", size = 98283, blob = "e7b3e2ae2fa9b653faf10e574d3879655447ebd8", to = "gerber/EPS.GBL" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.GBO", size = 106243, blob = "b72707316d23f71fdaedddfb1dee07f737ea051f", to = "gerber/EPS.GBO" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.GBP", size = 445, blob = "f9da6c46d9ef0f12d7e5080d68b49f0f0de9587a", to = "gerber/EPS.GBP" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.GBS", size = 3961, blob = "111b7738b7b3e9086e78b3feb5a9e02a67f888df", to = "gerber/EPS.GBS" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.GM1", size = 902, blob = "a7ccf23ef681deaa46a5adaf8da8949b0780c39a", to = "gerber/EPS.GM1" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.GTL", size = 228905, blob = "582833db1683f4553ea705ad03905872280acf60", to = "gerber/EPS.GTL" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.GTO", size = 307114, blob = "1fb9d695f69d54987fc17b88cedbae573306d6b4", to = "gerber/EPS.GTO" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.GTP", size = 10755, blob = "71430823a292bbf4e009da5e7fc4da690f056bbb", to = "gerber/EPS.GTP" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.GTS", size = 14166, blob = "b23b3514080f4486c22420bdf36b856a01dd26c6", to = "gerber/EPS.GTS" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.LDP", size = 149, blob = "3a0e2f700263797afa4f2b8df56d29a6d2502e3f", to = "gerber/EPS.LDP" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.REP", size = 6049, blob = "f429e6c542e9627c71aa24b8385927ade8c9647d", to = "gerber/EPS.REP" },
+  { path = "pcb/Project Outputs for EPS_board/EPS.TXT", size = 9984, blob = "867e6ea2efbc056eb8f85355d6e3dac2d3996770", to = "gerber/EPS.TXT" },
+  { path = "pcb/Project Outputs for EPS_board/Status Report.Txt", size = 256, blob = "6d676b34855f27de4bb94c0ae5b22876fddde947", to = "gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "B21"
+title = "USB4 固态硬盘盒（40 Gbps）"
+repo = "Leaves232/2230-USB4-SSD-Enclosure-Design"
+commit = "f2046fded8612ea35b2329aab6dbffcf927054f3"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "ASM2464PD - B2 Sample.PcbDoc"
+files = [
+  { path = "ASM2464PD DEMO Board B2 [Altium Designer]/ASM2464PD - B2 Sample.PcbDoc", size = 4756992, blob = "173968a12af011cea384f2749921f22811f4a8da", to = "ASM2464PD - B2 Sample.PcbDoc" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample-RoundHoles.TXT", size = 6204, blob = "8aa2d5db2580cb1965a75950cf5c641a02fa737b", to = "gerber/ASM2464PD - B2 Sample-RoundHoles.TXT" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample-SlotHoles.TXT", size = 306, blob = "ec5d089b5e3fc87229092e7adb72f068d2d562f5", to = "gerber/ASM2464PD - B2 Sample-SlotHoles.TXT" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.DRR", size = 1648, blob = "95683e75c8318618a88f09db55e5051b9fb27cef", to = "gerber/ASM2464PD - B2 Sample.DRR" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.EXTREP", size = 2158, blob = "d2b819bef0d5c528087d032fe53d3dc7328514e5", to = "gerber/ASM2464PD - B2 Sample.EXTREP" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.G1", size = 54899, blob = "2a02be1de624a19cdbc0e83f0d6eb50b427e5022", to = "gerber/ASM2464PD - B2 Sample.G1" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.G2", size = 48870, blob = "05f9bb691eed6ffc73270b867d6a429fe19063d1", to = "gerber/ASM2464PD - B2 Sample.G2" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GBL", size = 113285, blob = "0a4edfb54bcd1c82fd0b4090d2877590f21caf1a", to = "gerber/ASM2464PD - B2 Sample.GBL" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GBO", size = 107915, blob = "606ff48f53512a50fd4b44ab3803d7cc7e7448e1", to = "gerber/ASM2464PD - B2 Sample.GBO" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GBP", size = 5856, blob = "22a87266afaca1235885f2e4da3180f116bac969", to = "gerber/ASM2464PD - B2 Sample.GBP" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GBS", size = 6177, blob = "3f39896962863b0b5fefbec49ad42a081b8c4a16", to = "gerber/ASM2464PD - B2 Sample.GBS" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GKO", size = 566, blob = "d02845f75f9b87766c3d9051da49cbf8c6535b44", to = "gerber/ASM2464PD - B2 Sample.GKO" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GM1", size = 287, blob = "3c5f9f050c21be6909ac658b6a8282615bfef0a1", to = "gerber/ASM2464PD - B2 Sample.GM1" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GM13", size = 419, blob = "d5ef0b9f5c9b382b980742f10a7384a9634b8735", to = "gerber/ASM2464PD - B2 Sample.GM13" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GM15", size = 5729, blob = "83a6ad588ce70d2f7206072e31ca9686e37d13f7", to = "gerber/ASM2464PD - B2 Sample.GM15" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GM2", size = 286, blob = "0098fa03402c33692e5241a2b01a12c05731570e", to = "gerber/ASM2464PD - B2 Sample.GM2" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GM4", size = 518, blob = "bc60dbc046288358f9ac428d719bab09ed4bffdd", to = "gerber/ASM2464PD - B2 Sample.GM4" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GM5", size = 3062, blob = "fda1919bc0da79ad9fb5f15c24b0d908240a9af6", to = "gerber/ASM2464PD - B2 Sample.GM5" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GM6", size = 971, blob = "503501cbb890b880d6f56b322140efc40bc34606", to = "gerber/ASM2464PD - B2 Sample.GM6" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GM7", size = 284, blob = "0c37a3013a2fdc45d01e976bad11685bf20fae29", to = "gerber/ASM2464PD - B2 Sample.GM7" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GM93", size = 458, blob = "9d96338e3a4c517b485900770331f783c2bad36c", to = "gerber/ASM2464PD - B2 Sample.GM93" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GM96", size = 1146, blob = "3ebf28eaf5b1fb6bc15742075859ce5ce5798111", to = "gerber/ASM2464PD - B2 Sample.GM96" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GTL", size = 236488, blob = "6a7389a57c540ab68f1401b78c5d0f0e0554dbdd", to = "gerber/ASM2464PD - B2 Sample.GTL" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GTO", size = 7782, blob = "8d5bb9c585c00a643b4eaf94da354d0630255f6d", to = "gerber/ASM2464PD - B2 Sample.GTO" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GTP", size = 22492, blob = "bb79058f4160c75c53650b88043b2615915906b9", to = "gerber/ASM2464PD - B2 Sample.GTP" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.GTS", size = 9746, blob = "b4e5cf8ca53546373aa7801cdc2eee430b1eff2d", to = "gerber/ASM2464PD - B2 Sample.GTS" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.LDP", size = 363, blob = "f84d008d1ff25315d7f55d94f7c6bf936f56242e", to = "gerber/ASM2464PD - B2 Sample.LDP" },
+  { path = "Fabrication Files for DEMO Board B2/ASM2464PD - B2 Sample.REP", size = 8956, blob = "4391f11c1f252223ac7f551d69e081516d2ecbe5", to = "gerber/ASM2464PD - B2 Sample.REP" },
+  { path = "Fabrication Files for DEMO Board B2/Status Report.Txt", size = 386, blob = "d59d5eadf906eff466975c2b49a01ce3604003a8", to = "gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "B22"
+title = "TK8620 ExpressLRS 接收模块"
+repo = "Taolink-Tech/TK8620-ELRS"
+commit = "abb490c5d2b7808f3ef1e58eebeb1f2f67eb123e"
+license = "CERN-OHL-P-2.0"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "ELRS-RX-MODULE-V11-20260204.PcbDoc"
+files = [
+  { path = "hardware/boards/tk8620-elrs-rx/eda/altium/ELRS-RX-MODULE-V11-20260204.PcbDoc", size = 1950208, blob = "c398060056ca0623a281c4d23d6425dff5a9aa27", to = "ELRS-RX-MODULE-V11-20260204.PcbDoc" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.DRR", size = 1315, blob = "378f437acef6768d353473f67f6205890d9f07dc", to = "gerber/ELRS-RX-MODULE-V11-20260204.DRR" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.EXTREP", size = 2495, blob = "263f3ab749f11ee8a2272aded8fad23195aa269a", to = "gerber/ELRS-RX-MODULE-V11-20260204.EXTREP" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.G1", size = 14007, blob = "a709bd6e2eb6d8934da8b37ca375c6cb0f5ded30", to = "gerber/ELRS-RX-MODULE-V11-20260204.G1" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.G2", size = 17723, blob = "036a759102cc0e718311bdfdb796dc045214f006", to = "gerber/ELRS-RX-MODULE-V11-20260204.G2" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GBL", size = 32182, blob = "dda41e4181bcb1c2574e622f18e9ae018a7f6e78", to = "gerber/ELRS-RX-MODULE-V11-20260204.GBL" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GBO", size = 15999, blob = "e78da145641e2f9ea7e84d9859123bb30b1f1e73", to = "gerber/ELRS-RX-MODULE-V11-20260204.GBO" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GBP", size = 2028, blob = "12fb102366d93238d230291018f04024dc80d8ae", to = "gerber/ELRS-RX-MODULE-V11-20260204.GBP" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GBS", size = 2155, blob = "7af73626f7005305cf0c8248ac5ea1d78b7fd38b", to = "gerber/ELRS-RX-MODULE-V11-20260204.GBS" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GKO", size = 363, blob = "b9984966c974b06f43da7b8067a34e15c7ad944e", to = "gerber/ELRS-RX-MODULE-V11-20260204.GKO" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM10", size = 405, blob = "d5639faabba0359e15aa9f3371c3520d8203df26", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM10" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM11", size = 13398, blob = "16583d30eb88633cc5a89ca38ed130a38acda95e", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM11" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM12", size = 34564, blob = "3896f3b7a9ff6ed493fae3849132615545985acd", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM12" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM16", size = 34974, blob = "395600066193ce01851597d72322e0c89c03091e", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM16" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM17", size = 25309, blob = "0ad4a5ab46f1dce1054607054d5320c6b5032459", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM17" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM18", size = 8292, blob = "518e31428a7debc0b995e52e7f3b42557efcffe8", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM18" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM2", size = 76143, blob = "9ee9614ebfd7ee95ae8cb7106f7bb4465ce2e59d", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM2" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM20", size = 775, blob = "abb0e9c7ec9d3c53e4b40e18b51e10825276040c", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM20" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM21", size = 29064, blob = "9ab96b64dbf119dbe289b49fd5b6cfdd9fc947c0", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM21" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM24", size = 1147, blob = "c5212dfebd3227456f95b80566ef5bab81c732bc", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM24" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM25", size = 8963, blob = "bd953a14e81894d2ac8a91d276162ff33fd0ae53", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM25" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM26", size = 377, blob = "7e6a3089f2123f30bf07f578823d2e12a260a5df", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM26" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM27", size = 28030, blob = "7776814ff99853d41127c0f6498e3aeb13825beb", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM27" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM28", size = 1015, blob = "7e8e20ac80dd26127f1f7930a4f320d9ec6c638e", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM28" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM7", size = 4016, blob = "23340d96c4e843a2a119af324154ecafc4df8be6", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM7" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GM8", size = 3471, blob = "7fef07a6e1058ec3000c901e3c9d375cf10129a0", to = "gerber/ELRS-RX-MODULE-V11-20260204.GM8" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GTL", size = 42507, blob = "54dcc99742e13714144789d04f34fa45d5dc30e8", to = "gerber/ELRS-RX-MODULE-V11-20260204.GTL" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GTO", size = 10688, blob = "c73fe30eb7cb622ab1ec8e95a674a270df6d802f", to = "gerber/ELRS-RX-MODULE-V11-20260204.GTO" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GTP", size = 4309, blob = "111d211058058ad5893fe44f6c3cccf714d9da01", to = "gerber/ELRS-RX-MODULE-V11-20260204.GTP" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.GTS", size = 4431, blob = "3cbf5208a1a52bbf77aab20353d23326cc3161db", to = "gerber/ELRS-RX-MODULE-V11-20260204.GTS" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.LDP", size = 216, blob = "f5e00a1bc5207cf97820cf3f3d9ae8d83952cf8d", to = "gerber/ELRS-RX-MODULE-V11-20260204.LDP" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.REP", size = 10344, blob = "0320d00b737165517baef98bbad902db55f7cb94", to = "gerber/ELRS-RX-MODULE-V11-20260204.REP" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/ELRS-RX-MODULE-V11-20260204.TXT", size = 3164, blob = "14d83aad79c0c9da7ef97fed5984cf79eb3c996d", to = "gerber/ELRS-RX-MODULE-V11-20260204.TXT" },
+  { path = "hardware/boards/tk8620-elrs-rx/fabrication/gerber_ELRS-RX-MODULE-V11-20260204/Fabrication Testpoint Report for ELRS-RX-MODULE-V11-20260204.REP", size = 4060, blob = "d9862dfd9b1156b59d841b56f7920892c490c780", to = "gerber/Fabrication Testpoint Report for ELRS-RX-MODULE-V11-20260204.REP" },
+]
+
+[[case]]
+id = "B23"
+title = "RocketLogger 数据记录仪"
+repo = "ETHZ-TEC/RocketLogger"
+commit = "3a12ee21a657a34693f50e0c35b2aa22782c5740"
+license = "BSD-3-Clause"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "PCB.PcbDoc"
+files = [
+  { path = "hardware/pcb/Cape/PCB.PcbDoc", size = 13646336, blob = "5582871e5335598e767edd339f80872da6ef03a4", to = "PCB.PcbDoc" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.EXTREP", size = 1497, blob = "43db2102d487e73d4971cdd09f0ab99fc1f7e70d", to = "gerber/Gerber/PCB.EXTREP" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.G1", size = 142878, blob = "701180a942b7aee90a836b55767d1bdee14f36a2", to = "gerber/Gerber/PCB.G1" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.G2", size = 153221, blob = "1172183a377d548f18f7a999f13b32122453bf5c", to = "gerber/Gerber/PCB.G2" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.G3", size = 160318, blob = "17abbd6964f39e5b9568184460fcd40b2bbee8c9", to = "gerber/Gerber/PCB.G3" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.G4", size = 162014, blob = "a29646fb23785c474d764b918dabd0f85eb0a9b0", to = "gerber/Gerber/PCB.G4" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.GBL", size = 252511, blob = "735c2f0100ab0d3f4ffe231154d6e380ab3fe6b4", to = "gerber/Gerber/PCB.GBL" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.GBO", size = 108151, blob = "425a84ebb9405323fd0c55dacfcecc9314717abf", to = "gerber/Gerber/PCB.GBO" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.GBP", size = 11116, blob = "1db55c34c4c833cc8e4fae66fd9650b1460305cc", to = "gerber/Gerber/PCB.GBP" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.GBS", size = 18851, blob = "c843ddb8a98b9ce05f5fac919c13ae23bd54c83a", to = "gerber/Gerber/PCB.GBS" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.GM4", size = 988, blob = "3bbc75323833662a9b459c9cc444c0e82c58120d", to = "gerber/Gerber/PCB.GM4" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.GTL", size = 344437, blob = "e85119e3a907dfd1395ffdce683dcfc574d80ff0", to = "gerber/Gerber/PCB.GTL" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.GTO", size = 187935, blob = "7ad43059f45e390c1300ccd272fe3e7937dd982c", to = "gerber/Gerber/PCB.GTO" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.GTP", size = 16950, blob = "cc72578deb6ddd62e896176b64c29d66d63b4845", to = "gerber/Gerber/PCB.GTP" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.GTS", size = 39993, blob = "06d86a45f8520b79f6915e132cb5ba1e69aac04e", to = "gerber/Gerber/PCB.GTS" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/Gerber/PCB.REP", size = 6799, blob = "add03e19cb24dba057d15c40799978b9d8e77e6c", to = "gerber/Gerber/PCB.REP" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/NC Drill/PCB.DRR", size = 1416, blob = "0d66d82122d925a360b60529d0471782ad9c9a7f", to = "gerber/NC Drill/PCB.DRR" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/NC Drill/PCB.LDP", size = 195, blob = "329eab00690cba79a8a1c8006d5f1f654128e027", to = "gerber/NC Drill/PCB.LDP" },
+  { path = "hardware/pcb/Cape/Project Outputs for Cape/NC Drill/PCB.TXT", size = 6842, blob = "e74d1e0ed203eeb6f724336491e33410c14e394d", to = "gerber/NC Drill/PCB.TXT" },
+]
+
+[[case]]
+id = "B24"
+title = "OAK-D-LR 深度相机"
+repo = "luxonis/oak-hardware"
+commit = "51fee507ca16bb3d5e9372b01820c4d44ac665b7"
+license = "MIT"
+role = "stretch"
+layers = 6
+focus = "验收"
+pcbdoc = "BC2087.PcbDoc"
+files = [
+  { path = "BC2087_OAK-D-LR/PCB/BC2087.PcbDoc", size = 14948352, blob = "3c732ffeb1cfb8ecdadf23301612d760a1aba616", to = "BC2087.PcbDoc" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.EXTREP", size = 2842, blob = "6353d8870890875d2b23922887d8d164e3636ac9", to = "gerber/Gerber/BC2087.EXTREP" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.G1", size = 108103, blob = "a6f12ad5926c1b4736552a7bfc37af85c170711e", to = "gerber/Gerber/BC2087.G1" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.G2", size = 127505, blob = "adc6ca270d311b4e4d3610ae8be96bc2b1cf703f", to = "gerber/Gerber/BC2087.G2" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.G3", size = 131892, blob = "eeb6ed3c0cfe450b3f6134b82cce6ee2a2504dab", to = "gerber/Gerber/BC2087.G3" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.G4", size = 126939, blob = "5cd0972d8cb84244773878f39e2c288acf575850", to = "gerber/Gerber/BC2087.G4" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GBL", size = 250102, blob = "70cf6c0a1dd7179e4156e02dd049f0dafc34fbe3", to = "gerber/Gerber/BC2087.GBL" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GBO", size = 121460, blob = "6d2a9335c3768d45ab0311d2b666269bb5c5bbb2", to = "gerber/Gerber/BC2087.GBO" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GBP", size = 17101, blob = "478400c3168a47a25ec1295a56eb0f7481676bcc", to = "gerber/Gerber/BC2087.GBP" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GBS", size = 86702, blob = "b7a47a07f354c05cc39b030dcbd436aa8ebeea33", to = "gerber/Gerber/BC2087.GBS" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GKO", size = 352, blob = "abbb15d3020ae16e0451e0003506374fb5ef4977", to = "gerber/Gerber/BC2087.GKO" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM1", size = 215767, blob = "0fbdb93cc17edb9ef26774966821fafe5a45f18f", to = "gerber/Gerber/BC2087.GM1" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM12", size = 270, blob = "fc6a065d183f69402475a04a77f1dd1bd27b2552", to = "gerber/Gerber/BC2087.GM12" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM13", size = 2001, blob = "fa6225c6203adeb9f9dc258f1f0bc89811fd6c7a", to = "gerber/Gerber/BC2087.GM13" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM14", size = 844, blob = "08e7cd48eba7fe4664b704658ea4a13b8ef37e56", to = "gerber/Gerber/BC2087.GM14" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM15", size = 215842, blob = "cc42b5dfac9ff329f23a3edcb6064d72ced4e67c", to = "gerber/Gerber/BC2087.GM15" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM16", size = 25717, blob = "5961abdabf6a38ff15bce3fd32b448f63968fbcb", to = "gerber/Gerber/BC2087.GM16" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM2", size = 2280294, blob = "e03e1712cc04770944c7e2bd6e26e0b5f09e7c0e", to = "gerber/Gerber/BC2087.GM2" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM24", size = 268, blob = "0d93b803f9aea7aa6d0fdcd544d47518be75e7da", to = "gerber/Gerber/BC2087.GM24" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM3", size = 1127990, blob = "5ce6f56f04892673ba1a227a2423d60989b2baa1", to = "gerber/Gerber/BC2087.GM3" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM31", size = 24323, blob = "8632c21f423f3149153ed8cb8a7fc9a0b6eb73f0", to = "gerber/Gerber/BC2087.GM31" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM32", size = 13832, blob = "eacc08edb94cfc1958edbea5588640c449156820", to = "gerber/Gerber/BC2087.GM32" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM4", size = 348, blob = "11775fc8048d5311462d9ed0c9f08b02db1b5c29", to = "gerber/Gerber/BC2087.GM4" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM5", size = 1688, blob = "e58dac6c4f4e987f8f14646bbfa86ee95ee9ed9b", to = "gerber/Gerber/BC2087.GM5" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GM7", size = 111129, blob = "6d2585d2377099c97d1647daef6300c2ff0ea615", to = "gerber/Gerber/BC2087.GM7" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GML", size = 1756, blob = "c9a0d05378a10cb34d7f97caa7fba113b97465b6", to = "gerber/Gerber/BC2087.GML" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GTL", size = 217657, blob = "e82fa7b0cba49deb631b6b60479145ad980938d5", to = "gerber/Gerber/BC2087.GTL" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GTO", size = 174708, blob = "c8d45d2e8fe9245bf573582b126abf0f065821a4", to = "gerber/Gerber/BC2087.GTO" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GTP", size = 17265, blob = "e758274a56c0cbc5ba61efedbad8af40e495a32f", to = "gerber/Gerber/BC2087.GTP" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/Gerber/BC2087.GTS", size = 29127, blob = "f32083046f2092a4949acb0676442933bb65bd5d", to = "gerber/Gerber/BC2087.GTS" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/NC Drill/BC2087-RoundHoles-NonPlated.TXT", size = 112, blob = "35dbc1f0efe2ea1285357cffb309f6f014b0bdf3", to = "gerber/NC Drill/BC2087-RoundHoles-NonPlated.TXT" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/NC Drill/BC2087-RoundHoles-Plated.TXT", size = 15058, blob = "5cdb8512642bb82be999176530777e8dd576e6ad", to = "gerber/NC Drill/BC2087-RoundHoles-Plated.TXT" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/NC Drill/BC2087-SlotHoles-Plated.TXT", size = 272, blob = "67cdca221322435d84aadc8487cf76ef07818900", to = "gerber/NC Drill/BC2087-SlotHoles-Plated.TXT" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/NC Drill/BC2087.DRL", size = 15323, blob = "8b1ac9c234db571e16db77d881b991228e4cce5a", to = "gerber/NC Drill/BC2087.DRL" },
+  { path = "BC2087_OAK-D-LR/Docs/Fabrication Outputs/NC Drill/BC2087.DRR", size = 3330, blob = "654d71e2ae2ef56f75cfaededc044dc6095c44b4", to = "gerber/NC Drill/BC2087.DRR" },
+]
+
+[[case]]
+id = "B25"
+title = "6 通道生理信号采集板"
+repo = "ETH-PBL/QVar_VitalPack"
+commit = "f268acf9a3d78bf0de99f11a4877ba2461c3a040"
+license = "SHL-0.51"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "QVAR6_VC_Backpack.PcbDoc"
+files = [
+  { path = "hardware/PCB/QVAR6_VC_Backpack.PcbDoc", size = 4462592, blob = "60fd53c57e778f4d69ebc029099afc135dd9db49", to = "QVAR6_VC_Backpack.PcbDoc" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.EXTREP", size = 1659, blob = "48a5727193fab3826192ddb1942fc59812b455b1", to = "gerber/Gerber/QVAR6_VC_Backpack.EXTREP" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.G1", size = 38094, blob = "961d4c6379a5638027621b4c7d3dba8b202b55c0", to = "gerber/Gerber/QVAR6_VC_Backpack.G1" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.G2", size = 47947, blob = "fa7bd44d303ad1e53284e4f8e0bc1c896c3aed6c", to = "gerber/Gerber/QVAR6_VC_Backpack.G2" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.G3", size = 26855, blob = "7da976b636519e2c07af3465e9319c244759dcab", to = "gerber/Gerber/QVAR6_VC_Backpack.G3" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.G4", size = 35326, blob = "2a848488760542380d328bd4d66eb39cc7c5645c", to = "gerber/Gerber/QVAR6_VC_Backpack.G4" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.GBL", size = 46145, blob = "b0daa661f5b07be2cc41578bf4f24199b8c8b74f", to = "gerber/Gerber/QVAR6_VC_Backpack.GBL" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.GBO", size = 228234, blob = "21e12463d699a74a6d50ff75698081ac5a29a433", to = "gerber/Gerber/QVAR6_VC_Backpack.GBO" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.GBP", size = 2312, blob = "e30658f23bea25d092dac0c26576da4c8ad0e4ba", to = "gerber/Gerber/QVAR6_VC_Backpack.GBP" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.GBS", size = 4169, blob = "d6ab147c21f071524f4ea9088d2209fc974b2243", to = "gerber/Gerber/QVAR6_VC_Backpack.GBS" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.GKO", size = 287, blob = "29753bb54d021236ad5516d22bcd8a6a83275acf", to = "gerber/Gerber/QVAR6_VC_Backpack.GKO" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.GM1", size = 2445, blob = "06d543639127a256001be8f7fcd4d8b7b2022fd1", to = "gerber/Gerber/QVAR6_VC_Backpack.GM1" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.GTL", size = 155051, blob = "c9951ee22d23769e9939c35ff799e2fa60e1ea19", to = "gerber/Gerber/QVAR6_VC_Backpack.GTL" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.GTO", size = 163815, blob = "065b91fbe18dfee562ef0c181097749fb1a94993", to = "gerber/Gerber/QVAR6_VC_Backpack.GTO" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.GTP", size = 6632, blob = "214c5f0d86dd235ed78fadb69b83060e579d89d3", to = "gerber/Gerber/QVAR6_VC_Backpack.GTP" },
+  { path = "hardware/Documentation/Manufacturing/Gerber/QVAR6_VC_Backpack.GTS", size = 10717, blob = "c4a0af42e8ba1a854d59a65f1f54e61d76e94109", to = "gerber/Gerber/QVAR6_VC_Backpack.GTS" },
+  { path = "hardware/Documentation/Manufacturing/NC Drill/QVAR6_VC_Backpack.DRR", size = 1325, blob = "3dde103c38299d01acbd4aa2a5150b9a3b32eb9f", to = "gerber/NC Drill/QVAR6_VC_Backpack.DRR" },
+  { path = "hardware/Documentation/Manufacturing/NC Drill/QVAR6_VC_Backpack.LDP", size = 228, blob = "6e22b015a75092dbee7f5fe0c09c5bd29ceb83ec", to = "gerber/NC Drill/QVAR6_VC_Backpack.LDP" },
+  { path = "hardware/Documentation/Manufacturing/NC Drill/QVAR6_VC_Backpack.TXT", size = 3617, blob = "d9faa06aceb3aa7683a6c9a8a012512864522975", to = "gerber/NC Drill/QVAR6_VC_Backpack.TXT" },
+]
+
+[[case]]
+id = "B26"
+title = "Biocoin 可穿戴电化学检测板 v1.3"
+repo = "ProfDrewHall/Biocoin"
+commit = "a2ca2af3df8ed2fd671d08deb3beeeaf3d2394bf"
+license = "CERN-OHL-W-2.0"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "Biocoin_v1.3.PcbDoc"
+files = [
+  { path = "PCB/Biocoin/design/Biocoin_v1.3.PcbDoc", size = 3661824, blob = "9f55873ab38125d2cbf2c4e4a2d4e29f4b81a4b2", to = "Biocoin_v1.3.PcbDoc" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.DRR", size = 1816, blob = "d6d1c6801426ba641a372dcb1d9dd3c1a6675706", to = "gerber/Biocoin_v1.3.DRR" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.EXTREP", size = 1903, blob = "4513082f15a7a79c8949833325b76d4c4eb507a7", to = "gerber/Biocoin_v1.3.EXTREP" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.G1", size = 39886, blob = "0295d912fef182275f9c0fc44c0bed124b2bac52", to = "gerber/Biocoin_v1.3.G1" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.G2", size = 8736, blob = "1909dd352fbe327e7f7834345662361417bc4662", to = "gerber/Biocoin_v1.3.G2" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.G3", size = 18862, blob = "25ab743fb4a40f5039f5afecfa6a39878a677827", to = "gerber/Biocoin_v1.3.G3" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.G4", size = 30056, blob = "63a525250d14808eb20a389db93d97f70b4a2879", to = "gerber/Biocoin_v1.3.G4" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GBL", size = 15950, blob = "c7bd04c7db23787eca3de54e1cc2c6c667825087", to = "gerber/Biocoin_v1.3.GBL" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GBO", size = 66332, blob = "4390384a59a3bbc6144ff6ec8a3684cd7083ed24", to = "gerber/Biocoin_v1.3.GBO" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GBP", size = 1494, blob = "7cd0094ed8233135aa5013ca2eca11e84a39e810", to = "gerber/Biocoin_v1.3.GBP" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GBS", size = 1566, blob = "87c4eaf4b3f3ae6ecc49168c52b0d243e7a38565", to = "gerber/Biocoin_v1.3.GBS" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GKO", size = 2117, blob = "619f750a8bf4596d980576b305473367e0161324", to = "gerber/Biocoin_v1.3.GKO" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GM1", size = 287, blob = "0af5973b3594567a47d2734b2cf1a08b58646a0b", to = "gerber/Biocoin_v1.3.GM1" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GM13", size = 25124, blob = "73a85f20e5ecdd187f7d52bd53240d73ab62db0f", to = "gerber/Biocoin_v1.3.GM13" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GM15", size = 3782, blob = "18885bbcd739ff6a1053556974d9d2b4798cc1df", to = "gerber/Biocoin_v1.3.GM15" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GM2", size = 1549, blob = "2ba2891bd7b2653795fb9eecbdd1131f66dd94ab", to = "gerber/Biocoin_v1.3.GM2" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GM29", size = 1892, blob = "5a387f0a2b9fa8a1c64112df48d779fc0ff3f958", to = "gerber/Biocoin_v1.3.GM29" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GM3", size = 2483, blob = "adb763af456993776b7967f298923894e9f999f2", to = "gerber/Biocoin_v1.3.GM3" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GTL", size = 82877, blob = "9eeacd8f35c5fe00361d8ac3c97227a59df9fbf1", to = "gerber/Biocoin_v1.3.GTL" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GTO", size = 3399, blob = "b24721e09000c8d595afb74508142109c1adac18", to = "gerber/Biocoin_v1.3.GTO" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GTP", size = 9386, blob = "316a46e645d5ca8de0df66c2680ad1e4fe2c496f", to = "gerber/Biocoin_v1.3.GTP" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.GTS", size = 9883, blob = "d2d2797fac3039e91cd2e9e96f0fc2853cf970fd", to = "gerber/Biocoin_v1.3.GTS" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.LDP", size = 193, blob = "74a281a3703f1f68fbf61543c5912deaae75a6cd", to = "gerber/Biocoin_v1.3.LDP" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.REP", size = 8287, blob = "481d1e57ada0350465329a0675cc9402907af0c0", to = "gerber/Biocoin_v1.3.REP" },
+  { path = "PCB/Biocoin/gerber/Biocoin_v1.3.TXT", size = 3116, blob = "3ee0c2662a527d3ddf7751a69106c0436f3e0175", to = "gerber/Biocoin_v1.3.TXT" },
+]
+
+[[case]]
+id = "B27"
+title = "五路 GaN MPPT 控制器"
+repo = "a-m-a-c/gan_mppt"
+commit = "a0334f028740111e33e9701eca4839558614befd"
+license = "MIT"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "mppt.PcbDoc"
+files = [
+  { path = "hardware/mppt.PcbDoc", size = 18317824, blob = "d96455dd411eb2f294271d6ab24e02d8f37d96b0", to = "mppt.PcbDoc" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/Status Report.Txt", size = 1317, blob = "b088b0264110c6b4be8f4211932d0a75f8d9676d", to = "gerber/gerber/Status Report.Txt" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.EXTREP", size = 2903, blob = "a39d6a730e9497c900cb48523cee6fc09789d7fd", to = "gerber/gerber/mppt.EXTREP" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.G1", size = 347236, blob = "860c08b4b8fc7c26b63891da37637c7c8a5e565c", to = "gerber/gerber/mppt.G1" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.G2", size = 318495, blob = "465138feb3d8019e707be89c9be371ced5e3d52a", to = "gerber/gerber/mppt.G2" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.G3", size = 516728, blob = "2004e25fd0fb3dfdc15b39c1d82f3f8dfe2aef21", to = "gerber/gerber/mppt.G3" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.G4", size = 347237, blob = "527d771ed20b9dcb9dee517c2f31bec63b4cfdba", to = "gerber/gerber/mppt.G4" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GBL", size = 235661, blob = "cd342dfe8a8bc9a613ef78d2024cc87dd8cc7009", to = "gerber/gerber/mppt.GBL" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GBO", size = 39847, blob = "6d138458b30ea48ccb0a8fbf07b601c9f6ea0fcd", to = "gerber/gerber/mppt.GBO" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GBP", size = 266, blob = "faff282c32632bbdb5b806e00c70a01a4f837a36", to = "gerber/gerber/mppt.GBP" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GBS", size = 6016, blob = "bf35f7fdaf6e37e5199ab9fd8126ae817a7b1328", to = "gerber/gerber/mppt.GBS" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GKO", size = 1180, blob = "f8068f1fa1ceb30a713d290f81442a32f84c2d35", to = "gerber/gerber/mppt.GKO" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM1", size = 3585, blob = "e6e8903ef5e8cedd227b33eca1ee8d38167b7c81", to = "gerber/gerber/mppt.GM1" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM13", size = 474726, blob = "2eb576cffa972165fdcfbfd485448c4f9d90ac86", to = "gerber/gerber/mppt.GM13" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM15", size = 77491, blob = "a52e5a694c2e480e5473c720bfb096b00a11ce0b", to = "gerber/gerber/mppt.GM15" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM16", size = 3118, blob = "ae7814064fd2580389c8c358aff278b913e8a0b1", to = "gerber/gerber/mppt.GM16" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM2", size = 4681, blob = "b555389d60df01f125af42882b6340ce180eb217", to = "gerber/gerber/mppt.GM2" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM20", size = 529, blob = "e4d77ef2429c0bb489aa480cbe81b500a3b4b021", to = "gerber/gerber/mppt.GM20" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM21", size = 271, blob = "ae601b8e57a221f46c6c7155ad29e0da72c4da94", to = "gerber/gerber/mppt.GM21" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM23", size = 268, blob = "e0daa095dcb9ce9240eb64ae71b7052d9f26ccdb", to = "gerber/gerber/mppt.GM23" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM24", size = 268, blob = "96da297c3c787dccec1f12d881d5f42b85c60b8b", to = "gerber/gerber/mppt.GM24" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM3", size = 4679, blob = "e9278a2cdc657a92ee6d71868873e7b215fe0af2", to = "gerber/gerber/mppt.GM3" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM4", size = 44501, blob = "612189048158e8cff0dae4830f39fd001db78a1d", to = "gerber/gerber/mppt.GM4" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM5", size = 686891, blob = "0daeeb8c519630126edb152e2e65b86826a86c38", to = "gerber/gerber/mppt.GM5" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM6", size = 44503, blob = "6fda8e704d620b611d5844829401748c1399d527", to = "gerber/gerber/mppt.GM6" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GM7", size = 4578, blob = "412a0670a7d732376b90430a57a0e0ef0bed9ec6", to = "gerber/gerber/mppt.GM7" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GML", size = 2086, blob = "f7b7168dd41fc758852feb37ad09a33f74d34553", to = "gerber/gerber/mppt.GML" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GTL", size = 348824, blob = "b088e2aad5e4b28babc08c25cfbb87f5120fa025", to = "gerber/gerber/mppt.GTL" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GTO", size = 342784, blob = "cb8b556d28cf9cf3946fc61bb66a69cc1ef961d8", to = "gerber/gerber/mppt.GTO" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GTP", size = 55228, blob = "208f36da668181a63f5e65f6d833296751440ab2", to = "gerber/gerber/mppt.GTP" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.GTS", size = 55445, blob = "9f5d6fa8f72a37fd1479874b63d1bfd9f9a53767", to = "gerber/gerber/mppt.GTS" },
+  { path = "docs/hardware_mfg_files/orderfiles/gerber/mppt.REP", size = 12832, blob = "d498423d97efeeb823f5163334786b97154a8821", to = "gerber/gerber/mppt.REP" },
+  { path = "docs/hardware_mfg_files/orderfiles/ncDrill/Status Report.Txt", size = 309, blob = "d060f8c4cfadb333039cd90deac9927fd5126f84", to = "gerber/ncDrill/Status Report.Txt" },
+  { path = "docs/hardware_mfg_files/orderfiles/ncDrill/mppt-RoundHoles.TXT", size = 25857, blob = "53ceeb3fa00deacc63120b61ff75c61d9c27d914", to = "gerber/ncDrill/mppt-RoundHoles.TXT" },
+  { path = "docs/hardware_mfg_files/orderfiles/ncDrill/mppt-SlotHoles.TXT", size = 852, blob = "36d9be39486f0977fe677d3e1289b66a7715ba96", to = "gerber/ncDrill/mppt-SlotHoles.TXT" },
+  { path = "docs/hardware_mfg_files/orderfiles/ncDrill/mppt.DRR", size = 2093, blob = "62d3956d1d3c4c197eea1fa6b45396b577f42184", to = "gerber/ncDrill/mppt.DRR" },
+  { path = "docs/hardware_mfg_files/orderfiles/ncDrill/mppt.LDP", size = 276, blob = "709980b35a6a1db99833d8b751e0b477b53161a5", to = "gerber/ncDrill/mppt.LDP" },
+]
+
+[[case]]
+id = "B28"
+title = "14 串锂电池管理从板"
+repo = "Kubranur-code/bms-slave-14s-mc33771c"
+commit = "3a7a248cca5b6605ad43235b2fa6e224594a2524"
+license = "CERN-OHL-P-2.0"
+role = "stretch"
+layers = 6
+focus = "验收"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "hardware/PCB1.PcbDoc", size = 3865088, blob = "5a6c9eeab3713a951b83f40b71891e1cb2d76cb1", to = "PCB1.PcbDoc" },
+  { path = "fabrication/PCB1-NonPlated.TXT", size = 225, blob = "3bd5f3a0fdb5800198940d3bea5810279499050e", to = "gerber/PCB1-NonPlated.TXT" },
+  { path = "fabrication/PCB1-Plated.TXT", size = 2189, blob = "cc808367214ed25e303740f2c15e7e2fda0ac43b", to = "gerber/PCB1-Plated.TXT" },
+  { path = "fabrication/PCB1.DRR", size = 1471, blob = "94bc7a98293dc8ebf845a7e090ac2968e863d78d", to = "gerber/PCB1.DRR" },
+  { path = "fabrication/PCB1.G1", size = 3535, blob = "0f477272c462cf2c76cdaa37ac9ffb12295a3718", to = "gerber/PCB1.G1" },
+  { path = "fabrication/PCB1.G2", size = 3298, blob = "cd81b61c546b2bf1fea5d9c58f5954a119ba1a36", to = "gerber/PCB1.G2" },
+  { path = "fabrication/PCB1.GBL", size = 39560, blob = "e63464f2ac616ef308c4b9a5dc6d96b9c300a3c2", to = "gerber/PCB1.GBL" },
+  { path = "fabrication/PCB1.GBO", size = 32160, blob = "fea8547f20d3402374348426b90d235fad3f6cb6", to = "gerber/PCB1.GBO" },
+  { path = "fabrication/PCB1.GBP", size = 8734, blob = "504be5bdd6ccf7d63154cda063d43af6e49ba022", to = "gerber/PCB1.GBP" },
+  { path = "fabrication/PCB1.GBS", size = 12290, blob = "9277bfef46528dfc0db3d3ed1b4f07afc97f2897", to = "gerber/PCB1.GBS" },
+  { path = "fabrication/PCB1.GM1", size = 249, blob = "25600cf02cf57081f220298022a10d66fcc15db6", to = "gerber/PCB1.GM1" },
+  { path = "fabrication/PCB1.GP1", size = 4769, blob = "40ec07d185f3059e0df8621deca97c113832f790", to = "gerber/PCB1.GP1" },
+  { path = "fabrication/PCB1.GP2", size = 4767, blob = "8e62b5cb7e9b5b7bd7f4f71c5fd0a5e27ae2a565", to = "gerber/PCB1.GP2" },
+  { path = "fabrication/PCB1.GTL", size = 37143, blob = "5cdf3a727f110e80eee9ce05cb2b3b0300a9f925", to = "gerber/PCB1.GTL" },
+  { path = "fabrication/PCB1.GTO", size = 161873, blob = "aa0f54568aff68f4a66c150edddee0fd14ea9dd3", to = "gerber/PCB1.GTO" },
+  { path = "fabrication/PCB1.GTP", size = 7021, blob = "82c1c76c6fa3ac0e22504dbc55e5029a7d9cf729", to = "gerber/PCB1.GTP" },
+  { path = "fabrication/PCB1.GTS", size = 10823, blob = "766d95561b25a7aa3123f8116638266c7c7add38", to = "gerber/PCB1.GTS" },
+]
+
+[[case]]
+id = "B29"
+title = "Sonata XL FPGA 开发板"
+repo = "newaetech/sonata-pcb"
+commit = "cfb1feba3422b14baf347856af13f230ba7856f2"
+license = "Apache-2.0，部分 PCB 文件 CC BY-SA 4.0"
+role = "stretch"
+layers = 8
+focus = "验收"
+pcbdoc = "cheriot-test.PcbDoc"
+files = [
+  { path = "sonata-xl/sonata_altium_project/cheriot-test.PcbDoc", size = 25441280, blob = "9dca22c6c5b2c2dbed1382fa0c70f64a0862f92b", to = "cheriot-test.PcbDoc" },
+  { path = "sonata-xl/gerbers/03/README.txt", size = 900, blob = "390d10b34015d129ef1995fdbf392721c20ba6ee", to = "gerber/README.txt" },
+  { path = "sonata-xl/gerbers/03/cheriot-test-RoundHoles.TXT", size = 32313, blob = "5117054c1302df9ff5d9da0132ab5628a1ab0868", to = "gerber/cheriot-test-RoundHoles.TXT" },
+  { path = "sonata-xl/gerbers/03/cheriot-test-SlotHoles.TXT", size = 597, blob = "7612f9b056d4da50f6b8b14e8408386bbb8c2b27", to = "gerber/cheriot-test-SlotHoles.TXT" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.G1", size = 154272, blob = "733f16623ca5155e702a4e5d1c5347c1b61197c8", to = "gerber/cheriot-test.G1" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.G2", size = 559891, blob = "b77a991acc91730b245c6345fbb6d8fc52e1cbe7", to = "gerber/cheriot-test.G2" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.G3", size = 196035, blob = "6984068232f30c10002a4ac481e03f8150885664", to = "gerber/cheriot-test.G3" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.G4", size = 207575, blob = "4b50aabf1c1eaf52c399d920e3f7d9578dcb7d2a", to = "gerber/cheriot-test.G4" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.G5", size = 634834, blob = "3904777e5580a5b8482bf6d16667fef27d8d8ff7", to = "gerber/cheriot-test.G5" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.G6", size = 174468, blob = "c60b62051efd3ca8f863de3ad1e0c3afe2231792", to = "gerber/cheriot-test.G6" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.GBL", size = 921405, blob = "a06ae959c9281f395a17feb45eda7f8a871a4721", to = "gerber/cheriot-test.GBL" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.GBO", size = 294886, blob = "4abd440c80d4e8bbad129a16d0ff151d513ab52d", to = "gerber/cheriot-test.GBO" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.GBP", size = 38328, blob = "d789a68820256b4c55e2d75b487fbfec220245b1", to = "gerber/cheriot-test.GBP" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.GBS", size = 48574, blob = "ae82406cdc70e9aed31614ab9d5467ffe902e75e", to = "gerber/cheriot-test.GBS" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.GM1", size = 1262, blob = "23b7917fa3c7ca1850b17fbf1da596221642fd7a", to = "gerber/cheriot-test.GM1" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.GTL", size = 643965, blob = "cd892054738a4fb94531ff076f18e579f19b3f2e", to = "gerber/cheriot-test.GTL" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.GTO", size = 1846937, blob = "12e10b1871592230cb90aea9c2c819c4f23381aa", to = "gerber/cheriot-test.GTO" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.GTP", size = 26953, blob = "37bb2b1d01602c69d5388dd2a5aa8a2e2921930d", to = "gerber/cheriot-test.GTP" },
+  { path = "sonata-xl/gerbers/03/cheriot-test.GTS", size = 37126, blob = "56255d3b352299b01662104f67ee390cb1cde8b1", to = "gerber/cheriot-test.GTS" },
+]
+
+[[case]]
+id = "B30"
+title = "AM625 核心模块，带 DDR4"
+repo = "joshbrew/PunyPi"
+commit = "20b1b6f8dccf2864d15ebe0183c7b5cb0b4a6cbf"
+license = "GPL-3.0"
+role = "core"
+layers = 10
+focus = "先测"
+pcbdoc = "PCB MODULE AM625.PcbDoc"
+files = [
+  { path = "AM625_Chiplet_Altium/PCB/PCB MODULE AM625.PcbDoc", size = 5667840, blob = "75535e1ba39bfdeda722e26c9591eb927087d34d", to = "PCB MODULE AM625.PcbDoc" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.DRR", size = 1754, blob = "8711317e227c40829b3b199e826058d2b169d385", to = "gerber/PCB MODULE AM625.DRR" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.EXTREP", size = 2121, blob = "305ad741f45540f2bad3ad5e02572d6caa335ce2", to = "gerber/PCB MODULE AM625.EXTREP" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.G1", size = 48819, blob = "cfa3ea26b6c94747b546498a05957229100891fb", to = "gerber/PCB MODULE AM625.G1" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.G2", size = 86920, blob = "72e087e72fcfc421a3702e7e28fc98b476ac6637", to = "gerber/PCB MODULE AM625.G2" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.G3", size = 37221, blob = "a5fc747a719644d3723eebf07cde623599f41da5", to = "gerber/PCB MODULE AM625.G3" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.G4", size = 26846, blob = "79750a06cdefeb3fe6f64f1a32fed999b1070e46", to = "gerber/PCB MODULE AM625.G4" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.G5", size = 110943, blob = "8118de0a4e3c0e20a608f52c1013c3860f4b0a2e", to = "gerber/PCB MODULE AM625.G5" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.G6", size = 44008, blob = "2b6b11cfe7e6c294cd2beac01a43d60978b97317", to = "gerber/PCB MODULE AM625.G6" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GBL", size = 47374, blob = "42689ef0c4c7762bd2874834e243c97dc41b1123", to = "gerber/PCB MODULE AM625.GBL" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GBO", size = 150, blob = "4b77066d75166d13716b6e93d65324bd28d49728", to = "gerber/PCB MODULE AM625.GBO" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GBP", size = 5032, blob = "df162579feeabe4680d913450e089ccd97bfe2eb", to = "gerber/PCB MODULE AM625.GBP" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GBS", size = 7364, blob = "8ea236708f2a8a8539df45e0728c941425f189d7", to = "gerber/PCB MODULE AM625.GBS" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GKO", size = 283, blob = "1298e8df0b84f89e5206a1bd0a9f1801ccb32c53", to = "gerber/PCB MODULE AM625.GKO" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GM1", size = 153, blob = "34d6f10fe66667fcd32e61075132b03ca1198918", to = "gerber/PCB MODULE AM625.GM1" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GM13", size = 2824, blob = "0776b3fb7545833d9989778f84f80e8471788465", to = "gerber/PCB MODULE AM625.GM13" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GM15", size = 2267, blob = "d56b89e6a1c5a7b6901731e3bf62efbf388a5311", to = "gerber/PCB MODULE AM625.GM15" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GM29", size = 1981899, blob = "ace939c43ef6f36a72dd8a3759859db39bae8445", to = "gerber/PCB MODULE AM625.GM29" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GP1", size = 11926, blob = "5da9bed7e156e08691579e8f0e3e5ac9b867d28b", to = "gerber/PCB MODULE AM625.GP1" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GP2", size = 11928, blob = "60d167781d0872794d2e98c324da505894bab9e9", to = "gerber/PCB MODULE AM625.GP2" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GTL", size = 104526, blob = "4d2ecfbc0fd26ef0bef05806f2c3fb1bc5cdbed2", to = "gerber/PCB MODULE AM625.GTL" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GTO", size = 2112, blob = "14b6156b77b9498a862de6afa0b00c25f9442e90", to = "gerber/PCB MODULE AM625.GTO" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GTP", size = 20981, blob = "19de5c363328a26b627fddf37456df5b560fc0c7", to = "gerber/PCB MODULE AM625.GTP" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.GTS", size = 21289, blob = "f4f3af7b2c5d8f9f272a03396840650cdc7b8bb0", to = "gerber/PCB MODULE AM625.GTS" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.LDP", size = 298, blob = "1e11120b3942e0fa51a348744fe66898e71cd178", to = "gerber/PCB MODULE AM625.LDP" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.REP", size = 8731, blob = "8b4b65630852f2a0e41d5b1d2a555001b38cf529", to = "gerber/PCB MODULE AM625.REP" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/PCB MODULE AM625.TXT", size = 7399, blob = "09a8fa7e8a8e04d4ea00814a6a61db5f6e25cfad", to = "gerber/PCB MODULE AM625.TXT" },
+  { path = "AM625_Chiplet_Gerbers/Gerber/Status Report.Txt", size = 295, blob = "4c53a117ec19d4ed6f73f3e56684ae31a63bef25", to = "gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "R1"
+title = "USB 转 CAN 适配器"
+repo = "rm-controls/rm_usb2can"
+commit = "02185f038d7b4555801dbbf6ebae11517dd4ad42"
+license = "MIT"
+role = "stretch"
+layers = 2
+focus = "候补"
+pcbdoc = "USB2CAN.PcbDoc"
+files = [
+  { path = "circuit/USB2CAN.PcbDoc", size = 18109440, blob = "bc22c73a2cb2c0bc769165ad740220dfa056445c", to = "USB2CAN.PcbDoc" },
+  { path = "gerber/4CAN/usb2can.gbl", size = 89702, blob = "8c6955bea09d7ae24869ff89310902364f0e499c", to = "gerber/usb2can.gbl" },
+  { path = "gerber/4CAN/usb2can.gbo", size = 45471, blob = "a977bb76f8e3cf3800ed7e8197d3f1de57118ff6", to = "gerber/usb2can.gbo" },
+  { path = "gerber/4CAN/usb2can.gbp", size = 2323, blob = "b85b9ed30c993c5166bcf0ec424b2b5a364b3a27", to = "gerber/usb2can.gbp" },
+  { path = "gerber/4CAN/usb2can.gbs", size = 2501, blob = "0c1716ecda76b92ac3eb60985f14e4316bb975a5", to = "gerber/usb2can.gbs" },
+  { path = "gerber/4CAN/usb2can.gko", size = 1542, blob = "9969d8ad2f56bde5d059bb6366f005d36bca1112", to = "gerber/usb2can.gko" },
+  { path = "gerber/4CAN/usb2can.gm13", size = 18001, blob = "3627d3e2dd25f548b18a0f708c2d74bdc6fc884d", to = "gerber/usb2can.gm13" },
+  { path = "gerber/4CAN/usb2can.gm15", size = 104550, blob = "1f928f23cb4829a5ac77e9440b47710825b563ab", to = "gerber/usb2can.gm15" },
+  { path = "gerber/4CAN/usb2can.gm6", size = 11249, blob = "b699ba8ac5d58ae3936bd10153f746aed83b9d5c", to = "gerber/usb2can.gm6" },
+  { path = "gerber/4CAN/usb2can.gtl", size = 97277, blob = "6a8245bb956cfd853aa4b13746ae7ee33ee87368", to = "gerber/usb2can.gtl" },
+  { path = "gerber/4CAN/usb2can.gto", size = 40343, blob = "44ced52085851870716e9362c4eba7d84362e6db", to = "gerber/usb2can.gto" },
+  { path = "gerber/4CAN/usb2can.gtp", size = 4104, blob = "1a41a9edf38281885ccb5d3c79fdbbdcd3122490", to = "gerber/usb2can.gtp" },
+  { path = "gerber/4CAN/usb2can.gts", size = 4283, blob = "d68f9e85229711b1fa66d0ed520c5c13c139d559", to = "gerber/usb2can.gts" },
+  { path = "gerber/4CAN/usb2can.txt", size = 2345, blob = "03cc0f2a7d5c450cadfa8b159bfa659af3eeb28d", to = "gerber/usb2can.txt" },
+]
+
+[[case]]
+id = "R2"
+title = "空气质量监测器"
+repo = "SergeiSOficial/icaRUS"
+commit = "dae979b5c862ebc8de28936129a81c242fb041ee"
+license = "CC0-1.0"
+role = "stretch"
+layers = 2
+focus = "候补"
+pcbdoc = "icaRUSv0.2.PcbDoc"
+files = [
+  { path = "hardware/icaRUSv0.2/icaRUSv0.2.PcbDoc", size = 5481472, blob = "30e3f2f92afc4c79a3673c7c0f49643028fbc8fd", to = "icaRUSv0.2.PcbDoc" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2-RoundHoles.TXT", size = 10819, blob = "a514906b9d5e50c06c59076828c4cfebe20280e4", to = "gerber/icaRUSv0.2-RoundHoles.TXT" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2-SlotHoles.TXT", size = 182, blob = "a2fbae1b5d8e04bd25bca4123946897b49b5ba6f", to = "gerber/icaRUSv0.2-SlotHoles.TXT" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.DRR", size = 1709, blob = "5eebe94bcf0ffc87078777d19471aae5d59a0833", to = "gerber/icaRUSv0.2.DRR" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.EXTREP", size = 2358, blob = "fa1b55ca6dc6d4389eaee7eadeb6e4cfe499a5a9", to = "gerber/icaRUSv0.2.EXTREP" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GBL", size = 133609, blob = "dd9267c1ae63d02f7a11fe81c675a2c7bb146661", to = "gerber/icaRUSv0.2.GBL" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GBO", size = 28903, blob = "ee5ac1f0d279d93c60405eb52c325d13ce551ddb", to = "gerber/icaRUSv0.2.GBO" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GBP", size = 15061, blob = "d0881ea36f0d2c9858b8b64dd266bab29886cb4b", to = "gerber/icaRUSv0.2.GBP" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GBS", size = 19217, blob = "842c3156154da9dc53630604d5ed05eb240218d2", to = "gerber/icaRUSv0.2.GBS" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GKO", size = 272, blob = "a94e399733cffa752fc14cfc5f1904065e114ce9", to = "gerber/icaRUSv0.2.GKO" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM1", size = 1331, blob = "01e48f5f5a6eef7f580d2efdb4cdae42a454f058", to = "gerber/icaRUSv0.2.GM1" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM10", size = 271, blob = "3952d09518dde2ffc434b1f63c49e4267caae6c3", to = "gerber/icaRUSv0.2.GM10" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM11", size = 269, blob = "542eb92baba0c6b770390109a5978ccac8d14fc2", to = "gerber/icaRUSv0.2.GM11" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM12", size = 269, blob = "ab6c9a3d5fd21dffbf454b25c6f1ad26d8ff340c", to = "gerber/icaRUSv0.2.GM12" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM13", size = 1511, blob = "7e0fa6994a6f9944bd27b395a1ebd1625438a572", to = "gerber/icaRUSv0.2.GM13" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM14", size = 46237, blob = "f0c945b2782bda0448705e3acceb973204c1d9b1", to = "gerber/icaRUSv0.2.GM14" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM15", size = 695, blob = "48632ac725bdab7f5c6b8dbd18ec1e14261b488e", to = "gerber/icaRUSv0.2.GM15" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM16", size = 21358, blob = "74ff858ee1617265392a4f311964c6823bfd00cb", to = "gerber/icaRUSv0.2.GM16" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM2", size = 271, blob = "3952d09518dde2ffc434b1f63c49e4267caae6c3", to = "gerber/icaRUSv0.2.GM2" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM23", size = 269, blob = "542eb92baba0c6b770390109a5978ccac8d14fc2", to = "gerber/icaRUSv0.2.GM23" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM24", size = 269, blob = "ab6c9a3d5fd21dffbf454b25c6f1ad26d8ff340c", to = "gerber/icaRUSv0.2.GM24" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM3", size = 269, blob = "542eb92baba0c6b770390109a5978ccac8d14fc2", to = "gerber/icaRUSv0.2.GM3" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM4", size = 452, blob = "cd4cc25806b734238aa037ca647577acc39722f7", to = "gerber/icaRUSv0.2.GM4" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM5", size = 272, blob = "a94e399733cffa752fc14cfc5f1904065e114ce9", to = "gerber/icaRUSv0.2.GM5" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM6", size = 271, blob = "3952d09518dde2ffc434b1f63c49e4267caae6c3", to = "gerber/icaRUSv0.2.GM6" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM7", size = 269, blob = "542eb92baba0c6b770390109a5978ccac8d14fc2", to = "gerber/icaRUSv0.2.GM7" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM8", size = 269, blob = "ab6c9a3d5fd21dffbf454b25c6f1ad26d8ff340c", to = "gerber/icaRUSv0.2.GM8" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GM9", size = 455, blob = "36de9e603addcfb79042f1cc76005af16e1061e8", to = "gerber/icaRUSv0.2.GM9" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GML", size = 863, blob = "6aee595d69bb51b837f9733da6877e138e81f6d6", to = "gerber/icaRUSv0.2.GML" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GTL", size = 59521, blob = "1848fb5dd3e73f9812013f508363e57b7f409829", to = "gerber/icaRUSv0.2.GTL" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GTO", size = 269, blob = "d7d8ad1005c1c3f21e4eb3cdef7bb222e09203b3", to = "gerber/icaRUSv0.2.GTO" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GTP", size = 271, blob = "2fac1f4f38e7c817c72d3299505eb74b04c7c9e6", to = "gerber/icaRUSv0.2.GTP" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.GTS", size = 954, blob = "3a5cffe5e2e9f7468b21fc3c0eeefd25073ffa28", to = "gerber/icaRUSv0.2.GTS" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.LDP", size = 260, blob = "fc1508122410e246523492f03481e1520c1c22f1", to = "gerber/icaRUSv0.2.LDP" },
+  { path = "hardware/icaRUSv0.2/Project Outputs for UltraWAVv0.1/icaRUSv0.2.REP", size = 8520, blob = "c1e9d5822232ee003b51704c9df8a9e4b13b95e2", to = "gerber/icaRUSv0.2.REP" },
+]
+
+[[case]]
+id = "R3"
+title = "Open Speech Platform 载板 V8"
+repo = "nihospr01/OpenSpeechPlatform-2020B"
+commit = "a4f0420bb6b02443be49eb8803c3143ccf09e5f9"
+license = "BSD-2-Clause"
+role = "stretch"
+layers = 4
+focus = "候补"
+pcbdoc = "OSP_Carrier_V8.PcbDoc"
+files = [
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/OSP_Carrier_V8.PcbDoc", size = 6916096, blob = "f2b106835792ed8d5d3de9e24ce130d64f36a3d0", to = "OSP_Carrier_V8.PcbDoc" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8-RoundHoles.TXT", size = 5916, blob = "53d0820effff14295129fd9d1ad86cb3bdfe525e", to = "gerber/OSP_Carrier_V8-RoundHoles.TXT" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8-SlotHoles.TXT", size = 1311, blob = "299441e23036effb6317b8b7b64b25b4fc34d252", to = "gerber/OSP_Carrier_V8-SlotHoles.TXT" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.DRR", size = 2006, blob = "9c2998ba6ad79e339fa9c52b76fc9c0f0c12cc14", to = "gerber/OSP_Carrier_V8.DRR" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.EXTREP", size = 1286, blob = "0e4922316c02fd81fcd29f11e91582049b99e3ac", to = "gerber/OSP_Carrier_V8.EXTREP" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.G1", size = 79639, blob = "4edc65b3779cb965541430ef53d5780c405f105d", to = "gerber/OSP_Carrier_V8.G1" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.G2", size = 107306, blob = "0dbd4a167da32b5b8c64880bf4ec8bbc4c5b1392", to = "gerber/OSP_Carrier_V8.G2" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.GBL", size = 53359, blob = "e2f44c146df861b6ac36e191096f3d5e8e9b2825", to = "gerber/OSP_Carrier_V8.GBL" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.GBO", size = 41099, blob = "02f15f86dbda29e672e5ffe93944a1e90ec2558e", to = "gerber/OSP_Carrier_V8.GBO" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.GBP", size = 8755, blob = "95eecb0651baa8fd6c8ebe979e436c972d2934fe", to = "gerber/OSP_Carrier_V8.GBP" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.GBS", size = 10812, blob = "1ef7c85e32d0fc7763284d23ee71792479570fa2", to = "gerber/OSP_Carrier_V8.GBS" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.GM3", size = 583, blob = "17bba5e330cf0b653e424ef8c096d87f426bd347", to = "gerber/OSP_Carrier_V8.GM3" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.GTL", size = 56845, blob = "d47b6b0967208a7f0e212ad80f374ecd53964f10", to = "gerber/OSP_Carrier_V8.GTL" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.GTO", size = 28077, blob = "d6a5533327bdf318080b28bc41d2f4f9b2379f53", to = "gerber/OSP_Carrier_V8.GTO" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.GTP", size = 12177, blob = "d75d4acf032a5fb5495ea3f368c15d66ba84323f", to = "gerber/OSP_Carrier_V8.GTP" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/Outputs/Fabrication/OSP_Carrier_V8.GTS", size = 14574, blob = "c7d98193228ef26c8374c08fd6ff2b29768d6217", to = "gerber/OSP_Carrier_V8.GTS" },
+]
+
+[[case]]
+id = "R4"
+title = "无线安防检测器（土耳其文）"
+repo = "mesihcelik/Wireless-Security-Detector"
+commit = "d4b95154c8203eeca9fadb94eb1e04dc4931e907"
+license = "GPL-3.0"
+role = "stretch"
+layers = 4
+focus = "候补"
+pcbdoc = "HedefProjem.PcbDoc"
+files = [
+  { path = "HedefProjem.PcbDoc", size = 7890944, blob = "4a475d69003f19d79eb99f7b41210274b4a93559", to = "HedefProjem.PcbDoc" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.EXTREP", size = 1627, blob = "90c47083994ac20139e4a821192d35f2b1576887", to = "gerber/Gerber/HedefProjem.EXTREP" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GBL", size = 36908, blob = "753773fe8552f85976a16b71369d188b1118cd45", to = "gerber/Gerber/HedefProjem.GBL" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GBO", size = 117244, blob = "e3f0f055521ba7c7fd3528dfdb7a06da9f09ab0c", to = "gerber/Gerber/HedefProjem.GBO" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GBP", size = 266, blob = "c97f367ef9b6af52a9f8bef433f8de1e4bb6889a", to = "gerber/Gerber/HedefProjem.GBP" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GBS", size = 2960, blob = "4bdb9decedea6ee7713583dbf94eb1f7d0c12711", to = "gerber/Gerber/HedefProjem.GBS" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GKO", size = 510, blob = "1b9633701bec695e8d4f9c05233138e44568ae15", to = "gerber/Gerber/HedefProjem.GKO" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GM3", size = 21290, blob = "bec1565eeb1b74802429fac5f5b408de081d1a58", to = "gerber/Gerber/HedefProjem.GM3" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GM5", size = 55098, blob = "b7fcb9b4ebb32962b44be7b3c65f83a0a1516052", to = "gerber/Gerber/HedefProjem.GM5" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GM6", size = 270, blob = "f75cfa02aa9e1e6f142b9284840d94503e741da4", to = "gerber/Gerber/HedefProjem.GM6" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GM7", size = 1371, blob = "4cd4260048cb939c0cb51b729430e98588c148b8", to = "gerber/Gerber/HedefProjem.GM7" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GP1", size = 4981, blob = "7d67e7a90ee009820f2b56a4c6399db964a4a148", to = "gerber/Gerber/HedefProjem.GP1" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GP2", size = 5576, blob = "cac272fe446ae84b16cab0319cb5605b6c21534f", to = "gerber/Gerber/HedefProjem.GP2" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GTL", size = 180275, blob = "fe0d17f3c029541baa05805c9882d589c9a4d1b7", to = "gerber/Gerber/HedefProjem.GTL" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GTO", size = 65006, blob = "55e56de20afe76298111e82497c7f8d74e5a1402", to = "gerber/Gerber/HedefProjem.GTO" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GTP", size = 8863, blob = "6124ffe085d2d7b74e99d6b053eba7bcef84b961", to = "gerber/Gerber/HedefProjem.GTP" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.GTS", size = 11631, blob = "608aa96ff2dd8a33eefd17986937d582013fe704", to = "gerber/Gerber/HedefProjem.GTS" },
+  { path = "Project Outputs for HedefProje/Gerber/HedefProjem.REP", size = 7287, blob = "61e45e4673bee5c360b393777e2954d3670992c2", to = "gerber/Gerber/HedefProjem.REP" },
+  { path = "Project Outputs for HedefProje/NC Drill/HedefProjem-RectHoles.TXT", size = 359, blob = "e9aa5a06f409b88fa45e0f7b9dee4025eaba84a5", to = "gerber/NC Drill/HedefProjem-RectHoles.TXT" },
+  { path = "Project Outputs for HedefProje/NC Drill/HedefProjem.DRR", size = 2093, blob = "f32b5dae55b9558df6d73dfde966cc12e9f13897", to = "gerber/NC Drill/HedefProjem.DRR" },
+  { path = "Project Outputs for HedefProje/NC Drill/HedefProjem.LDP", size = 287, blob = "643ca38d0a4a60c12afc420e5027d1bc75fc4a12", to = "gerber/NC Drill/HedefProjem.LDP" },
+  { path = "Project Outputs for HedefProje/NC Drill/HedefProjem.TXT", size = 1456, blob = "e14d27dc253fac590461140296cfcac03bd56b66", to = "gerber/NC Drill/HedefProjem.TXT" },
+]
+
+[[case]]
+id = "R5"
+title = "低成本脑电采集板"
+repo = "XavierAsghar/Low-Cost-EEG"
+commit = "2a0e3e749e9ea47ec10d3169649397e2479abf66"
+license = "GPL-3.0"
+role = "stretch"
+layers = 4
+focus = "候补"
+pcbdoc = "EEG_PCB.PcbDoc"
+files = [
+  { path = "Hardware/PCB_Altium_Project/EEG_PCB.PcbDoc", size = 7149568, blob = "50d2376bd0f3e6ef487dffdf90637a8168ba812c", to = "EEG_PCB.PcbDoc" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.EXTREP", size = 1318, blob = "ba17215a3785c18b952254a39f9ed252a0e95eef", to = "gerber/Gerber Files/EEG_PCB.EXTREP" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.G1", size = 66115, blob = "d2321ddb31169f324a2982a99c32b6bbbddefb5d", to = "gerber/Gerber Files/EEG_PCB.G1" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.G2", size = 115216, blob = "d82d6964ef0c8b6b8fbaa9c307cb5266d718b522", to = "gerber/Gerber Files/EEG_PCB.G2" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.GBL", size = 145266, blob = "939adc625f1f5e7a78917628ef4e6c3e77668141", to = "gerber/Gerber Files/EEG_PCB.GBL" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.GBO", size = 88008, blob = "284b855ac6c9b55c020aa26b4a713c9743b4dac7", to = "gerber/Gerber Files/EEG_PCB.GBO" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.GBP", size = 1299, blob = "d245eeaef56a2c7c068b70ec57c302a33e400a03", to = "gerber/Gerber Files/EEG_PCB.GBP" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.GBS", size = 3165, blob = "5ed3b106049d13c7795cd6c713d778e3e77bbb54", to = "gerber/Gerber Files/EEG_PCB.GBS" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.GM1", size = 571, blob = "1c34e5fb923514073ef220a4db31e55cbf69f1cc", to = "gerber/Gerber Files/EEG_PCB.GM1" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.GTL", size = 306780, blob = "08dc8f5d0290ab5b1aa7169015a72f5a8849365d", to = "gerber/Gerber Files/EEG_PCB.GTL" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.GTO", size = 49654, blob = "acc0fcff615ba24e9d1816eeabcc6e624ac9806f", to = "gerber/Gerber Files/EEG_PCB.GTO" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.GTP", size = 10534, blob = "e4fb4630e88b21df8ff6e5305efa72330271ec59", to = "gerber/Gerber Files/EEG_PCB.GTP" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.GTS", size = 11964, blob = "bab999706e8acd61518f477d45895c0d9ebf4c70", to = "gerber/Gerber Files/EEG_PCB.GTS" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/Gerber Files/EEG_PCB.REP", size = 4809, blob = "d1de6d88c1cc5b7e03bcdc210c0b456426c0a98b", to = "gerber/Gerber Files/EEG_PCB.REP" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/NC Drill Files/EEG_PCB-RoundHoles.TXT", size = 5904, blob = "d780ea23cb4d39b6db0ca27db6e9d540ef1b2999", to = "gerber/NC Drill Files/EEG_PCB-RoundHoles.TXT" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/NC Drill Files/EEG_PCB-SlotHoles.TXT", size = 290, blob = "77e0d6e5ef4fbf6cf840d4e07626c2c72bcc8258", to = "gerber/NC Drill Files/EEG_PCB-SlotHoles.TXT" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/NC Drill Files/EEG_PCB.DRR", size = 1843, blob = "14275ea2acf2b7f1f43ae8f285d0ab440350d2b3", to = "gerber/NC Drill Files/EEG_PCB.DRR" },
+  { path = "Hardware/PCB_Altium_Project/Project Outputs for Low_Cost_EEG/NC Drill Files/EEG_PCB.LDP", size = 336, blob = "c8cb2101d182474ae0491f6990503cad7967f34b", to = "gerber/NC Drill Files/EEG_PCB.LDP" },
+]
+
+[[case]]
+id = "R6"
+title = "LuckyStar-H3 核心板（全志 H3）"
+repo = "KonataDev/LuckyStar-H3"
+commit = "41956720236488954e45819c2d4d3dd5c0d1126c"
+license = "MIT"
+role = "stretch"
+layers = 6
+focus = "候补"
+pcbdoc = "Board.PcbDoc"
+files = [
+  { path = "hardware/Boards/CoreBoard/Boards/Board.PcbDoc", size = 15505920, blob = "c6cb7bfc3527d36b9873d7565386c727725153e0", to = "Board.PcbDoc" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.DRR", size = 1180, blob = "0f4c5713a8d0117324aceaef135f4d041799fafb", to = "gerber/Board.DRR" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.EXTREP", size = 1649, blob = "9f107938166a4b4eff932a746603afa6631705dc", to = "gerber/Board.EXTREP" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.G1", size = 121233, blob = "08b0d763e5e67c7386d5408f031224891d29980e", to = "gerber/Board.G1" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.G2", size = 196805, blob = "896ac0f10aca343db929d32f882ea49f5d10f448", to = "gerber/Board.G2" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.G3", size = 137230, blob = "2514f3e5e57a21300cf3846efecf86a7b4d6e2e6", to = "gerber/Board.G3" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.G4", size = 130137, blob = "5143aa2a943459c71afe181cb241471a446f8fd8", to = "gerber/Board.G4" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.GBL", size = 461613, blob = "033c8020d0d3801c019a82b0967d244c554f8274", to = "gerber/Board.GBL" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.GBO", size = 128728, blob = "9b03395505c235dc76dc538a405803a76e98606f", to = "gerber/Board.GBO" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.GBP", size = 9588, blob = "5ac8ffaada01a6a4f0abbb556b67b4f297a10a4d", to = "gerber/Board.GBP" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.GBS", size = 12405, blob = "6668423a3a747e1897cecdc6d59dea6942081a46", to = "gerber/Board.GBS" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.GKO", size = 6019, blob = "1e2ab4789fcfd187db89b6a9d604bfef8337bb93", to = "gerber/Board.GKO" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.GTL", size = 564881, blob = "285f5b85920d6de4c04145675abe3fe52bbb0859", to = "gerber/Board.GTL" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.GTO", size = 127295, blob = "22993b0bc0ea87f573ad91e30c1ca96d50ff110d", to = "gerber/Board.GTO" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.GTP", size = 25780, blob = "a0bbe0d71d6ead2b568cd86d17610f11b0064389", to = "gerber/Board.GTP" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.GTS", size = 23731, blob = "3fadaf8e234b195c70b2cc673fde2c3b9f582920", to = "gerber/Board.GTS" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.LDP", size = 181, blob = "e521276d6ba571cd3e4568dc5765c5b41e8bd465", to = "gerber/Board.LDP" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.REP", size = 6753, blob = "73b31ee499d061f6836c9abf9577e1cab953f2b3", to = "gerber/Board.REP" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Board.TXT", size = 8868, blob = "a1a191b1bb914af51b8b5733b3a594676c591206", to = "gerber/Board.TXT" },
+  { path = "hardware/Boards/CoreBoard/Gerber/Status Report.Txt", size = 275, blob = "ec54db31a25b36f8d0bbd22e772af99408858038", to = "gerber/Status Report.Txt" },
+]
+
+[[case]]
+id = "R7"
+title = "EtherCAT 六口模块"
+repo = "haroonismailbasha/H4_EtherCAT_6-Port_Module"
+commit = "e78d075928ec91eb349c7c548fb4f5c98218c558"
+license = "BSD-3-Clause"
+role = "stretch"
+layers = 6
+focus = "候补"
+pcbdoc = "H4_6-port_EtherCAT_Junction_Module.PcbDoc"
+files = [
+  { path = "H4_6-port_EtherCAT_Junction_Module.PcbDoc", size = 15700992, blob = "47831f4854fdecd02cfcf5568d6a4d867bede057", to = "H4_6-port_EtherCAT_Junction_Module.PcbDoc" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.EXTREP", size = 2385, blob = "a2d578efa077fe48f994c20ae9fe16bab045a069", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.EXTREP" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.G1", size = 153868, blob = "1663b0666ec00d0ce877f4c831262074e2c28a72", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.G1" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.G2", size = 73924, blob = "c67ecba7035855a6cacfe6261b637c419c5e0c7e", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.G2" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.G3", size = 153805, blob = "9dc420098ae0bed667e86b1f6c62ac21282a8575", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.G3" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.G4", size = 210959, blob = "e9263153ad4144327628117dd791f103b4112535", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.G4" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GBL", size = 252454, blob = "f3975f5ed34730308f4b6cb22a1fe8a9a4116933", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GBL" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GBO", size = 5769, blob = "b258f436fe999640db486d8b7f66cd40ba734ab0", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GBO" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GBP", size = 12989, blob = "29f7fa294d1065ff68cb02f5dec67ca931ae9db4", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GBP" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GBS", size = 13183, blob = "d2834dde8c4ca1ed3657f56b9c43757008980847", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GBS" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GKO", size = 594, blob = "0f4046ebb0c980d4a71417436c3b3ef14c4a581c", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GKO" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM1", size = 579, blob = "1b2712928b7117533192ff5530591b19cff546dc", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM1" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM10", size = 15559, blob = "4e2c9a7942675fca7324d6b39a03e4c34ea20f67", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM10" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM11", size = 24504, blob = "46e7d535f2cbc256e6fe368d2d848c06a4c36bff", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM11" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM12", size = 9649, blob = "611ac0ec3f35283d570b90f2ffc654c6d25419a2", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM12" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM13", size = 3879, blob = "2efa7456b893ca77b3e50a39a0af0d5bd5c0c0a1", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM13" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM15", size = 18367, blob = "54ab465b4874513e6b3593d02a1999a821fb1739", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM15" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM16", size = 48878, blob = "5af1f5c21f7e9ccf3a055c27b04f3c5a30a99bc7", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM16" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM18", size = 1222, blob = "39d3cc694c14212fe15ed2a7d5999e80105c8180", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM18" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM19", size = 268, blob = "b8ef321d724ed50756cc63c2349dd94b97c2f894", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM19" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM2", size = 7594, blob = "699247205992310ab0483f06e434b4f6920e8381", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM2" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM7", size = 346355, blob = "9c7b559559a824660dc1641314277ae871445c2c", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM7" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM8", size = 139011, blob = "8bb3a5774461639b0b9a8c3efce2f3b9a9367d79", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM8" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GM9", size = 29664, blob = "7164d29c7e281951c4ffcac0ea6062751614ae1c", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GM9" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GTL", size = 782264, blob = "d1ac51f592c8aa9279e74136cd6ed7dd1e331ceb", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GTL" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GTO", size = 279547, blob = "ae668eca1d25c46646cbb53e1c057e78c2d29bc8", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GTO" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GTP", size = 41361, blob = "25ad896e7d81acab8529a91ce75835c3d4504e13", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GTP" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.GTS", size = 42627, blob = "b646823eecd5ccd840399251e065ca5606702dc1", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.GTS" },
+  { path = "Outputs/REV1.1/Gerber/H4_6-port_EtherCAT_Junction_Module.REP", size = 11057, blob = "02e87f4a4f2f5aaa30e55306a576d9e0d42fa3dd", to = "gerber/Gerber/H4_6-port_EtherCAT_Junction_Module.REP" },
+  { path = "Outputs/REV1.1/NC Drill/H4_6-port_EtherCAT_Junction_Module.DRR", size = 1469, blob = "d447346f7f43f85b6d4cfd0e5555938d60d30fe7", to = "gerber/NC Drill/H4_6-port_EtherCAT_Junction_Module.DRR" },
+  { path = "Outputs/REV1.1/NC Drill/H4_6-port_EtherCAT_Junction_Module.LDP", size = 277, blob = "86be7f9b800e967542c9298829682bdbf552cbbb", to = "gerber/NC Drill/H4_6-port_EtherCAT_Junction_Module.LDP" },
+  { path = "Outputs/REV1.1/NC Drill/H4_6-port_EtherCAT_Junction_Module.TXT", size = 11396, blob = "2a0755b85ba3e91ed9049a5cc16362e573b35396", to = "gerber/NC Drill/H4_6-port_EtherCAT_Junction_Module.TXT" },
+]

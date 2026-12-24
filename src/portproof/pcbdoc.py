@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import re
 import struct
+from dataclasses import replace
 from os import PathLike
 from typing import Iterable
 
 from .cfb import CompoundFile
+from .fonts import FontSet
 from .ir import (
     BOTTOM_LAYER,
+    MULTI_LAYER,
     TOP_LAYER,
     UNITS_PER_MIL,
     CLASS_KINDS,
@@ -83,6 +86,7 @@ FRAMING: dict[str, tuple[str, int, int]] = {
     "ExtendedPrimitiveInformation": (_PROPS, 0, 0),
     "CustomMaskShapes": (_PROPS, 0, 0),
     "Rules6": (_RULE, 0, 0),
+    "Dimensions6": (_RULE, 0, 0),
     "Arcs6": (_BINARY, 0x01, 1),
     "Pads6": (_BINARY, 0x02, 6),
     "Vias6": (_BINARY, 0x03, 1),
@@ -112,7 +116,7 @@ def _u32(data: bytes, offset: int) -> int:
 
 
 def split_props(data: bytes, prefix: int = 0, storage: str = "") -> list[bytes]:
-    """切分属性记录；prefix 是每条记录前要跳过的字节数（Rules6 为 2）。"""
+    """切分属性记录；prefix 是每条记录前要跳过的字节数（Rules6、Dimensions6 为 2）。"""
     records, pos, end = [], 0, len(data)
     while pos < end:
         pos += prefix
@@ -152,13 +156,18 @@ def split_binary(data: bytes, record_type: int, n_sub: int, storage: str = "") -
 
 
 def split_wide_strings(data: bytes, storage: str = "WideStrings6") -> list[tuple[int, str]]:
-    """WideStrings6：依次为 [u32 序号][u32 字节数][UTF-16LE 文本，含结尾 NUL]。"""
+    """WideStrings6：依次为 [u32 序号][u32 字节数][UTF-16LE 文本，含结尾 NUL]。
+
+    空文本的字节数写的是 2，但后面没有数据，连 NUL 也没有。
+    """
     entries, pos, end = [], 0, len(data)
     while pos < end:
         if pos + 8 > end:
             raise PcbDocError(f"{storage} 第 {len(entries) + 1} 条：头部被截断")
         index, size = struct.unpack_from("<II", data, pos)
         pos += 8
+        if size <= 2:
+            size = 0
         if pos + size > end:
             raise PcbDocError(f"{storage} 第 {len(entries) + 1} 条：长度 {size} 超出数据范围")
         text = data[pos : pos + size].decode("utf-16-le", "replace")
@@ -466,6 +475,30 @@ def _copper_openings(records: list, cp: str, counts: dict[str, int], warnings: l
     return out
 
 
+def _custom_masks(records: list[Props], pads: list[Pad], cp: str) -> tuple[int, ...]:
+    """CustomMaskShapes：焊盘在某个阻焊层、锡膏层上另设的开窗形状，写作 SPMn.LAYER、SHAPE、XSIZE、YSIZE。
+
+    返回需要人看一眼的焊盘。那一层本来就设成不开窗的不算：盲测 B27 的 14 个就是这样，原厂文件里也没有开窗。
+    """
+    found = set()
+    for props in records:
+        index = props.int("PRIMITIVEINDEX", -1)
+        if not 0 <= index < len(pads):
+            continue
+        pad, n = pads[index], 0
+        while f"SPM{n}.LAYER" in props:
+            layer, n = layer_from_v7(props.text(f"SPM{n}.LAYER", cp)), n + 1
+            if pad.mask is None or layer not in (35, 36, 37, 38):
+                found.add(index)
+                continue
+            side = TOP_LAYER if layer in (35, 37) else BOTTOM_LAYER
+            manual = pad.mask.paste_manual if layer in (35, 36) else pad.mask.solder_manual
+            grown = pad.mask.paste if layer in (35, 36) else pad.mask.solder[0 if side == TOP_LAYER else 1]
+            if not (manual and min(pad.on_side(side)[1]) + 2 * grown <= 0):
+                found.add(index)
+    return tuple(sorted(found))
+
+
 def _name_text(value: str) -> str:
     """铺铜的 NAME 按逗号分隔的字符码存放，例如 71,78,68 即 GND。"""
     if re.fullmatch(r"\d+(,\d+)+", value):
@@ -493,7 +526,18 @@ def _polygon(index: int, props: Props, cp: str, n_nets: int, warnings: list[str]
     )
 
 
-def _region(index: int, s: bytes, cp: str, n_nets: int, n_comps: int, n_polys: int) -> Region:
+def _via_stack(record: bytes, diameter: int) -> tuple[int, ...]:
+    """过孔各层的直径，第 75 字节起 32 个 i32，第一个是顶层。都与 diameter 相同时返回空。"""
+    sizes = struct.unpack_from("<32i", record, 75) if len(record) >= 203 and record[74] else ()  # 74 为 0 是各层相同
+    return sizes if any(size != diameter for size in sizes) else ()
+
+
+def _hidden(record: bytes, base: int) -> frozenset[int]:
+    """去掉了焊环的中间信号层。从 base 起每层一个字节，第一个是顶层（编号 1），1 表示去掉。"""
+    return frozenset(n for n in range(2, 32) if record[base + n - 1] == 1) if len(record) >= base + 32 else frozenset()
+
+
+def _region(index: int, s: bytes, cp: str, n_nets: int, n_comps: int, n_polys: int, n_pads: int) -> Region:
     """ShapeBasedRegions6 的一条记录：
     0 层，2 标志（0x02 为禁止布线），3 网络，5 所属铺铜，7 器件，14 孔洞数 u16，
     18 属性文本长度，之后是属性文本、顶点数 n、n+1 个顶点（每个 37 字节，最后一个重复第一个），
@@ -526,6 +570,7 @@ def _region(index: int, s: bytes, cp: str, n_nets: int, n_comps: int, n_polys: i
         pos += 16 * m
     if pos != len(s):
         raise PcbDocError(f"{where}：顶点和孔洞之后还剩 {len(s) - pos} 字节")
+    pad = props.int("PADINDEX", 0) - 1  # 从 1 数起
     return Region(
         index=index,
         layer=s[0],
@@ -538,6 +583,7 @@ def _region(index: int, s: bytes, cp: str, n_nets: int, n_comps: int, n_polys: i
         holes=tuple(holes),
         name=props.text("NAME", cp).strip(),
         cutout=props.bool("ISBOARDCUTOUT", False),
+        pad=pad if 0 <= pad < n_pads else None,
     )
 
 
@@ -594,9 +640,52 @@ def _texts(text_records: list, wide: dict[int, str], cp: str, n_comps: int) -> l
                 font_type=sub1[43] if flags else 0,
                 # 124、128 文字框的宽和高：C3 的 9 条可见文字与原厂丝印的笔画范围一致（差一个笔画宽度）
                 box=struct.unpack_from("<2i", sub1, 124) if len(sub1) >= 132 else (0, 0),
+                font=sub1[46:110].decode("utf-16-le", "replace").split("\0")[0] if flags and sub1[43] == 1 else "",
+                bold=flags and sub1[44] != 0,
+                italic=flags and sub1[45] != 0,
+                # 110 反白、111 底边宽、132 对齐、230 固定大小的文字框：盲测 B1、B20、B27 的 48 条反白文字与原厂丝印一致
+                inverted=flags and sub1[110] != 0,
+                margin=struct.unpack_from("<i", sub1, 111)[0] if flags else 0,
+                framed=len(sub1) > 230 and sub1[230] != 0,
+                justification=sub1[132] if len(sub1) > 132 and 1 <= sub1[132] <= 9 else 3,
             )
         )
     return texts
+
+
+_UNIT_NAMES = {"millimeters": ("mm", 0.0254), "centimeters": ("cm", 0.00254), "inches": ("in", 0.001), "mils": ("mil", 1.0)}  # 单位名和 1 mil 是多少
+
+
+def _dimension(props: Props, cp: str, first: int) -> tuple[list[Track], Text | None] | None:
+    """尺寸标注画出来的线和数值。文件里只存参数，Altium 输出时才画。只会横平竖直的线性标注（DIMENSIONKIND 为 1），别的返回 None。
+
+    画法是用盲测 B5 的 4 个标注对着原厂丝印文件推出来的，位置都在 0.01 mil 以内：
+    两条引出线从被标注的对象外面 10 mil 起，超出标注线 10 mil；箭头是两笔 60 × ±20 mil；标注线在文字处断开。
+    """
+    angle = props.float("ANGLE") % 360
+    if props.int("DIMENSIONKIND") != 1 or props.int("REFERENCES_COUNT") != 2 or min(angle % 90, 90 - angle % 90) > 0.01:
+        return None
+    layer, upright = layer_from_v7(props.text("LAYER", cp)), 45 < angle % 180 < 135
+    size = lambda key: props.length(key)
+    ends = sorted((size(f"REFERENCE{k}POINTY"), size(f"REFERENCE{k}POINTX")) if upright else (size(f"REFERENCE{k}POINTX"), size(f"REFERENCE{k}POINTY")) for k in (0, 1))
+    line, width = size("X1") if upright else size("Y1"), size("LINEWIDTH")
+    low, high = (size("LX"), size("HX")) if upright else (size("LY"), size("HY"))
+    side = 1 if line > ends[0][1] else -1  # 标注线在对象的哪一边
+    outer = line + side * size("EXTENSIONPICKGAP")
+    inner = low + width // 2 if side > 0 else high - width // 2  # 外接框的边就是引出线的起点
+    along, gap = size("TEXT1Y") if upright else size("TEXT1X"), size("TEXTGAP") + size("TEXTLINEWIDTH")
+    a, b = ends[0][0], ends[1][0]
+    reach, half = size("ARROWSIZE"), size("ARROWSIZE") // 3
+    strokes = [((a, line), (along - gap, line), width), ((a + b - along - gap, line), (b, line), width), ((a, inner), (a, outer), size("EXTENSIONLINEWIDTH")), ((b, inner), (b, outer), size("EXTENSIONLINEWIDTH"))]
+    strokes += [((tip, line), (tip + sign * reach, line + up * half), size("ARROWLINEWIDTH")) for tip, sign in ((a, 1), (b, -1)) for up in (1, -1)]
+    turn = (lambda p: (p[1], p[0])) if upright else (lambda p: p)
+    tracks = [Track(first + k, None, layer, None, None, *turn(p), *turn(q), w, dimension=True) for k, (p, q, w) in enumerate(strokes) if w > 0]
+    unit, scale = _UNIT_NAMES.get(props.text("TEXTDIMENSIONUNIT", cp).lower(), ("mil", 1.0))
+    value = f"{(b - a) / UNITS_PER_MIL * scale:.{max(0, props.int('TEXTPRECISION', 2))}f}"
+    shown = props.text("TEXTPREFIX", cp) + props.text("TEXTFORMAT", cp, "10").replace("10", value, 1).replace("mil", unit) + props.text("TEXTSUFFIX", cp)
+    text = Text(-1, layer, None, size("TEXT1X"), size("TEXT1Y"), size("TEXTHEIGHT"), props.float("TEXT1ANGLE"), shown, False, False, "dimension", False,
+                props.bool("TEXT1MIRROR"), size("TEXTLINEWIDTH"), 1 if props.bool("USETTFONTS") else 0)
+    return tracks, text
 
 
 # 规则的元数据，不放进 Rule.params
@@ -721,24 +810,36 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         for i, p in enumerate(comp_props)
     ]
     n_polys = len(records["Polygons6"]) if "Polygons6" in records else None
+    regions = [
+        _region(i, s, cp, n_nets, n_comps, n_polys or 0, len(records.get("Pads6", [])))
+        for i, (s,) in enumerate(records.get("ShapeBasedRegions6", []))
+    ]
+    custom: dict[int, list[tuple[int, int]]] = {}
+    for r in regions:
+        if r.pad is not None:
+            custom.setdefault(r.pad, []).append((r.layer, r.index))
 
     pads = []
     for i, subs in enumerate(records.get("Pads6", [])):
         where = f"Pads6 第 {i + 1} 条"
         s5, s6 = subs[4], subs[5]
         _need(s5, 63, where)
-        hole = struct.unpack_from("<i", s5, 45)[0]
+        # 只有放在 Multi-Layer 上的焊盘才钻孔。放在别的层上的，孔径字段可能还留着数，Altium 不钻
+        hole = struct.unpack_from("<i", s5, 45)[0] if s5[0] == MULTI_LAYER else 0
         # sub6 在用到圆角、槽孔或分层尺寸时才有（长度 651、711、1131 等），前 596 字节的布局相同：
-        #   262 孔形，263 槽长 i32，267 槽旋转 f64，532 起 32 层替代形状，564 起 32 层圆角百分比
-        alt = (s6[532], s6[532 + 31]) if len(s6) >= 596 else (None, None)
-        radius = (s6[564], s6[564 + 31]) if len(s6) >= 596 else (0, 0)
+        #   262 孔形，263 槽长 i32，267 槽旋转 f64，275、403 起 32 层铜皮中心的 x、y 偏移，532 起 32 层替代形状，564 起 32 层圆角百分比
+        alt = (s6[532], s6[532 + 31], s6[532 + 1]) if len(s6) >= 596 else (None, None, None)
+        radius = (s6[564], s6[564 + 31], s6[564 + 1]) if len(s6) >= 596 else (0, 0, 0)
         hole_shape, slot_length, slot_rotation = "", 0, 0.0
         if hole > 0:
             hole_shape = HOLE_SHAPES.get(s6[262], f"code_{s6[262]}") if len(s6) >= 596 else "round"
             if hole_shape == "slot":
                 slot_length = struct.unpack_from("<i", s6, 263)[0]
                 slot_rotation = struct.unpack_from("<d", s6, 267)[0]
-        shape_top, shape_bottom = _pad_shape(s5[49], alt[0]), _pad_shape(s5[51], alt[1])
+                if 0 < slot_length < hole:  # 槽长填得比槽宽小：钻出来是横过来的一条槽
+                    hole, slot_length, slot_rotation = slot_length, hole, (slot_rotation + 90) % 360
+        offsets = tuple(tuple(struct.unpack_from("<i", s6, base + 4 * k)[0] for base in (275, 403)) for k in (0, 1, 31)) if len(s6) >= 596 else ()
+        shape_top, shape_bottom, shape_mid = _pad_shape(s5[49], alt[0]), _pad_shape(s5[51], alt[1]), _pad_shape(s5[50], alt[2])
         pads.append(
             Pad(
                 index=i,
@@ -756,13 +857,16 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                 size_bottom=struct.unpack_from("<ii", s5, 37),
                 shape_bottom=shape_bottom,
                 size_mid=struct.unpack_from("<ii", s5, 29),
-                shape_mid=_pad_shape(s5[50], None),
-                corner_radius=(radius[0] if shape_top == "rounded_rect" else 0, radius[1] if shape_bottom == "rounded_rect" else 0),
+                shape_mid=shape_mid,
+                corner_radius=tuple(r if shape == "rounded_rect" else 0 for r, shape in zip(radius, (shape_top, shape_bottom, shape_mid))),
                 hole_shape=hole_shape,
                 slot_length=slot_length,
                 slot_rotation=slot_rotation,
                 stack_mode=s5[62],
                 mask=_pad_mask(s5),
+                offsets=offsets if any(map(any, offsets)) else (),
+                hidden=_hidden(s6, 596) if hole > 0 else frozenset(),
+                custom=tuple(custom.get(i, ())),
             )
         )
 
@@ -773,7 +877,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         x, y, diameter, hole = struct.unpack_from("<4i", s, 13)
         vias.append(
             Via(i, _index(struct.unpack_from("<H", s, 3)[0], n_nets, "网络", where), x, y, diameter, hole, s[29], s[30],
-                _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where), _via_mask(s))
+                _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where), _via_mask(s), _hidden(s, 209), _via_stack(s, diameter))
         )
 
     tracks = []
@@ -828,6 +932,17 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
             )
         )
 
+    lost_dimensions = []
+    for props in (Props(r) for r in records.get("Dimensions6", [])):
+        layer = layer_from_v7(props.text("LAYER", cp))
+        if layer is None or not (is_copper(layer) or 33 <= layer <= 38):
+            continue  # 画在机械层、钻孔图上的不影响制造
+        drawn = _dimension(props, cp, len(tracks))
+        if drawn is None:
+            lost_dimensions.append((layer, props.length("X1"), props.length("Y1")))
+            continue
+        tracks += drawn[0]
+        texts.append(replace(drawn[1], index=len(texts)))
     polygons = [_polygon(i, Props(r), cp, n_nets, warnings) for i, r in enumerate(records.get("Polygons6", []))]
     fills = []
     for i, (s,) in enumerate(records.get("Fills6", [])):
@@ -841,10 +956,6 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                  # 与走线、区域同一位。C3 铜层上的 120 个填充都带这个标志，原厂 Gerber 里都不是铜
                  keepout=bool(s[2] & 0x02))
         )
-    regions = [
-        _region(i, s, cp, n_nets, n_comps, len(polygons))
-        for i, (s,) in enumerate(records.get("ShapeBasedRegions6", []))
-    ]
     if "Regions6" in records and len(records["Regions6"]) != len(regions):
         warnings.append(f"Regions6 有 {len(records['Regions6'])} 条，ShapeBasedRegions6 有 {len(regions)} 条，两者应当一一对应")
     unions = [
@@ -853,7 +964,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
     ]
     openings = _copper_openings(records.get("ExtendedPrimitiveInformation", []), cp,
                                 {"tracks": len(tracks), "arcs": len(arcs), "fills": len(fills), "regions": len(regions)}, warnings)
-    custom = sorted({Props(r).int("PRIMITIVEINDEX", -1) for r in records.get("CustomMaskShapes", [])} & set(range(len(pads))))
+    odd_masks = _custom_masks([Props(r) for r in records.get("CustomMaskShapes", [])], pads, cp)
     rules = [_rule(Props(r), cp) for r in records.get("Rules6", [])]
     classes = [_object_class(Props(r), cp) for r in records.get("Classes6", [])]
     net_index = {n.name: n.index for n in nets}
@@ -892,5 +1003,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         unions=unions,
         origin=(board.length("ORIGINX"), board.length("ORIGINY")),
         copper_openings=openings,
-        custom_mask_pads=tuple(custom),
+        custom_mask_pads=odd_masks,
+        lost_dimensions=tuple(lost_dimensions),
+        fonts=FontSet(cf.get("EmbeddedFonts6/Data") or b"") if any(t.font_type == 1 for t in texts) else None,
     )

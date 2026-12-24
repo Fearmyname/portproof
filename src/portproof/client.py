@@ -300,8 +300,8 @@ class Client:
         with workspace() as folder:
             try:
                 script = Path(folder) / "script.js"
-                script.write_text(source, encoding="utf-8")
-                return self.call("invoke", "--session", session, "--code-file", str(script), "--timeout", "120000")
+                script.write_text(_IN_ASCII % source, encoding="utf-8")
+                return json.loads(self.call("invoke", "--session", session, "--code-file", str(script), "--timeout", "120000"))
             finally:
                 with contextlib.suppress(ClientError):  # 窗口已经崩溃时关不掉，不能盖住真正的原因
                     self.call("session", "close", "--session", session, "--destroy")
@@ -406,7 +406,12 @@ const exportGerber = async () => {
 const runDrc = async () => (await eda.pcb_Drc.checkDetailed()).violations.map(v => [v.errorType, v.obj1, v.obj1Type, v.obj2 || '', v.obj2Type || '', v.minDistance === undefined ? null : v.minDistance]);
 const gerber = await exportGerber(), drc = await runDrc();
 const strings = (await eda.pcb_PrimitiveString.getAll()).map(t => t.getState_Text());
-const descriptions = (await eda.pcb_PrimitiveComponent.getAll()).map(c => [c.getState_Designator(), (c.getState_OtherProperty() || {}).Description || '']);
+let descriptions = [];
+for (let k = 0; k < 3; k++) {  // 电脑很忙时，个别器件的属性会晚一点才到
+  descriptions = (await eda.pcb_PrimitiveComponent.getAll()).map(c => [c.getState_Designator(), (c.getState_OtherProperty() || {}).Description || '']);
+  if (descriptions.every(d => d[1])) break;
+  await new Promise(r => setTimeout(r, 400));
+}
 let rebuilt = null;
 if (hasPlanes) {
   await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
@@ -422,6 +427,15 @@ if (!await eda.pcb_Document.save()) throw new Error('保存失败');
 const persist = await eda.sch_SourceDocument.waitForPersistReady({{ projectId: info.uuid, timeoutMs: 30000 }});
 if (!persist.ok) throw new Error('没有写到磁盘');
 return {{ moved: c[0], comps, pads }};
+"""
+
+
+# 结果先编码成只有 ASCII 的 JSON 文本。4.1.128 的命令行程序分块转发回答，正好落在分块处的非 ASCII 字符会变成乱码：
+# 盲测 B27 的 460 条器件描述里有一条的 ± 因此读错，换成满是中文的板子更容易碰上
+_IN_ASCII = """const result = await (async () => {
+%s
+})();
+return JSON.stringify(result === undefined ? null : result).replace(/[\\u007f-\\uffff]/g, c => '\\\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 """
 
 

@@ -13,7 +13,7 @@ from . import certificate, client as eda
 from .ir import Board
 from .locate import find_fab
 from .pcbdoc import read_pcbdoc
-from .precheck import PrecheckError
+from .precheck import FabSet, PrecheckError
 from .project import find_project, project_digest, read_record, sha256, write_record
 from .verify import Certificate, VerifyError, verify
 from .writer import Conversion, convert
@@ -39,12 +39,12 @@ class Result:
         return json.loads(self.json.read_text(encoding="utf-8"))
 
 
-def nearby_fab(source: Path, board: Board, progress: Progress = _quiet) -> Path | None:
+def nearby_fab(source: Path, board: Board, progress: Progress = _quiet) -> FabSet | None:
     """PcbDoc 附近能作参照的原厂制造文件，找到什么、为什么没用都说清楚。"""
     progress("找原厂制造文件")
     found, others = find_fab(source, board)
     if found:
-        progress(f"找到原厂制造文件 {found}，与 PcbDoc 是同一版本")
+        progress(f"找到原厂制造文件 {found.path}，与 PcbDoc " + ("是同一版本" if found.report.verdict == "pass" else "大体一致，有几处不同"))
         return found
     for path, reason in list(others.items())[:3]:
         progress(f"没有采用 {path}：{reason}")
@@ -52,7 +52,7 @@ def nearby_fab(source: Path, board: Board, progress: Progress = _quiet) -> Path 
     return None
 
 
-def _reference(source: Path, board: Board, fab: Path | None, search: bool, progress: Progress) -> Path | None:
+def _reference(source: Path, board: Board, fab: Path | None, search: bool, progress: Progress) -> Path | FabSet | None:
     if fab is not None and not fab.exists():
         raise PrecheckError(f"找不到制造文件：{fab}")
     return fab if fab is not None or not search else nearby_fab(source, board, progress)
@@ -109,7 +109,7 @@ def write_project(conversion: Conversion, source: Path, out: Path, client: str |
     return folder, project
 
 
-def run(board: Board, source: Path, out: Path, *, fab: Path | None, client: str | Path | None = None, show: bool = False,
+def run(board: Board, source: Path, out: Path, *, fab: Path | FabSet | None, client: str | Path | None = None, show: bool = False,
         progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
     """转换 board，核对并出证书，写到 out 下。没有客户端时只转换，证书的结论是没有验完。
 

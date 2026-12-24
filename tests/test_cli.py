@@ -1,7 +1,7 @@
 import json
 import sys
 
-from synthetic import SAMPLE_BOTTOM, SAMPLE_HOLES, SAMPLE_TOP, build_cfb, excellon_text, gerber_text, sample_pcbdoc
+from synthetic import SAMPLE_BOTTOM, SAMPLE_BOTTOM_STROKES, SAMPLE_HOLES, SAMPLE_TOP, SAMPLE_TOP_STROKES, build_cfb, excellon_text, gerber_text, sample_pcbdoc
 
 from portproof.cli import main
 
@@ -70,8 +70,8 @@ def test_precheck_exit_codes(tmp_path, capsys):
     good = tmp_path / "good"
     good.mkdir()
     (good / "board.TXT").write_text(excellon_text(SAMPLE_HOLES))
-    (good / "board.GTL").write_text(gerber_text(SAMPLE_TOP))
-    (good / "board.GBL").write_text(gerber_text(SAMPLE_BOTTOM))
+    (good / "board.GTL").write_text(gerber_text(SAMPLE_TOP, strokes=SAMPLE_TOP_STROKES))
+    (good / "board.GBL").write_text(gerber_text(SAMPLE_BOTTOM, strokes=SAMPLE_BOTTOM_STROKES))
     assert main(["precheck", str(pcbdoc), "--gerber", str(good)]) == 0
     out = capsys.readouterr().out
     assert "钻孔　　  一致：2 个孔全部对上" in out and "结论　　  一致" in out

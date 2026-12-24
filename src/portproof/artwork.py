@@ -22,19 +22,19 @@ from shapely.ops import polygonize, unary_union
 from shapely.strtree import STRtree
 
 from .eprj3 import text_size
+from .fonts import drawn_shape, wrapped
 from .gerber import GerberError, _commands, _evaluate, is_gerber
 from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, arc_step, encloses, flatten, from_mm, mm
 from .masks import Masks, grown
 from .notes import Notes
 from .planes import solve_plane
-from .precheck import MASK_LAYERS, _iter_files, _role
+from .precheck import MASK_LAYERS, Sources, _iter_files, _role
 from .shapes import copper_shape
 
 COPPER_TOLERANCE = 0.025  # mm：一边的铜超出另一边这么多才算差异
 MASK_TOLERANCE = 0.01  # mm：阻焊、锡膏层更严
-SILK_TOLERANCE = 0.05  # mm：丝印
+SILK_TOLERANCE = 0.1  # mm：丝印。Altium 有时把丝印上的圆弧画成几段折线，在 C2 上差到 0.08 mm
 OUTLINE_TOLERANCE = 0.02  # mm：板框和板内开槽的轮廓
-CORNER_SIZE = 0.08  # mm：客户端把直角开窗的四角做成圆角，每角少掉的一块不会比它大（扩展 4 mil 时约 0.06 mm），也比最窄的焊盘小
 PLANE_SIZE = 10  # mm：外接矩形的长边超过它才算内电层的整片铜，免得把断开的焊盘自己那一圈也算作接着
 SEGMENTS = 12  # 四分之一圆的段数：0.5 mm 的圆，弦与弧最多差 1 µm
 NOISE = 1e-5  # mm²，小于它的碎片是数值误差
@@ -111,7 +111,7 @@ def _arc(x0, y0, x1, y1, i, j, ccw: bool) -> list[tuple[float, float]]:
 
 def render(text: str, name: str = "", lines: list | None = None):
     """把一个 Gerber 文件还原成图形（mm）。按先后顺序处理暗、亮极性。给了 lines 时，另把每一笔的中心线放进去。"""
-    macros, apertures, unit, decimals = {}, {}, 1.0, 5
+    macros, apertures, unit, decimals, digits = {}, {}, 1.0, 5, 0
     current = None
     x = y = 0.0
     mode, operation, dark, region = 1, 2, True, False
@@ -145,7 +145,8 @@ def render(text: str, name: str = "", lines: list | None = None):
                 continue
             for command in word.split("*"):
                 if command.startswith("FS"):
-                    decimals = int(re.search(r"X\d(\d)", command)[1])
+                    whole, decimals = map(int, re.search(r"X(\d)(\d)", command).groups())
+                    digits = whole + decimals if command[2] == "T" else 0  # T：省略的是末尾的零，读数时要补回来
                 elif command.startswith("MO"):
                     unit = 25.4 if command[2:] == "IN" else 1.0
                 elif command.startswith("ADD"):
@@ -175,7 +176,7 @@ def render(text: str, name: str = "", lines: list | None = None):
             continue
         if not word or word[0] not in "XYIJD":
             continue
-        value = {k: int(v) * unit / 10**decimals for k, v in re.findall(r"([XYIJ])([-+]?\d+)", word)}
+        value = {k: int(sign + v.ljust(digits, "0")) * unit / 10**decimals for k, sign, v in re.findall(r"([XYIJ])([-+]?)(\d+)", word)}
         nx, ny, i, j = value.get("X", x), value.get("Y", y), value.get("I", 0.0), value.get("J", 0.0)
         match = re.search(r"D0*([123])$", word)
         operation = int(match[1]) if match else operation
@@ -200,6 +201,81 @@ def render(text: str, name: str = "", lines: list | None = None):
         x, y = nx, ny
     flush()
     return result
+
+
+def _clip(shape, *bounds: float):
+    try:
+        return shapely.clip_by_rect(shape, *bounds)
+    except shapely.errors.GEOSException:  # 切完只剩一条线时会报错
+        return shape.intersection(box(*bounds))
+
+
+def _tiles(shape, limit: int = 150) -> list:
+    """把图形切成一块块，每块最多 limit 个顶点。"""
+    out, todo = [], [shape]
+    while todo:
+        g = todo.pop()
+        if g.is_empty or g.geom_type not in ("Polygon", "MultiPolygon", "GeometryCollection"):
+            continue
+        if g.geom_type != "Polygon":
+            todo += list(g.geoms)
+        elif shapely.get_num_coordinates(g) <= limit:
+            out.append(g)
+        else:
+            x0, y0, x1, y1 = g.bounds
+            wide = x1 - x0 > y1 - y0
+            middle = (x0 + x1) / 2 if wide else (y0 + y1) / 2
+            todo += [_clip(g, x0, y0, middle, y1), _clip(g, middle, y0, x1, y1)] if wide else [_clip(g, x0, y0, x1, middle), _clip(g, x0, middle, x1, y1)]
+    return out
+
+
+def grow(shape, distance: float):
+    """每边放大 distance。细节比 distance 还细的图形（例如丝印上的徽标），整个放大要几十秒，切成小块再放大只要一两秒，结果相同。"""
+    if shape.is_empty:
+        return shape
+    steps = np.diff(shapely.get_coordinates(shape), axis=0)
+    if len(steps) < 2000 or np.median(np.hypot(steps[:, 0], steps[:, 1])) > distance / 2:
+        return shape.buffer(distance, quad_segs=8)
+    return shapely.union_all(shapely.buffer(np.array(_tiles(shape), dtype=object), distance, quad_segs=8))
+
+
+def subtract(a, b):
+    """a 减去 b。个别图形会让 GEOS 报拓扑错误，切成小块逐块减就行。"""
+    try:
+        return a.difference(b)
+    except shapely.errors.GEOSException:
+        pieces_of_a, pieces_of_b = _tiles(a), _tiles(b)
+        tree = STRtree(pieces_of_b)
+        return shapely.union_all([shapely.difference(p, shapely.union_all([pieces_of_b[k] for k in tree.query(p)]), grid_size=1e-6) for p in pieces_of_a])
+
+
+def beyond(a, b, distance: float):
+    """a 里离 b 超过 distance 的部分，即 subtract(a, grow(b, distance))，但快得多。
+
+    两边几乎相同，相减以后只剩一些碎片。绝大多数碎片就贴着 b，用不着把 b 整个放大，只放大碎片旁边的几小块。
+    """
+    rest = subtract(a, b)
+    if rest.is_empty or b.is_empty:
+        return rest
+    parts = np.array([p for p in shapely.get_parts(rest) if p.geom_type == "Polygon" and p.area > 0], dtype=object)
+    tiles = np.array(_tiles(b), dtype=object)
+    if not len(parts) or not len(tiles):
+        return unary_union(list(parts))
+    near = STRtree(tiles).query(parts, predicate="dwithin", distance=distance)
+    used, places = np.unique(near[1], return_inverse=True)
+    grown = shapely.buffer(tiles[used], distance, quad_segs=8)
+    covered = np.unique(near[0][shapely.covers(grown[places], parts[near[0]])])
+    keep, around = np.setdiff1d(np.arange(len(parts)), covered), {}
+    for part, k in zip(near[0], places):
+        around.setdefault(part, []).append(k)
+    return unary_union([subtract(parts[k], unary_union(list(grown[around[k]]))) if k in around else parts[k] for k in keep])
+
+
+def resolution(text: str) -> float:
+    """这份 Gerber 的坐标最少差多少，mm。位数够多（到 0.1 mil 或 2 µm）时算 0，位数少的比较时要放宽。"""
+    digits, unit = re.search(r"%FS[LTAI]*X\d(\d)", text[:8192]), re.search(r"%MO(IN|MM)", text[:8192])
+    step = (25.4 if unit and unit[1] == "IN" else 1.0) / 10 ** int(digits[1]) if digits else 0.0
+    return step if step > 0.003 else 0.0
 
 
 def pieces(shape) -> list[Polygon]:
@@ -243,29 +319,38 @@ def _negative(name: str, text: str) -> bool:
     return "TF.FilePolarity,Negative" in text[:8192] or re.search(r"\.GP\d+$", name, re.IGNORECASE) is not None
 
 
-def gerber_files(path: Path, board: Board) -> dict[int, tuple[str, str]]:
-    """目录或 .zip 里各层对应的 Gerber：Altium 层编号 → (文件名, 内容)。
+def copper_number(text: str) -> int:
+    """铜层 Gerber 自己写明是从上往下第几层铜；没有写的为 0。"""
+    match = re.search(r"TF\.FileFunction,Copper,L(\d+)|G04 Layer_Physical_Order=(\d+)\*", text[:8192])
+    return int(match[1] or match[2]) if match else 0
 
-    先看 X2 文件属性，没有时按扩展名：GTL、GBL、Gn（中间层）、GPn（内电层）、GTS 等；嘉立创EDA 的内层看文件名。
+
+def gerber_files(sources: Path | Sources, board: Board) -> dict[int, tuple[str, str]]:
+    """目录、.zip 或读好的一组制造文件里，各层对应的 Gerber：Altium 层编号 → (文件名, 内容)。
+
+    先看 X2 文件属性，再看 Altium 写在注释里的叠层次序，都没有时按扩展名：GTL、GBL、Gn（中间层）、GPn（内电层）、GTS 等。
+    n 是从上往下数第几个中间层、第几个内电层，不是 Altium 内部的层编号。嘉立创EDA 的内层看文件名。
     """
     by_extension = {"GTL": TOP_LAYER, "GBL": BOTTOM_LAYER, "GTO": 33, "GBO": 34}
-    for layer in board.layers[1:-1]:
-        by_extension[f"GP{layer.id - 38}" if layer.plane else f"G{layer.id - 1}"] = layer.id
+    for kind in (False, True):
+        for n, layer in enumerate((l for l in board.layers[1:-1] if l.plane == kind), 1):
+            by_extension[f"GP{n}" if kind else f"G{n}"] = layer.id
     found: dict[int, tuple[str, str]] = {}
-    for name, data in _iter_files(path):
-        text = data.decode("latin-1")
+    gerbers = sources.gerbers if isinstance(sources, Sources) else [(name, data.decode("latin-1")) for name, data in _iter_files(sources)]
+    for name, text in gerbers:
         if not is_gerber(text):
             continue
-        function = re.search(r"TF\.FileFunction,Copper,L(\d+)", text[:8192])
-        inner = re.search(r"InnerLayer(\d+)\.G\d+$", name)
-        number = int(function[1]) if function else int(inner[1]) + 1 if inner else 0
+        number, inner = copper_number(text), re.search(r"InnerLayer(\d+)\.G\d+$", name)
+        number = number or (int(inner[1]) + 1 if inner else 0)
         role, legend = _role(name, text), re.search(r"TF\.FileFunction,Legend,(Top|Bot)", text[:8192])
         layer = (board.layers[number - 1].id if 0 < number <= len(board.layers) else role if role in MASK_LAYERS
                  else {"Top": 33, "Bot": 34}[legend[1]] if legend else by_extension.get(name.rsplit(".", 1)[-1].upper()))
         if layer is None:
             continue
-        if layer in found:
-            raise GerberError(f"同一层有两个 Gerber 文件：{found[layer][0]}、{name}")
+        if layer in found:  # 一个文件夹里放着几套输出：用与板子同名的那一套，都不同名就用先看到的
+            stem = Path(board.path).stem.lower()
+            if name.rsplit(".", 1)[0].lower() != stem or found[layer][0].rsplit(".", 1)[0].lower() == stem:
+                continue
         found[layer] = (name, text)
     return found
 
@@ -331,11 +416,28 @@ def _placed(shape: str, size: tuple[float, float], radius: float, rotation: floa
     return affinity.translate(affinity.rotate(body, rotation, origin=(0, 0)) if rotation % 360 else body, x, y)
 
 
+def pad_copper(board: Board, p, layer: int, unit: float = mm(1)) -> Polygon:
+    """焊盘在某一铜层上的铜皮。自定义形状是基本形状加上另存的那块区域。unit 是一个内部单位换算成多少，默认 mm。"""
+    shape, size, radius = p.on_side(layer)
+    body = _placed(shape, (size[0] * unit, size[1] * unit), radius * unit, p.rotation, *(v * unit for v in p.centre(layer)))
+    extra = [copper_shape("regions", board.regions[k], unit, SEGMENTS) for side, k in p.custom if side == layer]
+    return unary_union([body, *(s for s in extra if s is not None)]) if extra else body
+
+
+def window_shape(board: Board, w, unit: float = mm(1)) -> Polygon:
+    """一个焊盘或过孔的开窗（masks.Window）的形状。"""
+    if w.custom is not None:
+        return pad_copper(board, board.pads[w.index], w.custom, unit).buffer(w.expansion * unit, quad_segs=SEGMENTS)
+    return _placed(w.shape, (w.width * unit, w.height * unit), w.radius * unit, w.rotation, w.x * unit, w.y * unit)
+
+
 def owner(board: Board, kind: str, obj) -> str:
     """一个源图元叫什么：焊盘带位号，其余的按类别和序号。"""
     names = {"tracks": "走线", "arcs": "圆弧", "fills": "填充", "regions": "铜皮", "vias": "过孔", "texts": "文字"}
     if kind == "pads":
         return f"焊盘 {board.components[obj.component].designator if obj.component is not None else '自由焊盘'}.{obj.name}"
+    if getattr(obj, "dimension", False):
+        return "尺寸标注"
     return f"{names[kind]} #{obj.index + 1}"
 
 
@@ -347,38 +449,45 @@ class Source:
         self.masks = Masks(board)
         self._primitives: dict[int, list[Primitive]] = {}
         self._trees: dict[int, STRtree] = {}
+        self._texts: dict[int, object] = {}
 
     def _owner(self, kind: str, obj) -> str:
         return owner(self.board, kind, obj)
 
     def _drawn(self, layer: int) -> Iterator[Primitive]:
-        """直接画在这一层上的走线、圆弧、填充、区域。"""
+        """直接画在这一层上的走线、圆弧、填充、区域，以及画在丝印等层上的“焊盘”。"""
         b = self.board
+        for p in b.pads:
+            if p.graphic and p.layer == layer:
+                yield Primitive("pads", p.index, self._owner("pads", p), None, pad_copper(b, p, TOP_LAYER))
         for kind in ("tracks", "arcs", "fills", "regions"):
             for obj in getattr(b, kind):
-                if obj.layer == layer and not obj.keepout:
+                if obj.layer == layer and not obj.keepout and getattr(obj, "pad", None) is None:
                     shape = copper_shape(kind, obj, mm(1), SEGMENTS)
                     if shape is not None:
                         net = b.region_net(obj) if kind == "regions" else obj.net
                         yield Primitive(kind, obj.index, self._owner(kind, obj), b.net_name(net), shape)
+        for t in b.texts:
+            if t.layer == layer and (shape := drawn_shape(b, t)) is not None:
+                yield Primitive("texts", t.index, self._owner("texts", t), None, affinity.scale(shape, mm(1), mm(1), origin=(0, 0)))
 
     def primitives(self, layer: int) -> list[Primitive]:
         if layer not in self._primitives:
-            build = self._mask if layer in MASK_LAYERS else self._plane if any(l.id == layer and l.plane for l in self.board.layers) else self._signal
+            build = (self._mask if layer in MASK_LAYERS else self._drawn if layer in SILK_LAYERS
+                     else self._plane if any(l.id == layer and l.plane for l in self.board.layers) else self._signal)
             self._primitives[layer] = [p for p in build(layer) if not p.shape.is_empty]
         return self._primitives[layer]
 
     def _signal(self, layer: int) -> Iterator[Primitive]:
         b = self.board
         for p in b.pads:
-            if p.layer != layer and p.layer != MULTI_LAYER and p.hole <= 0:
+            if p.layer not in (layer, MULTI_LAYER) or layer in p.hidden:
                 continue
-            shape, size, radius = p.on_side(layer)
-            if layer not in (TOP_LAYER, BOTTOM_LAYER) and p.size_mid != (0, 0):
-                shape, size = p.shape_mid or shape, p.size_mid
-            yield Primitive("pads", p.index, self._owner("pads", p), b.net_name(p.net), _placed(shape, (mm(size[0]), mm(size[1])), mm(radius), p.rotation, mm(p.x), mm(p.y)))
+            yield Primitive("pads", p.index, self._owner("pads", p), b.net_name(p.net), pad_copper(b, p, layer))
         for v in b.vias:
-            yield Primitive("vias", v.index, self._owner("vias", v), b.net_name(v.net), Point(mm(v.x), mm(v.y)).buffer(mm(v.diameter) / 2, quad_segs=SEGMENTS))
+            if layer in v.hidden:
+                continue
+            yield Primitive("vias", v.index, self._owner("vias", v), b.net_name(v.net), Point(mm(v.x), mm(v.y)).buffer(mm(v.on_layer(layer)) / 2, quad_segs=SEGMENTS))
         yield from self._drawn(layer)
 
     def _plane(self, layer: int) -> Iterator[Primitive]:
@@ -393,7 +502,7 @@ class Source:
             if w.layer == layer:
                 kind = f"{w.kind}s"
                 obj = getattr(b, kind)[w.index]
-                yield Primitive(kind, w.index, self._owner(kind, obj), b.net_name(obj.net), _placed(w.shape, (mm(w.width), mm(w.height)), mm(w.radius), w.rotation, mm(w.x), mm(w.y)))
+                yield Primitive(kind, w.index, self._owner(kind, obj), b.net_name(obj.net), window_shape(b, w))
         yield from self._drawn(layer)
         for kind in ("tracks", "arcs", "fills", "regions"):
             for obj in getattr(b, kind):
@@ -405,21 +514,33 @@ class Source:
                                 shape = shape if kind == "regions" or not e else shape.buffer(mm(e), join_style="mitre" if kind == "fills" else "round")
                                 yield Primitive(kind, obj.index, self._owner(kind, obj), None, shape)
 
+    def square_corners(self, layer: int):
+        """客户端放大开窗时把尖角做成圆角，半径等于扩展量，圆弧正好从焊盘的角外面绕过去，不会盖住焊盘。这里给出因此可以少掉的部分。"""
+        found = [w for w in self.masks.windows() if w.layer == layer and w.shape in ("rect", "octagon") and w.expansion > 0 and w.custom is None]
+        if not found:
+            return Polygon()
+        pads, windows = ([_placed(w.shape, (mm(w.width - 2 * e * w.expansion), mm(w.height - 2 * e * w.expansion)), 0, w.rotation, mm(w.x), mm(w.y)) for w in found] for e in (1, 0))
+        return unary_union(list(shapely.difference(windows, shapely.buffer(pads, [mm(w.expansion) for w in found], quad_segs=SEGMENTS))))
+
     def artwork(self, layer: int):
         return unary_union([p.shape for p in self.primitives(layer)])
 
     def texts(self, layer: int):
         """这一层上文字占的地方，只宽不窄：两边字体不同，文字的笔画对不上是正常的。"""
-        return unary_union([p.shape for p in self.text_areas(layer)])
+        if layer not in self._texts:
+            self._texts[layer] = unary_union([p.shape for p in self.text_areas(layer)])
+        return self._texts[layer]
 
     def text_areas(self, layer: int) -> Iterator[Primitive]:
         for t in self.board.texts:
-            if t.layer == layer and t.text.strip():
-                h, lines = mm(t.height), t.text.splitlines()
+            if t.layer == layer and self.board.shown(t) and drawn_shape(self.board, t) is None:
+                h, lines, (width, height) = mm(t.height), wrapped(self.board, t).splitlines(), map(mm, t.box)
                 size = text_size(t)[0] * 0.0254  # 客户端的字号；每个字最多占这么宽（汉字），字母约 0.65
                 wide = max(sum(1.0 if ord(ch) > 0x2E7F else 0.72 for ch in line) for line in lines) * size
-                height = max(mm(t.box[1]), size * (len(lines) - 1) + h)
-                area = box(-0.5 * h, -0.5 * h, max(mm(t.box[0]), wide) + 0.5 * h, height + 0.6 * h)
+                high = size * (len(lines) - 1) + h
+                column, row = divmod(t.justification - 1, 3) if t.framed else (0, 2)  # 文字框里的字按对齐方式摆放，可能超出框
+                left, up = (width - wide) * column / 2, (height - high) * (2 - row) / 2
+                area = box(min(0, left) - 0.5 * h, min(0, up) - max(0.5 * h, 0.4 * size), max(width, left + wide) + 0.5 * h, max(height, up + high) + 0.6 * h)  # 下划线低到字号的三分之一
                 area = affinity.scale(area, -1, 1, origin=(0, 0)) if t.mirrored else area
                 yield Primitive("texts", t.index, self._owner("texts", t), None, affinity.translate(affinity.rotate(area, t.rotation, origin=(0, 0)), mm(t.x), mm(t.y)))
 
@@ -474,23 +595,23 @@ class LayerResult:
         return self.reference.symmetric_difference(self.client).area
 
 
-def compare_layer(info: LayerInfo, reference, client, text_area=None, clip=None) -> LayerResult:
-    """text_area：文字占的地方，单独统计。clip：客户端导出丝印时会剪掉的地方（焊盘、过孔、阻焊开窗），不比。"""
-    clipped = 0.0
+def compare_layer(info: LayerInfo, reference, client, text_area=None, clip=None, slack: float = 0.0, corners=None) -> LayerResult:
+    """text_area：文字占的地方，单独统计。clip：客户端导出丝印时会剪掉的地方（焊盘、过孔、阻焊开窗），不比。slack：参照的坐标位数少，容差要多放宽多少。
+    corners：直角开窗做成圆角可以少掉的部分，见 Source.square_corners()。"""
+    clipped, tolerance = 0.0, info.tolerance + slack
     if clip is not None:
-        clipped = reference.intersection(clip).difference(client).area
-        reference, client = reference.difference(clip), client.difference(clip)
+        clipped = subtract(reference.intersection(clip), client).area
+        reference, client = subtract(reference, clip), subtract(client, clip)
     result = LayerResult(info, reference, client, [], clipped=clipped)
-    for side, shape in (("missing", reference.difference(client.buffer(info.tolerance))), ("extra", client.difference(reference.buffer(info.tolerance)))):
+    for side, shape in (("missing", beyond(reference, client, tolerance)), ("extra", beyond(client, reference, tolerance))):
         if text_area is not None and not text_area.is_empty:
             result.text_area += shape.intersection(text_area).area
-            shape = shape.difference(text_area)
-        for p in pieces(shape):
-            x0, y0, x1, y1 = p.bounds
-            if side == "missing" and info.kind in ("solder", "paste") and max(x1 - x0, y1 - y0) <= CORNER_SIZE:
-                result.corners += 1
-            else:
-                result.differences.append(Difference(side, p))
+            shape = subtract(shape, text_area)
+        if side == "missing" and corners is not None and not corners.is_empty:
+            rest = beyond(shape, corners, tolerance)
+            result.corners = len(pieces(shape)) - len(pieces(rest))
+            shape = rest
+        result.differences += [Difference(side, p) for p in pieces(shape)]
     return result
 
 

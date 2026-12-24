@@ -15,7 +15,7 @@ from portproof.cases import default_data_dir, load_cases
 from portproof.cli import main
 from portproof.ir import UNITS_PER_MIL
 from portproof.pcbdoc import read_pcbdoc
-from portproof.precheck import load_sources, precheck
+from portproof.precheck import align, load_sources
 from portproof.project import VerifyError, project_digest, write_record
 from portproof.verify import choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify
 from portproof.writer import convert
@@ -81,29 +81,29 @@ def test_wrong_net_shifted_pin_and_lost_text_are_reported(tmp_path, monkeypatch)
 
 
 @pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
-@pytest.mark.parametrize("dx, kinds", [(2.54, {"pads", "tracks"}), (63.5, {"pads", "tracks", "texts"})], ids=["压着别的器件", "挪到板外"])
-def test_a_moved_part_is_named_as_the_cause(tmp_path, monkeypatch, dx, kinds):
+@pytest.mark.parametrize("name, dx, kinds", [("VR1", 2.54, {"pads", "tracks"}), ("L1", 63.5, {"pads", "tracks", "texts"})], ids=["压着别的器件", "挪到板外"])  # VR1 的位号没有印出来
+def test_a_moved_part_is_named_as_the_cause(tmp_path, monkeypatch, name, dx, kinds):
     """器件挪到新位置，多出来的图形压着的是别的器件和走线，不能怪到它们头上。跟着走的丝印和位号文字也算它的。"""
     def change(read):
-        moved = next(c for c in read["comps"] if c[1] == "VR1")
+        moved = next(c for c in read["comps"] if c[1] == name)
         moved[2] += dx / 0.0254
         for pad in read["pads"]:
             pad[2] += dx / 0.0254 * pad[0].startswith(moved[0])
 
-    _, data, _ = run("C1", tmp_path, monkeypatch, files=fab_with_a_moved_part("C1", "VR1", dx, 0), change=change)
+    _, data, _ = run("C1", tmp_path, monkeypatch, files=fab_with_a_moved_part("C1", name, dx, 0), change=change)
     valid(data, certificate.schema())
     assert data["verdict"] == "FAIL" and {d["cause"] for d in data["differences"]} == {"moved"} and {d["side"] for d in data["differences"]} == {"missing", "extra"}
     assert {d["title"] for d in data["differences"]} >= {"顶层阻焊", "顶层锡膏", "顶层丝印"}
-    board, part = board_of("C1"), next(c.index for c in board_of("C1").components if c.designator == "VR1")
+    board, part = board_of("C1"), next(c.index for c in board_of("C1").components if c.designator == name)
     assert {getattr(board, s["kind"])[s["index"]].component for d in data["differences"] for s in d["source"][:1]} == {part}
-    assert f"{len(data['differences'])} 处图形差异都是 VR1 挪了位置造成的" in data["conclusion"]
-    assert next(c for c in data["checks"] if c["key"] == "netlist")["examples"][0] == f"器件 VR1 整体移动了 ({dx:.2f}, 0.00) mm"
+    assert f"{len(data['differences'])} 处图形差异都是 {name} 挪了位置造成的" in data["conclusion"]
+    assert next(c for c in data["checks"] if c["key"] == "netlist")["examples"][0] == f"器件 {name} 整体移动了 ({dx:.2f}, 0.00) mm"
     assert {s["kind"] for d in data["differences"] if d["side"] == "extra" for s in d["source"][:1]} == kinds
     links = next(c for c in data["checks"] if c["key"] == "connectivity")
     assert links["status"] == "fail" and links["details"]["broken"] >= 1  # 走线没有跟过去：要按焊盘现在的位置看连没连上
-    assert any(re.fullmatch(r"\S+ 的 \S+ 与 \S+ 断开了", e) and "VR1." in e for e in links["examples"])
+    assert any(re.fullmatch(r"\S+ 的 \S+ 与 \S+ 断开了", e) and f"{name}." in e for e in links["examples"])
     text = certificate.to_text(data)
-    assert text.count("VR1.") >= 4 and f"其余 {len(data['differences']) - 4} 处见 certificate.json，也都是器件挪了位置造成的" in text
+    assert text.count(f"{name}.") >= 4 and f"其余 {len(data['differences']) - 4} 处见 certificate.json，也都是器件挪了位置造成的" in text
 
 
 def test_a_turned_part_is_recognised_but_a_changed_footprint_is_not():
@@ -173,7 +173,7 @@ def test_ground_pads_cut_off_by_a_rebuild_are_reported(tmp_path, monkeypatch):
     def change(read):
         files = fab_as_export("C2")
         name = next(n for n in files if n.endswith(".GP1"))
-        board, offset = board_of("C2"), precheck(board_of("C2"), load_sources(fab_of("C2"))).gerber_offset
+        board, offset = board_of("C2"), align(board_of("C2"), load_sources(fab_of("C2")))[0]
         holes = [(p.x - offset[0], p.y - offset[1], "C,0.12000") for p in board.pads if p.hole > 0 and board.net_name(p.net) == "GND"]
         files[name] = gerber_text(holes)
         read["rebuilt"]["gerber"] = pack(files)
@@ -352,7 +352,7 @@ def test_fab_files_nearby_are_used_only_when_they_match(tmp_path):
     found, others = migrate.find_fab(board, board_of("C1"))
     assert found is None and "对不上" in others[tmp_path / "工程" / "旧板" / "Gerber"]  # 别的板子的，不拿来作参照
     shutil.copytree(fab_of("C1"), tmp_path / "Project Outputs")
-    assert migrate.find_fab(board, board_of("C1"))[0] == tmp_path / "Project Outputs"
+    assert migrate.find_fab(board, board_of("C1"))[0].path == tmp_path / "Project Outputs"
 
 
 def _as_exported(source, target):
@@ -380,5 +380,46 @@ def test_our_own_export_is_never_taken_for_the_original(tmp_path):
     shutil.rmtree(exported)
     for path in (p for p in fab_of("C1").rglob("*") if p.is_file()):
         shutil.copy(path, board.parent)  # 原厂文件就放在 PcbDoc 旁边：照样认得出，不会被输出目录里那一份连累
-    assert migrate.find_fab(board, board_of("C1")) == (board.parent, {})
+    found, others = migrate.find_fab(board, board_of("C1"))
+    assert (found.path, others) == (board.parent, {})
     assert choose_reference(board_of("C1"), board.parent)[0] == "fab"
+
+
+def _slightly_changed_fab(case_id, folder):
+    """一套原厂文件，顶层阻焊少了一个开窗：像是出完 Gerber 又改过一点。"""
+    shutil.copytree(fab_of(case_id), folder)
+    path = next(p for p in folder.rglob("*") if p.suffix.upper() == ".GTS")
+    path.write_text(_without_flash(path.read_text(encoding="latin-1"), 0), encoding="latin-1")
+    return folder
+
+
+@pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
+def test_places_where_the_fab_files_differ_from_the_board_are_listed_for_a_look(tmp_path, monkeypatch):
+    """原厂文件与 PcbDoc 只差一处：照样拿它作参照，这一处以 PcbDoc 为准，结论是请人看一眼，不算转换错误，也不能说通过。"""
+    result, data, _ = run("C1", tmp_path, monkeypatch, fab=_slightly_changed_fab("C1", tmp_path / "fab"))
+    assert data["verdict"] == "REVIEW" and result.certificate.reference == "fab" and data["differences"] == []
+    gaps = data["reference"]["gaps"]["places"]  # 与旁边的开窗重叠时，缺的部分会分成几块
+    assert data["reference"]["gaps"]["count"] == len(gaps)
+    assert {(g["title"], g["side"]) for g in gaps} == {("顶层阻焊", "pcbdoc")} and sum(g["area_mm2"] for g in gaps) > 0.1
+    gap = gaps[0]
+    assert all(g["near"].split("、")[0] == gap["near"].split("、")[0] for g in gaps) and gap["near"].startswith("焊盘 ")
+    shown = certificate.to_text(data)
+    assert gap["near"] in shown and "本来就不同" in shown and "请看一遍" in shown
+    assert gap["near"].startswith(f"焊盘 {gap['part']}.") and f"大多在 {gap['part']} 附近" in data["conclusion"]
+    page = result.html.read_text(encoding="utf-8")
+    assert gap["near"] in page
+    valid(data, certificate.schema())
+
+
+@pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
+def test_nearly_matching_fab_files_are_the_second_choice(tmp_path):
+    board = tmp_path / "工程" / "板.PcbDoc"
+    board.parent.mkdir()
+    shutil.copy(load_cases()["C1"].pcbdoc_path(default_data_dir()), board)
+    _slightly_changed_fab("C1", board.parent / "Gerber 旧")
+    said = []
+    found = migrate.nearby_fab(board, board_of("C1"), said.append)
+    assert (found.path, found.report.verdict) == (board.parent / "Gerber 旧", "close") and "大体一致" in said[-1]
+    shutil.copytree(fab_of("C1"), board.parent / "Gerber 新")
+    found = migrate.nearby_fab(board, board_of("C1"), said.append)
+    assert (found.path, found.report.verdict) == (board.parent / "Gerber 新", "pass") and "同一版本" in said[-1]

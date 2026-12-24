@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import struct
 
 ENDOFCHAIN, FREESECT, FATSECT, NOSTREAM = 0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFD, 0xFFFFFFFF
@@ -174,9 +175,15 @@ def binary_record(record_type: int, *subs: bytes) -> bytes:
     return bytes([record_type]) + b"".join(u32(len(s)) + s for s in subs)
 
 
-def pad_sub6(*, hole_shape: int = 0, slot_length: int = 0, slot_rotation: float = 0.0, alt_shape: int = 1, radius: int = 0) -> bytes:
-    """Pads6 子记录 6（651 字节）：孔形 @262、槽长 @263、槽旋转 @267、32 层替代形状 @532、32 层圆角百分比 @564。"""
+def pad_sub6(*, hole_shape: int = 0, slot_length: int = 0, slot_rotation: float = 0.0, alt_shape: int = 1, radius: int = 0, offset: tuple[int, int] = (0, 0),
+             hidden: tuple[int, ...] = ()) -> bytes:
+    """Pads6 子记录 6（651 字节）：孔形 @262、槽长 @263、槽旋转 @267、32 层铜皮中心的偏移 @275 和 @403、32 层替代形状 @532、32 层圆角百分比 @564、
+    32 层去掉焊环的标志 @596。hidden 是去掉了焊环的层编号。"""
     s6 = bytearray(651)
+    struct.pack_into("<32i", s6, 275, *[offset[0]] * 32)
+    struct.pack_into("<32i", s6, 403, *[offset[1]] * 32)
+    for layer in hidden:
+        s6[595 + layer] = 1
     s6[262] = hole_shape
     struct.pack_into("<i", s6, 263, slot_length)
     struct.pack_into("<d", s6, 267, slot_rotation)
@@ -211,8 +218,12 @@ def pad_record(
 
 
 def via_record(*, net: int, x: int, y: int, diameter: int, hole: int, component: int = 0xFFFF,
-               solder: tuple[int, int] | None = None, tent: int = 0) -> bytes:
+               solder: tuple[int, int] | None = None, tent: int = 0, hidden: tuple[int, ...] = (), stack: tuple[int, ...] = ()) -> bytes:
     s = bytearray(321)
+    s[74] = 2 if stack else 0  # 各层的直径可以不同
+    struct.pack_into("<32i", s, 75, *(stack or [diameter] * 32))
+    for layer in hidden:  # 去掉了焊环的层
+        s[208 + layer] = 1
     s[1] = 0x0C | tent
     s[66] = 1 if solder is None else 2
     if solder is not None:
@@ -246,7 +257,8 @@ def arc_record(*, net: int, layer: int, center: tuple[int, int], radius: int, an
 
 
 def text_record(legacy: bytes, *, wide_index: int | None, component: int = 0xFFFF, designator: bool = False,
-                layer: int = 33, mirrored: bool = False, stroke: int = 10 * MIL, font: int = 0) -> bytes:
+                layer: int = 33, mirrored: bool = False, stroke: int = 10 * MIL, font: int = 0, family: str = "", bold: bool = False,
+                inverted: bool = False, margin: int = 0, framed: bool = False, justification: int = 0, box: tuple[int, int] = (0, 0)) -> bytes:
     s = bytearray(252 if wide_index is not None else 40)
     s[0] = layer  # 默认顶层丝印
     struct.pack_into("<H", s, 7, component)
@@ -256,8 +268,13 @@ def text_record(legacy: bytes, *, wide_index: int | None, component: int = 0xFFF
     struct.pack_into("<i", s, 36, stroke)
     if wide_index is not None:
         s[41] = int(designator)
-        s[43] = font
+        s[43], s[44] = font, int(bold)
+        name = family.encode("utf-16-le")
+        s[46 : 46 + len(name)] = name
+        s[110], s[132], s[230] = int(inverted), justification, int(framed)
+        struct.pack_into("<i", s, 111, margin)
         struct.pack_into("<I", s, 115, wide_index)
+        struct.pack_into("<2i", s, 124, *box)
     return binary_record(0x05, bytes(s), bytes([len(legacy)]) + legacy)
 
 
@@ -270,12 +287,12 @@ def wide_strings(entries: list[tuple[int, str]]) -> bytes:
 
 
 def region_record(outline, *, layer: int = 1, net: int = 0xFFFF, polygon: int = 0xFFFF, component: int = 0xFFFF,
-                  holes=(), keepout: bool = False, kind: int = 0, shape_based: bool = True) -> bytes:
+                  holes=(), keepout: bool = False, kind: int = 0, shape_based: bool = True, pad: int | None = None) -> bytes:
     """区域记录。outline 的元素是 (x, y)，或带圆弧的 (x, y, arc, cx, cy, radius, start, end)。
     shape_based 为真时按 ShapeBasedRegions6 写（37 字节一个顶点，末尾重复第一个），否则按 Regions6 写（双精度）。
     """
     props = (f"|V7_LAYER=TOP|NAME= |KIND={kind}|SUBPOLYINDEX=-1|UNIONINDEX=0|ARCRESOLUTION=0.5mil"
-             f"|ISSHAPEBASED={'TRUE' if shape_based else 'FALSE'}|CAVITYHEIGHT=0mil\0").encode("ascii")
+             f"|ISSHAPEBASED={'TRUE' if shape_based else 'FALSE'}|CAVITYHEIGHT=0mil" + (f"|PADINDEX={pad + 1}" if pad is not None else "") + "\0").encode("ascii")
     head = bytearray(18)
     head[0], head[1], head[2] = layer, 0x0C, 0x02 if keepout else 0
     struct.pack_into("<3H", head, 3, net, polygon, component)
@@ -430,6 +447,9 @@ SAMPLE_TOP = [
     (1500 * MIL, 500 * MIL, VIA_APERTURE),
 ]
 SAMPLE_BOTTOM = [(100 * MIL, 100 * MIL, PAD_APERTURE), (1500 * MIL, 500 * MIL, VIA_APERTURE)]
+# 顶层的一条走线，底层的一段半圆弧
+SAMPLE_TOP_STROKES = [([(1020 * MIL, 500 * MIL), (1500 * MIL, 800 * MIL)], "C,0.01000")]
+SAMPLE_BOTTOM_STROKES = [([(1500 * MIL + round(50 * MIL * math.cos(math.radians(a))), 500 * MIL + round(50 * MIL * math.sin(math.radians(a)))) for a in range(0, 181, 2)], "C,0.00800")]
 SAMPLE_OUTLINE = [(0, 0), (2000 * MIL, 0), (2000 * MIL, 1000 * MIL), (0, 1000 * MIL), (0, 0)]
 
 
@@ -460,25 +480,24 @@ def excellon_text(holes, offset=(0, 0), zeros: str = "LZ", digits: tuple[int, in
     return "\n".join(lines) + "\n"
 
 
-def gerber_text(flashes=(), path=(), offset=(0, 0), file_function: str = "", regions=()) -> str:
+def gerber_text(flashes=(), path=(), offset=(0, 0), file_function: str = "", regions=(), strokes=()) -> str:
     """RS-274X / X2：英寸，2.5 格式。flashes 为 (x, y, 孔径定义)，path 为一条连续折线（例如板框），
-    regions 为 (顶点列表, 是否暗极性) 的 G36/G37 区域。
+    regions 为 (顶点列表, 是否暗极性) 的 G36/G37 区域，strokes 为 (折线的顶点, 孔径定义)，例如走线。
     """
 
     def xy(x: int, y: int) -> str:
         return f"X{round((x - offset[0]) / INCH * 1e5)}Y{round((y - offset[1]) / INCH * 1e5)}"
 
-    apertures = {d: 20 + n for n, d in enumerate(dict.fromkeys(f[2] for f in flashes))}
+    apertures = {d: 20 + n for n, d in enumerate(dict.fromkeys([*(f[2] for f in flashes), *(d for _, d in strokes)]))}
     lines = [f"%TF.FileFunction,{file_function}*%"] if file_function else []
     lines += ["%FSLAX25Y25*%", "%MOIN*%", "%ADD11C,0.00100*%"]
     lines += [f"%ADD{code}{definition}*%" for definition, code in apertures.items()]
     lines += ["G01*", "G75*"]
     for x, y, definition in flashes:
         lines += [f"D{apertures[definition]}*", xy(x, y) + "D03*"]
-    if path:
-        lines.append("D11*")
-        lines.append(xy(*path[0]) + "D02*")
-        lines += [xy(x, y) + "D01*" for x, y in path[1:]]
+    for points, code in [(path, 11)] * bool(path) + [(points, apertures[definition]) for points, definition in strokes]:
+        lines += [f"D{code}*", xy(*points[0]) + "D02*"]
+        lines += [xy(x, y) + "D01*" for x, y in points[1:]]
     for points, dark in regions:
         lines += ["%LPD*%" if dark else "%LPC*%", "G36*", xy(*points[0]) + "D02*"]
         lines += [xy(x, y) + "D01*" for x, y in points[1:]] + [xy(*points[0]) + "D01*", "G37*"]

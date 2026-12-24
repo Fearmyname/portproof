@@ -140,3 +140,18 @@ def test_missing_shapely_is_explained(monkeypatch):
     monkeypatch.setitem(sys.modules, "shapely.geometry", None)
     with pytest.raises(PlaneError, match="pip install shapely"):
         plane_pieces(board(), 39)
+
+
+def test_a_zone_inside_another_is_cut_out_of_it():
+    """小分区整个套在大分区里，存的大分区外框里没有挖掉它（盲测 B13）。分割线画在两者之间，外框离线边还差 2 µm。"""
+    from portproof.ir import Track
+
+    inner = Polygon(1, "", 39, VCC, "", 0, square(400, 400, 600, 600))
+    corners = [(395, 395), (605, 395), (605, 605), (395, 605)]
+    lines = [Track(k, None, 39, None, None, a[0] * MIL, a[1] * MIL, b[0] * MIL, b[1] * MIL, round(9.9 * MIL)) for k, (a, b) in enumerate(zip(corners, corners[1:] + corners[:1]))]
+    b = board(polygons=[Polygon(0, "", 39, GND, "", 0, square(20, 20, 980, 980)), inner], tracks=lines, vias=[via(0, GND, 500, 500), via(1, VCC, 450, 450)])
+    pieces = plane_pieces(b, 39)
+    assert sorted(p.net for p in pieces) == ["GND", "VCC"]  # 没有剩下细丝
+    ground = next(p for p in pieces if p.net == "GND")
+    assert area(ground.outline) * -1 - sum(area(h) for h in ground.holes) == pytest.approx(960 * 960 - 219.9 * 219.9, rel=1e-3)
+    assert {(h.index, h.connect) for h in plane_holes(b, 39)} == {(0, "clear"), (1, "direct")}  # 小分区里的 GND 过孔不接

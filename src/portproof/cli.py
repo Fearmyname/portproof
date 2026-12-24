@@ -126,12 +126,12 @@ def cmd_precheck(args: argparse.Namespace) -> int:
             raise PrecheckError("请用 --gerber 指定原厂 Gerber 与钻孔文件所在的目录或 .zip")
         candidate = case.local_path(args.dir, "gerber")
         gerber = candidate if candidate.exists() else None
-    report = precheck(board, load_sources(gerber) if gerber is not None else None)
+    report = precheck(board, load_sources(gerber, path.stem) if gerber is not None else None)
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     else:
         print(render_precheck(report, path, case))
-    return 1 if report.verdict == "fail" else 0
+    return 1 if report.verdict in ("fail", "close") else 0
 
 
 # ---- convert ----

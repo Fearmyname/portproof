@@ -166,6 +166,7 @@ def render_summary(board: Board, path: Path, case: Case | None = None, problems:
 _STATUS = {"pass": "一致", "fail": "不一致", "skip": "跳过"}
 _VERDICT = {
     "pass": "一致：原厂制造文件与 PcbDoc 是同一版本，可以作为真值 B",
+    "close": "大体一致：只有上面列出的几处不同，多半是导出制造文件以后又改过板子。这几处以 PcbDoc 为准，其余可以作为真值 B",
     "fail": "不一致：原厂制造文件与 PcbDoc 不是同一版本，不能直接作为真值 B",
 }
 

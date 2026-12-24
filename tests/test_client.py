@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -53,6 +54,10 @@ elif command == "invoke" and now.get("crashes"):
     state.write_text(json.dumps(now))
     print(json.dumps({{"ok": False, "error": {{"code": "SESSION_DEAD", "message": "session render is gone: render-process-gone: crashed"}}}}))
     raise SystemExit
+elif command == "invoke" and now.get("reply") is not None:
+    code = Path(args[args.index("--code-file") + 1]).read_text(encoding="utf-8")
+    assert "toString(16)" in code  # 结果要先编码成 ASCII
+    value = json.dumps(now["reply"])
 elif command == "invoke":
     fcntl.flock(lock, fcntl.LOCK_UN)
     time.sleep(30)
@@ -182,6 +187,22 @@ def test_protocol_input_is_not_passed_on_and_the_users_client_is_found(tmp_path,
     assert call["stdin"] == ""
     if sys.platform == "darwin":
         assert call["tmp"] == os.confstr(65537)
+
+
+def test_results_travel_as_ascii(tmp_path):
+    """命令行程序分块转发回答，正好落在分块处的汉字和符号会变成乱码（盲测 B27 的 ±）。脚本的结果先编码成 ASCII。"""
+    program = Program(tmp_path)
+    (tmp_path / "state.json").write_text(json.dumps({**program.state, "reply": {"text": "10kΩ ±1% 电阻", "none": None}}))
+    with eda.Client(program.path) as client:
+        assert client.run(tmp_path / "工程.eprj3", "return {}") == {"text": "10kΩ ±1% 电阻", "none": None}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="没有安装 Node.js")
+def test_the_wrapper_encodes_everything_outside_ascii():
+    """用真的 JavaScript 引擎跑一遍包在外面的那段。"""
+    script = "(async () => {" + eda._IN_ASCII % "return { a: '±1% 电阻\\u0000', b: [1, null, '😀'] };" + "})().then(v => process.stdout.write(v))"
+    out = subprocess.run(["node", "-e", script], capture_output=True, check=True).stdout
+    assert max(out) < 127 and json.loads(out) == {"a": "±1% 电阻\0", "b": [1, None, "😀"]}
 
 
 def test_cancelling_interrupts_the_work_and_closes_the_window(tmp_path):

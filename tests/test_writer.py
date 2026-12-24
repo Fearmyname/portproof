@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from portproof import eprj3, readback, writer
+from portproof.masks import Masks
 from portproof.ir import Arc, Board, Component, CopperOpening, Fill, Layer, MaskSetting, Net, Pad, Polygon, Region, Rule, Text, Track, Vertex, Via
 
 MIL = 10_000
@@ -524,3 +525,197 @@ def test_round_cutout_is_two_half_circles_on_the_multi_layer():
     assert [round(abs(s)) for _, _, s in arcs] == [180, 180] and all(radius == pytest.approx(40) for _, radius, _ in arcs)
     assert [len(r.body["path"][0]) for r in records(docs, "PCB", "FILL") if r.body["layerId"] == 12] == [11]
     assert not [r for r in records(docs, "PCB", "REGION") if r.body["layerId"] == 12 and len(r.body["path"][0]) == 11]  # 不再当成禁止布线区
+
+
+# ---- 盲测查出来的几种焊盘、铜皮和文字 ----
+
+
+def one_part(pads, *, layer="TOP", rotation=0.0, layers=None, **kw):
+    """一个放在 (500, 500) 的器件，只有给定的焊盘；默认两层板。"""
+    comp = Component(index=0, designator="U1", footprint="ODD", layer=layer, x=500 * MIL, y=500 * MIL, rotation=rotation)
+    base = dict(components=[comp], pads=pads, texts=[], tracks=[], arcs=[], fills=[], regions=[], vias=[], layers=layers or [Layer(1, "Top", False, 1), Layer(32, "Bottom", False, 1)])
+    return make_board(**{**base, **kw})
+
+
+@pytest.mark.parametrize("layer", ["TOP", "BOTTOM"])
+@pytest.mark.parametrize("angle", [0, 30, 180, 270])
+def test_hole_off_the_centre_of_its_pad(layer, angle):
+    """Altium 的坐标是孔，偏移从孔指向铜皮；客户端的坐标是铜皮中心，偏移从那里指向孔，随焊盘转。用真的客户端逐种方向核对过。"""
+    shifted = pad(0, "1", 0, 0, 600, 500, layer=74, size=(100, 50), hole=30, hole_shape="round", rotation=angle, offsets=(mils(30, 10),) * 3)
+    board, _, docs = converted(one_part([shifted], layer=layer, rotation=float(angle)))
+    assert readback.compare(board, docs).ok  # 读回的是孔的位置
+    body = records(docs, "FOOTPRINT", "PAD")[0].body
+    comp = records(docs, "PCB", "COMPONENT")[0].body
+    x, y = writer.Placement(comp["x"], comp["y"], comp["angle"], comp["layerId"] == 2).to_board(body["centerX"], body["centerY"])
+    assert (x, y) == pytest.approx([v / MIL for v in shifted.centre(1)], abs=1e-3)
+    assert math.hypot(body["padOffsetX"], body["padOffsetY"]) == pytest.approx(math.hypot(30, 10), abs=1e-3)
+
+
+def l_shape(x, y, s=1):
+    return tuple(Vertex(*mils(x + dx, y + s * dy)) for dx, dy in ((-60, -30), (90, -30), (90, 20), (20, 20), (20, 70), (-60, 70)))
+
+
+def custom(p, *shapes):
+    """自定义形状的焊盘和它的区域。shapes：(层, 轮廓)。"""
+    return replace(p, custom=tuple((layer, k) for k, (layer, _) in enumerate(shapes))), [Region(k, layer, None, None, p.component, False, 0, ring, pad=p.index) for k, (layer, ring) in enumerate(shapes)]
+
+
+def test_custom_pad_on_one_side_is_a_polygon_pad():
+    p, regions = custom(pad(0, "1", 0, 0, 600, 500, size=(20, 20), shape="round"), (1, l_shape(600, 500)))
+    board, _, docs = converted(one_part([p], regions=regions))
+    body = records(docs, "FOOTPRINT", "PAD")[0].body
+    assert body["defaultPad"]["padType"] == "POLYGON" and set(eprj3.path_points(body["defaultPad"]["path"])) == {(v.x / MIL - 500, v.y / MIL - 500) for v in l_shape(600, 500)}
+    assert not records(docs, "PCB", "FILL") and readback.compare(board, docs).ok
+
+
+@pytest.mark.parametrize("shapes, layers, polygon", [
+    ([(1, l_shape(600, 500)), (32, l_shape(600, 500))], 2, True),  # 两面一样
+    ([(32, l_shape(600, 500))], 2, False),  # 只有底面是异形
+    ([(1, l_shape(600, 500)), (32, l_shape(600, 500, -1))], 2, False),  # 两面不一样
+    ([(1, l_shape(600, 500)), (32, l_shape(600, 500))], 3, False),  # 中间层上是普通的圆
+])
+def test_custom_through_pad(shapes, layers, polygon):
+    """客户端的一个焊盘只有一个多边形，各层都照它画。各层形状不同时，写成现成形状，多出来的铜皮和开窗写成板上的填充。"""
+    stack = [Layer(1, "Top", False, 1), *[Layer(2, "Mid", False, 1)] * (layers - 2), Layer(32, "Bottom", False, 1)]
+    p, regions = custom(pad(0, "1", 0, 0, 600, 500, layer=74, size=(50, 50), shape="round", hole=30, hole_shape="round", mask=MaskSetting((4 * MIL, 4 * MIL), True)), *shapes)
+    board, conv, docs = converted(one_part([p], regions=regions, layers=stack))
+    body, fills = records(docs, "FOOTPRINT", "PAD")[0].body, [r.body for r in records(docs, "PCB", "FILL")]
+    assert eprj3.check(docs) == [] and readback.compare(board, docs).ok
+    if polygon:
+        assert body["defaultPad"]["padType"] == "POLYGON" and body["specialPad"] == [] and not fills
+        return
+    assert body["defaultPad"]["padType"] == "ELLIPSE" and body["specialPad"] == []
+    sides = {1: 1, 32: 2}
+    assert sorted((f["layerId"], f["netName"]) for f in fills) == sorted([(sides[layer], "GND") for layer, _ in shapes] + [({1: 5, 32: 6}[layer], "") for layer, _ in shapes])
+    masks = [p for f in fills if f["layerId"] in (5, 6) for p in eprj3.path_points(f["path"][0])]
+    assert (min(x for x, _ in masks), max(x for x, _ in masks)) == pytest.approx((536, 694))  # 开窗每边放大 4
+    assert conv.notes["各层形状不同的异形焊盘，多出来的铜皮和开窗写成了板上的填充，移动器件时不会跟着走"] == 1
+
+
+def test_octagon_that_joins_a_plane_is_not_a_polygon_pad():
+    """写成多边形的话，内电层上的那一圈也会变成整个八边形，把散热连接的空隙填掉。"""
+    plane = Polygon(0, "", 39, 0, "", 0, tuple(Vertex(*mils(x, y)) for x, y in ((20, 20), (1980, 20), (1980, 980), (20, 980))))
+    connect = Rule("C", "PlaneConnect", True, 1, "All", params={"PLANECONNECTSTYLE": "Relief", "RELIEFEXPANSION": "20mil", "RELIEFAIRGAP": "10mil", "RELIEFCONDUCTORWIDTH": "10mil", "RELIEFENTRIES": "4"})
+    layers = [Layer(1, "Top", False, 1), Layer(39, "GND", True, 1), Layer(32, "Bottom", False, 1)]
+    octagon = pad(0, "1", 0, 0, 600, 500, layer=74, size=(80, 80), shape="octagon", hole=30, hole_shape="round")
+    for net, kind, fills in ((0, "ELLIPSE", 2), (1, "POLYGON", 0)):
+        _, _, docs = converted(one_part([replace(octagon, net=net)], layers=layers, polygons=[plane], rules=[connect]))
+        body = records(docs, "FOOTPRINT", "PAD")[0].body
+        assert body["defaultPad"]["padType"] == kind and len([r for r in records(docs, "PCB", "FILL") if r.body["layerId"] in (1, 2)]) == fills
+
+
+def test_pads_drawn_on_silkscreen_and_on_inner_layers_are_not_pads():
+    layers = [Layer(1, "Top", False, 1), Layer(2, "Mid", False, 1), Layer(32, "Bottom", False, 1)]
+    pads = [pad(0, "1", 0, 0, 480, 500), pad(1, "2", 0, 1, 520, 500, layer=33), pad(2, "3", 0, 1, 520, 540, layer=2)]
+    board, conv, docs = converted(one_part(pads, layers=layers))
+    assert [r.body["num"] for r in records(docs, "FOOTPRINT", "PAD")] == ["1"] and readback.compare(board, docs).ok
+    assert [r.body["layerId"] for r in records(docs, "FOOTPRINT", "FILL")] == [3]  # 丝印上的只是图形
+    assert [(r.body["layerId"], r.body["netName"]) for r in records(docs, "PCB", "FILL")] == [(15, "VCC")]  # 内层上的是带网络的铜
+    assert [p.name for p in board.copper_pads] == ["1", "3"] and [p.name for p in board.placed_pads] == ["1"]
+    assert board.pad_netlist() == {("U1", "1"): "GND", ("U1", "3"): "VCC"}
+    assert conv.notes["只画在内层上的焊盘写成了那一层的铜皮，器件里少了这个脚"] == 1
+
+
+def test_removed_rings_stay_removed():
+    """Altium 去掉了没用的焊环，铺铜就靠得更近；把焊环画回去会和铺铜短路。"""
+    layers = [Layer(1, "Top", False, 1), Layer(2, "Mid1", False, 1), Layer(3, "Mid2", False, 1), Layer(32, "Bottom", False, 1)]
+    p = pad(0, "1", 0, 0, 600, 500, layer=74, size=(60, 60), shape="round", hole=30, hole_shape="round", hidden=frozenset({3}))
+    v = Via(index=0, net=1, x=700 * MIL, y=500 * MIL, diameter=24 * MIL, hole=12 * MIL, layer_start=1, layer_end=32, hidden=frozenset({2, 3}))
+    _, _, docs = converted(one_part([p], layers=layers, vias=[v]))
+    assert records(docs, "FOOTPRINT", "PAD")[0].body["unusedInnerLayers"] == [16]
+    assert records(docs, "PCB", "VIA")[0].body["unusedInnerLayers"] == [15, 16]
+
+
+def test_copper_whose_outline_touches_itself_is_split():
+    """客户端会把这种轮廓中间围住的空洞也填上（盲测 B5）。"""
+    ring = [(0, 0), (100, 0), (100, 50), (100, 100), (0, 100), (0, 0), (20, 20), (20, 80), (80, 80), (100, 50), (80, 20), (20, 20)]
+    region = Region(0, 1, 0, None, None, False, 0, tuple(Vertex(*mils(x, y)) for x, y in ring))
+    _, conv, docs = converted(one_part([], regions=[region]))
+    fills = [r.body["path"][0] for r in records(docs, "PCB", "FILL")]
+    flat = [eprj3.path_points(path) for path in fills]
+    assert sum(abs(writer._signed_area(points)) for points in flat) == pytest.approx(100 * 100 - 60 * 60 - 600)  # 中间的六边形是空的
+    assert conv.notes["轮廓自己碰到自己的铜皮，拆成规整的几块再写"] == 1
+
+
+def test_copper_without_area_and_repeated_net_names():
+    line = Region(0, 1, 0, None, None, False, 0, tuple(Vertex(*mils(x, 0)) for x in (0, 50, 100)))
+    _, conv, docs = converted(one_part([], regions=[line], nets=[Net(0, "A"), Net(1, "B"), Net(2, "A")]))
+    assert not records(docs, "PCB", "FILL") and conv.notes["没有面积的铜皮（顶点都在一条线上）未写出"] == 1
+    assert [json.loads(r.id)[1] for r in records(docs, "PCB", "NET")] == ["A", "B"]
+
+
+def test_empty_texts_and_texts_on_planes_are_not_written():
+    """客户端不收空的文字；内电层上的字是镂空的，写成文字反而多出铜，可能短路（盲测 B13）。"""
+    texts = [text(0, "  ", 100, 100), text(1, "GND", 100, 200, layer=39), text(2, "OK", 100, 300)]
+    _, conv, docs = converted(make_board(texts=texts))
+    assert [r.body["text"] for r in records(docs, "PCB", "STRING")] == ["OK"]
+    assert conv.notes["内电层上的文字未写出：原来是在铜皮上镂空的字，不影响连接"] == 1
+
+
+@pytest.mark.parametrize("justification, origin, along, up", [(1, "LEFT_TOP", 0, 1), (5, "CENTER_MIDDLE", 0.5, 0.5), (9, "RIGHT_BOTTOM", 1, 0)])
+def test_framed_text_follows_its_alignment(justification, origin, along, up):
+    framed = replace(text(0, "AB", 100, 200), framed=True, box=mils(400, 300), justification=justification)
+    _, _, docs = converted(make_board(texts=[framed]))
+    body = records(docs, "PCB", "STRING")[0].body
+    assert body["origin"] == origin and body["x"] == pytest.approx(100 + 400 * along, abs=6)
+    assert body["y"] == pytest.approx(200 + 300 * up, abs=0.25 * body["fontSize"])
+
+
+def test_truetype_copper_text_keeps_its_shape():
+    from test_fonts import board as with_fonts, label
+
+    b = with_fonts(texts=[label("IO"), replace(label("O", layer=33, inverted=True, margin=5 * MIL), index=1, y=500 * MIL), replace(label("IO", layer=33), index=2, y=700 * MIL)])
+    _, conv, docs = converted(b)
+    fills = [r.body for r in records(docs, "PCB", "FILL") if r.body["netName"] == ""]
+    assert sorted(f["layerId"] for f in fills) == [1, 1, 1, 3, 3]  # I、环、环里的点；反白的底，和环里的那一点以外的部分
+    assert [r.body["text"] for r in records(docs, "PCB", "STRING")] == ["IO"]
+    assert conv.notes["铜层、开窗层上的 TrueType 文字、反白的标签和图标字体的图案，照原来的字形写成填充：样子不变，但不能再当文字改"] == 2
+
+
+def test_vias_and_pads_without_a_hole_are_copper_dots():
+    """有人拿没有孔的过孔画定位点。写成过孔，客户端会输出直径 0.001 mm 的钻孔（盲测候补 2）。"""
+    layers = [Layer(1, "Top", False, 1), Layer(2, "Mid", False, 1), Layer(32, "Bottom", False, 1)]
+    mask = MaskSetting((4 * MIL, 6 * MIL), True)
+    dot = Via(index=0, net=1, x=700 * MIL, y=500 * MIL, diameter=40 * MIL, hole=0, layer_start=1, layer_end=32, mask=mask, hidden=frozenset({2}))
+    flat = pad(0, "1", 0, 0, 600, 500, layer=74, size=(60, 30), mask=mask)
+    board, conv, docs = converted(one_part([flat], layers=layers, vias=[dot]))
+    assert eprj3.check(docs) == [] and readback.compare(board, docs).ok
+    body = records(docs, "FOOTPRINT", "PAD")[0].body
+    assert (body["layerId"], body["hole"], body["topSolderExpansion"], body["topPasteExpansion"]) == (1, None, 4, -1000) and not records(docs, "PCB", "VIA")
+    def boxes(net):
+        out = []
+        for f in (r.body for r in records(docs, "PCB", "FILL") if r.body["netName"] == net):
+            xs = [x for x, _ in eprj3.path_points(f["path"][0])]
+            out.append((f["layerId"], round(max(xs) - min(xs), 3)))
+        return sorted(out)
+    assert boxes("VCC") == [(1, 40), (2, 40)]  # 过孔在顶层、底层，中间层去掉了焊环
+    assert boxes("GND") == [(2, 60), (15, 60)]  # 焊盘在底层和中间层，顶层的是贴片焊盘
+    assert boxes("") == [(5, 48), (6, 52), (6, 72)]  # 开窗：过孔两面，焊盘的底面
+
+
+def test_undrilled_pad_opens_both_sides_but_no_paste():
+    flat = pad(0, "1", 0, 0, 600, 500, layer=74, size=(60, 30), mask=MaskSetting((4 * MIL, 6 * MIL), True, 0, True))
+    assert [(w.layer, w.width // MIL) for w in Masks(one_part([flat])).windows()] == [(37, 68), (38, 72)]
+
+
+def test_a_panel_of_other_boards_says_so():
+    """拼板文件里只有对别的 PcbDoc 的引用，板子本身不在里面。"""
+    from portproof.ir import StorageInfo
+
+    _, conv, _ = converted(make_board(storages=[StorageInfo("EmbeddedBoards6", 2, None)]))
+    assert conv.notes["拼板里嵌入的板子没有迁移，请直接转换单块板的 PcbDoc"] == 2
+    assert conv.notes.effect("拼板里嵌入的板子没有迁移，请直接转换单块板的 PcbDoc") == "lost"
+
+
+def test_via_with_a_size_of_its_own_on_each_side():
+    """客户端的过孔只有一个直径。按最小的写，大出来的写成填充。"""
+    layers = [Layer(1, "Top", False, 1), Layer(2, "Mid", False, 1), Layer(32, "Bottom", False, 1)]
+    v = Via(index=0, net=1, x=700 * MIL, y=500 * MIL, diameter=60 * MIL, hole=12 * MIL, layer_start=1, layer_end=32, mask=MaskSetting((4 * MIL, 4 * MIL), True),
+            stack=(60 * MIL, *[24 * MIL] * 30, 40 * MIL))
+    board, conv, docs = converted(one_part([], layers=layers, vias=[v]))
+    assert records(docs, "PCB", "VIA")[0].body["viaDiameter"] == 24 and conv.notes["各层大小不同的过孔按最小的写，大出来的铜皮和开窗写成了填充"] == 1
+    sizes = {}
+    for f in (r.body for r in records(docs, "PCB", "FILL")):
+        xs = [x for x, _ in eprj3.path_points(f["path"][0])]
+        sizes[f["layerId"], f["netName"]] = round(max(xs) - min(xs), 3)
+    assert sizes == {(1, "VCC"): 60, (2, "VCC"): 40, (5, ""): 68, (6, ""): 48}

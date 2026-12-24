@@ -4,13 +4,13 @@
 
 #嘉立创EDA AI生态热身赛 · 工具生态赛道 · MIT 协议
 
-> **当前进度（2026-12-24）：对 AI 助手说一句话，或者运行一条命令，就能完成迁移。** 它把 Altium 的 PcbDoc 转成嘉立创EDA 工程，在客户端里打开、导出、逐层核对，最后出一份等价证书。C1–C3 与原厂制造文件逐层一致，证书结论都是“通过”。拿没见过的公开板子盲测过：留作验收的 10 块每块只测一次，通过 3 块；查出的问题都已改正，改正以后准了多少，还要另找一批板子再测，见[盲测](docs/blind-test.md)。DeepSeek、Kimi、通义千问三家的模型在 Qwen Code 里都能正确完成，并如实转述结论。目前只迁移 PCB，不含原理图；设计规则、网络类和差分对还没有迁移。各项进度见[目标验收表](#目标验收表)。
+> **当前进度（2026-12-24）：对 AI 助手说一句话，或者运行一条命令，就能完成迁移。** 它把 Altium 的 PcbDoc 转成嘉立创EDA 工程，在客户端里打开、导出、逐层核对，最后出一份等价证书。C1–C3 与原厂制造文件逐层一致，证书结论都是“通过”。拿没见过的公开板子盲测过：留作验收的 10 块每块只测一次，通过 3 块；查出的问题都已改正，改正以后准了多少，还要另找一批板子再测，见[盲测](docs/blind-test.md)。9 家国产厂商的模型在 Qwen Code 里各做五道题，60 次做到 59 次，都如实转述了结论，见[试用记录](docs/model-trials.md)。目前只迁移 PCB，不含原理图；设计规则、网络类和差分对还没有迁移。各项进度见[目标验收表](#目标验收表)。
 
 ## 对 AI 助手说一句话
 
 > 把 D:\项目\旧板子 里的板子转到嘉立创EDA
 
-助手会自己找到 PcbDoc 和旁边的原厂 Gerber，转换、核对，把结论讲给你听，再打开工程。装好程序，再接到支持 MCP 或 Agent Skill 的助手上，例如 Qwen Code、Claude Code、Codex。DeepSeek、Kimi、通义千问和 Claude 的模型都实测过：
+助手会自己找到 PcbDoc 和旁边的原厂 Gerber，转换、核对，把结论讲给你听，再打开工程。装好程序，再接到支持 MCP 或 Agent Skill 的助手上，例如 Qwen Code、Claude Code、Codex。DeepSeek、Kimi、通义千问、智谱、MiniMax、豆包、混元、小米、阶跃星辰和 Claude 的模型都实测过：
 
 ```bash
 uv tool install git+https://github.com/Fearmyname/portproof
@@ -285,7 +285,7 @@ C1–C4 上也由证书查出过几处以前没有发现的错，都已改正：
 - **T5：** 客户端导出的钻孔与原厂直接比，C1、C2、C3 的 47、68、1382 个孔全部对上，位置最大相差 0.0016 mm，金属化一致，C3 的 16 个槽孔两端一致。孔径最大相差 0.0011 mm，来自原厂文件按 0.0001 英寸写刀具直径。
 - **T7：** C4 的板上文字和 134 条器件描述，客户端读到的与源文件逐字一致，存盘后也没有变；中文丝印在客户端里显示正常。
 - **T8：** 每次运行 `migrate` 或 `verify` 都写出 HTML 和 JSON 两份证书。差异分四类：转换或客户端造成的；器件挪了位置造成的，会说出是哪个器件、挪了多少；与 PcbDoc 一致、但与原厂文件不同的；客户端固定的画法（单独统计，不算差异）。JSON 的格式见 [certificate-1.json](src/portproof/schema/certificate-1.json)。
-- **T9：** `convert`、`verify`、`report` 以及 `migrate`、`inspect` 都有同名的 MCP 工具，另有 Agent Skill 和 Claude Code 插件，见[在 AI 助手里用](docs/ai-assistants.md)。DeepSeek、Kimi、通义千问三家的六个型号，在 Qwen Code 里、在真的嘉立创EDA 上都依次跑通了“转换 → 验证 → 读证书”。另有四道题：一句话迁移、没有 Gerber、一个文件夹两块板、工程被改动过，30 次全部做到，见[试用记录](docs/model-trials.md)。用 `tools/try_models.py` 可以拿自己的密钥复现。
+- **T9：** `convert`、`verify`、`report` 以及 `migrate`、`inspect` 都有同名的 MCP 工具，另有 Agent Skill 和 Claude Code 插件，见[在 AI 助手里用](docs/ai-assistants.md)。9 家国产厂商的 12 个型号，在 Qwen Code 里、在真的嘉立创EDA 上依次跑“转换 → 验证 → 读证书”，11 个一次跑通；step-5 第一次没有挑中只转换的工具，我们把工具说明补清楚以后也跑通了。另有四道题：一句话迁移、没有 Gerber、一个文件夹两块板、工程被改动过，48 次全部做到，见[试用记录](docs/model-trials.md)。用 `tools/try_models.py` 可以拿自己的密钥复现。
 - **T10：** C3 从读文件到出证书 30 秒，在 MacBook Pro（M5，32 GB）上测。
 
 **扩展目标（不计入验收）**
@@ -404,7 +404,7 @@ tools/
   try_models.py        让各家模型在 Qwen Code 里用 PortProof，自动核对做得对不对
 docs/
   ai-assistants.md  在 AI 助手里用：安装、五个工具、常见问题
-  model-trials.md   DeepSeek、Kimi、通义千问的试用记录，附回答原文
+  model-trials.md   9 家国产厂商模型的试用记录，附回答原文
   blind-test.md     盲测的规则、名单和结果
   proposal.md       立项要点
   pcbdoc-format.md  已核对的 PcbDoc 格式笔记

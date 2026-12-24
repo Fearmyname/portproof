@@ -381,3 +381,9 @@ def test_over_real_pipes(sample):
     assert process.returncode == 0 and out == b"" and err == b"", err.decode(errors="replace")
     assert all(r.isascii() and r.endswith(b"\n") and not r.endswith(b"\r\n") for r in replies)
     assert json.loads(replies[0])["result"]["supportedVersions"] == ["2026-07-28"] and "示例.PcbDoc" in json.loads(replies[1])["result"]["content"][0]["text"]
+
+
+def test_the_instructions_say_what_every_tool_is_for():
+    """有的助手先只给模型看工具的名字，说明要等它挑中了才给（Qwen Code 就是这样）。总说明里没有提到的工具，模型就不会去挑（step-5 的“三步”）。"""
+    assert all(name in mcp.INSTRUCTIONS for name in mcp.TOOLS)
+    assert len(mcp.INSTRUCTIONS.encode()) < 2000  # 太长的，有的助手会截断

@@ -225,7 +225,10 @@ def _filled(rings: list[list[tuple[float, float]]]):
 
 
 def outline(font: TrueType, line: str, height: float):
-    """一行字的形状：基线在 y = 0，墨迹从 x = 0 开始。有字体里没有的字，或者全是空格，返回 None。"""
+    """一行字的 (形状, 长度)：基线在 y = 0，墨迹从 x = 0 开始。有字体里没有的字，或者全是空格，返回 None。
+
+    首尾的空格也占地方：以空格开头的，从空格算起（盲测 D35 的反白标签两头各有一个空格）。
+    """
     from shapely import affinity
     from shapely.geometry import Polygon
 
@@ -236,7 +239,10 @@ def outline(font: TrueType, line: str, height: float):
             return None
         whole = whole.union(affinity.translate(_filled([ring for contour in font.contours(glyph) if len(ring := _polyline(contour, scale)) > 2]), x, 0))
         x += font.advance(glyph) * scale
-    return None if whole.is_empty else affinity.translate(whole, -whole.bounds[0], 0)
+    if whole.is_empty:
+        return None
+    start, end = 0.0 if line[0].isspace() else whole.bounds[0], x if line[-1].isspace() else whole.bounds[2]
+    return affinity.translate(whole, -start, 0), end - start
 
 
 def text_shape(board: Board, text: Text):
@@ -249,15 +255,15 @@ def text_shape(board: Board, text: Text):
     return board.fonts.shapes[text.index]
 
 
-def _in_frame(text: Text, ink):
+def _in_frame(text: Text, ink, length: float):
     """固定大小的文字框里的字，按对齐方式挪到位。放不下要换行的、反白又靠下对齐的（没有见过）返回 None。"""
     from shapely import affinity
 
-    (width, height), (x0, y0, x1, y1), margin = text.box, ink.bounds, text.margin if text.inverted else 0
+    (width, height), (_, y0, _, y1), margin = text.box, ink.bounds, text.margin if text.inverted else 0
     column, row = divmod(text.justification - 1, 3)
-    if x1 - x0 > width - 2 * margin + UNITS_PER_MIL or row == 2 and text.inverted:
+    if length > width - 2 * margin + UNITS_PER_MIL or row == 2 and text.inverted:
         return None
-    across = (margin, (width - x1 + x0) / 2, width - margin - x1 + x0)[column] - x0
+    across = (margin, (width - length) / 2, width - margin - length)[column]
     up = (height - margin - y1, (height - y0 - y1) / 2, 0.0)[row]  # 靠下时基线落在框的底边上
     return affinity.translate(ink, across, up)
 
@@ -267,14 +273,14 @@ def _placed(board: Board, text: Text):
     from shapely.geometry import box
 
     font = board.fonts.get(text.font, text.bold, text.italic)
-    shape = outline(font, text.text, text.height) if font else None
+    shape, length = (outline(font, text.text, text.height) if font else None) or (None, 0.0)
     if shape is not None and text.framed:
-        shape = _in_frame(text, shape)
+        shape = _in_frame(text, shape, length)
     if shape is None:
         return None
     if text.inverted:
-        x0, y0, x1, y1 = shape.bounds
-        block = box(0, 0, *text.box) if text.framed else box(x0 - text.margin, y0 - text.margin, x1 + text.margin, y1 + text.margin)
+        _, y0, _, y1 = shape.bounds
+        block = box(0, 0, *text.box) if text.framed else box(-text.margin, y0 - text.margin, length + text.margin, y1 + text.margin)
         shape = block.difference(shape)
     if text.mirrored:
         shape = affinity.scale(shape, -1, 1, origin=(0, 0))

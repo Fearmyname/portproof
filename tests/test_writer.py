@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from portproof import eprj3, readback, writer
-from portproof.artwork import pad_copper
+from portproof.artwork import Source, pad_copper
 from portproof.masks import Masks
 from portproof.ir import Arc, Board, Component, CopperOpening, Fill, Layer, MaskSetting, Net, Pad, Polygon, Region, Rule, Text, Track, Vertex, Via
 
@@ -481,6 +481,8 @@ def test_openings_set_on_copper_become_shapes_on_the_mask_layers():
     assert track["width"] == 11 and track["path"] == [520, 500, "L", 800, 480]  # 线宽 10，两边各扩 0.5
     (own,) = on("FOOTPRINT", "FILL", 5)
     assert sorted({v for v in own["path"][0] if not isinstance(v, str)}) == [-11, 4, 11, 41]
+    _, _, docs = converted(make_board(fills=fills, copper_openings=[CopperOpening("fills", 0, -200 * MIL, None)], rules=MASK_RULES))
+    assert not [r for r in records(docs, "PCB", "FILL") if r.body["layerId"] == 5]  # 缩没了的不写，也不能翻过来
 
 
 def outline_arcs(path):
@@ -593,11 +595,136 @@ def test_custom_through_pad(shapes, layers, polygon):
     assert conv.notes["各层形状不同的异形焊盘，多出来的铜皮和开窗写成了板上的填充，移动器件时不会跟着走"] == 1
 
 
-@pytest.mark.parametrize("size, cut", [((60, 60), 60 * (1 - math.sqrt(0.5))), ((80, 40), 10)])
-def test_corners_of_an_octagon(size, cut):
-    """长宽相等的是正八边形，不相等的切短边的四分之一。原厂的光圈就是这样（盲测 B2 是前一种，B4、B5、B23 是后一种）。"""
-    p = pad(0, "1", 0, 0, 600, 500, size=size, shape="octagon")
-    board, _, docs = converted(one_part([p, pad(1, "", 0, None, 600, 700, size=size, shape="octagon", layer=33)]))
+def test_custom_shape_replaces_the_basic_one():
+    """盲测 D25：基本形状比自定义的区域长，伸出去的部分原厂文件里没有。"""
+    small = tuple(Vertex(*mils(x, y)) for x, y in ((580, 480), (620, 480), (620, 520), (580, 520)))
+    flat, regions = custom(pad(0, "1", 0, 0, 600, 500, size=(120, 20), shape="round"), (1, small))
+    board, _, docs = converted(one_part([flat], regions=regions))
+    assert pad_copper(board, flat, 1, 1 / MIL).bounds == (580, 480, 620, 520)
+    assert set(eprj3.path_points(records(docs, "FOOTPRINT", "PAD")[0].body["defaultPad"]["path"])) == {(80, -20), (120, -20), (120, 20), (80, 20)}
+    # 通孔焊盘只有底面是这样：焊盘的那一面缩到和孔一样大，区域另写成填充
+    drilled, regions = custom(pad(0, "1", 0, 0, 600, 500, layer=74, size=(120, 20), shape="octagon", hole=12, hole_shape="round"), (32, small))
+    _, _, docs = converted(one_part([drilled], regions=regions))
+    body = records(docs, "FOOTPRINT", "PAD")[0].body
+    assert body["defaultPad"] == {"padType": "OVAL", "width": 120, "height": 20}
+    assert body["specialPad"] == [{"startLayer": 2, "endLayer": 2, "pad": {"padType": "ELLIPSE", "width": 12, "height": 12}}]
+    areas = {f["layerId"]: abs(writer._signed_area(eprj3.path_points(f["path"][0]))) for f in (r.body for r in records(docs, "PCB", "FILL")) if f["netName"]}
+    assert areas == {1: pytest.approx(120 * 20 - 2 * 5 * 5), 2: pytest.approx(1600)}  # 顶面的八边形、底面的区域
+
+
+def areas(docs, doc_type, layer, net=None):
+    """某一层上各个填充的面积，平方 mil。"""
+    return sorted(round(abs(writer._signed_area(eprj3.path_points(r.body["path"][0])))) for r in records(docs, doc_type, "FILL")
+                  if r.body["layerId"] == layer and (net is None or r.body["netName"] == net))
+
+
+@pytest.mark.parametrize("side, rotation", [("TOP", 0.0), ("BOTTOM", 90.0)])
+def test_surface_pad_with_a_hole_or_in_several_pieces(side, rotation):
+    """贴片焊盘只有一层：最大的一块写成多边形焊盘，里面的洞用零宽的缝连出去，其余几块写成填充。不能写成基本形状，那会把洞填上。"""
+    layer, paint = (1, (5, 7)) if side == "TOP" else (32, (6, 8))
+    ring = Region(0, layer, None, None, 0, False, 0, tuple(Vertex(*mils(x, y)) for x, y in ((570, 470), (630, 470), (630, 530), (570, 530))),
+                  (tuple(mils(x, y) for x, y in ((580, 480), (620, 480), (620, 520), (580, 520))),), pad=0)
+    loose = replace(ring, index=1, holes=(), outline=tuple(Vertex(*mils(x, y)) for x, y in ((650, 490), (670, 490), (670, 510), (650, 510))))
+    p = pad(0, "1", 0, 0, 600, 500, layer=layer, size=(60, 60), shape="round", mask=MaskSetting((4 * MIL, 4 * MIL), True, 0, True), custom=((layer, 0), (layer, 1)))
+    board, conv, docs = converted(one_part([p], regions=[ring, loose], layer=side, rotation=rotation))
+    body = records(docs, "FOOTPRINT", "PAD")[0].body
+    assert body["defaultPad"]["padType"] == "POLYGON" and abs(writer._signed_area(eprj3.path_points(body["defaultPad"]["path"]))) == pytest.approx(60 * 60 - 40 * 40)
+    assert areas(docs, "PCB", 1 if side == "TOP" else 2, "GND") == [400]
+    assert [areas(docs, "PCB", k) for k in paint] == [[pytest.approx(28 * 28, abs=15)], [400]]  # 阻焊每边大 4，拐角是圆的；锡膏一样大
+    assert pad_copper(board, p, layer, 1 / MIL).area == pytest.approx(2000 + 400) and any("不连在一起的异形焊盘" in n for n in conv.notes)
+
+
+def test_custom_through_pad_that_joins_a_plane():
+    """接着内电层就不能写成多边形焊盘。基本形状伸出自定义形状的，每一层都要缩回去，中间层也不例外。"""
+    small = lambda half: tuple(Vertex(*mils(x, y)) for x, y in ((600 - half, 500 - half), (600 + half, 500 - half), (600 + half, 500 + half), (600 - half, 500 + half)))
+    stack = [Layer(1, "Top", False, 1), Layer(2, "Mid1", False, 1), Layer(3, "Mid2", False, 1), Layer(32, "Bottom", False, 1)]
+    p, regions = custom(pad(0, "1", 0, 0, 600, 500, layer=74, size=(120, 20), shape="round", hole=12, hole_shape="round"), (1, small(20)), (2, small(22)), (32, small(24)))
+    board, _, docs = converted(one_part([p], regions=regions, layers=stack))
+    body = records(docs, "FOOTPRINT", "PAD")[0].body
+    assert body["defaultPad"] == {"padType": "ELLIPSE", "width": 12, "height": 12} and body["specialPad"] == []  # 各层都和孔一样大，会被钻掉
+    oval = 120 * 20 - (4 - math.pi) * 10 * 10
+    assert [areas(docs, "PCB", k, "GND") for k in (1, 15, 16, 2)] == [[1600], [44 * 44], [pytest.approx(oval, abs=10)], [48 * 48]]  # 第三层没有自定义形状，补上基本形状
+    assert eprj3.check(docs) == [] and readback.compare(board, docs).ok
+
+
+def test_drawn_and_buried_pads_keep_their_custom_shape():
+    layers = [Layer(1, "Top", False, 1), Layer(2, "Mid", False, 1), Layer(32, "Bottom", False, 1)]
+    drawn, first = custom(pad(0, "1", 0, None, 600, 500, layer=35, size=(20, 20), shape="round"), (35, l_shape(600, 500)))
+    buried, second = custom(pad(1, "2", 0, 1, 600, 800, layer=2, size=(20, 20), shape="round"), (2, l_shape(600, 800)))
+    buried = replace(buried, custom=((2, 1),))
+    board, _, docs = converted(one_part([drawn, buried], regions=first + [replace(second[0], index=1)], layers=layers))
+    whole = round(150 * 50 + 80 * 50)
+    assert areas(docs, "FOOTPRINT", 7) == [whole] == areas(docs, "PCB", 15, "VCC")
+    assert Source(board).artwork(35).area / 0.0254**2 == pytest.approx(whole) == Source(board).artwork(2).area / 0.0254**2
+
+
+def test_guesses_are_owned_up_to():
+    """没有原厂文件作证时，靠猜的地方要让结论停在“需要人工确认”。"""
+    lost = Via(0, 1, 700 * MIL, 500 * MIL, 24 * MIL, 12 * MIL, 1, 7)  # 第 7 层不在叠层里
+    bare = Via(1, 1, 800 * MIL, 500 * MIL, 30 * MIL, 12 * MIL, 1, 32, mask=MaskSetting((4 * MIL, 4 * MIL), True), stack=(0, *[30 * MIL] * 31))
+    octagon = pad(0, "1", 0, 0, 600, 500, size=(60, 60), shape="octagon")
+    for version, unsure in (("Release 17.1", False), ("Release 20.0", True), ("Release 23.6", False)):
+        _, conv, docs = converted(one_part([octagon], vias=[lost, bare], format_version=version))
+        assert any("八边形焊盘" in n for n in conv.notes) == unsure
+    assert conv.notes.effect("起止层不在叠层里的过孔写成了通孔") == "lost" and conv.notes.effect("过孔在顶面或底面上的直径比孔还小，按那一面没有焊环处理") == "assumed"
+    written = records(docs, "PCB", "VIA")[1].body
+    assert (written["viaDiameter"], written["topSolderExpansion"], written["bottomSolderExpansion"]) == (12, -2, 13)  # 开窗照原来的大小：顶面 8，底面 38
+    assert (len(areas(docs, "PCB", 1, "VCC")), len(areas(docs, "PCB", 2, "VCC"))) == (0, 1)  # 底面的焊环写成填充
+
+
+def test_octagon_without_copper_on_one_side():
+    """底面尺寸是 0 的八边形焊盘，开窗又比焊盘大：算倒角时不能除以 0。"""
+    p = pad(0, "1", 0, 0, 600, 500, layer=74, size=(60, 60), shape="octagon", hole=30, hole_shape="round", size_mid=mils(60, 60), shape_mid="round", size_bottom=(0, 0), shape_bottom="octagon",
+            stack_mode=1, mask=MaskSetting((4 * MIL, 4 * MIL), True))
+    board, conv, docs = converted(one_part([p]))
+    assert {(w.layer, w.width // MIL, w.radius // MIL) for w in Masks(board).windows()} == {(37, 68, 17), (38, 8, 2)}
+    assert areas(docs, "PCB", 1, "GND") == [60 * 60 - 2 * 15 * 15] and areas(docs, "PCB", 2) == [] and not any("没有面积" in n for n in conv.notes)
+
+
+def test_blind_and_buried_vias_name_the_layers_they_pass():
+    """起止层写在规则里，过孔用名字引用。客户端照此按每一对层各出一个钻孔文件，用盲测 D38 核对过。"""
+    layers = [Layer(1, "Top", False, 1), Layer(4, "In1", False, 1), Layer(39, "GND", True, 1), Layer(3, "In3", False, 1), Layer(32, "Bottom", False, 1)]
+    spans = [(), (1, 4), (4, 39, 3), (1, 4)]
+    vias = [Via(k, 1, (600 + 50 * k) * MIL, 500 * MIL, 10 * MIL, 4 * MIL, 1, 32, component=0 if k == 3 else None, layers=s) for k, s in enumerate(spans)]
+    board, conv, docs = converted(one_part([], layers=layers, vias=vias))
+    assert not records(docs, "FOOTPRINT", "VIA")  # 封装里没有内层，属于器件的也写在板上
+    assert [(r.body["viaType"], r.body["ruleName"], r.body["unusedInnerLayers"]) for r in records(docs, "PCB", "VIA")] == [
+        ("NORMAL", "", [16]), ("BLIND", "L1-L2", []), ("BLIND", "L2-L4", [16]), ("BLIND", "L1-L2", [])]
+    (rule,) = [r for r in records(docs, "PCB", "RULE") if json.loads(r.id)[1] == "BLIND"]
+    assert [(c["name"], c["staLayerId"], c["endLayerId"]) for c in rule.body["ruleContext"]["blinds"]["content"]] == [("L1-L2", 1, 15), ("L2-L4", 15, 17)]
+    assert not any("写成了通孔" in n for n in conv.notes) and readback.compare(board, docs).ok
+    assert conv.notes.effect("盲孔、埋孔经过的内电层，照通孔的规则避让或连接（没有原厂样本核对过）") == "assumed"
+    _, _, docs = converted()
+    assert not [r for r in records(docs, "PCB", "RULE") if json.loads(r.id)[1] == "BLIND"]
+
+
+def test_designator_whose_text_was_emptied_is_hidden():
+    """盲测 D14：位号文字是空的，Altium 不画；照器件上记的位号写出来，板上就多了字。"""
+    texts = [text(0, "", 480, 540, comp=0, designator=True), text(1, "R2", 780, 540, comp=1, designator=True)]
+    _, _, docs = converted(make_board(texts=texts))
+    shown = {r.body["value"]: r.body["valueVisible"] for r in records(docs, "PCB", "ATTR") if r.body["key"] == "Designator"}
+    assert shown["R1"] is False and shown["R2"] is True
+
+
+def test_tented_drawing_on_the_mask_layer_is_not_written():
+    pads = [pad(k, str(k), 0, None, 520, 500 + 60 * k, layer=37, mask=MaskSetting((0, 0), False, tented=(tent, False))) for k, tent in enumerate((True, False))]
+    _, conv, docs = converted(one_part(pads))
+    assert len(records(docs, "FOOTPRINT", "FILL")) == 1 and any("设了盖油" in n for n in conv.notes)
+
+
+def test_rectangular_hole_is_written_as_a_slot():
+    """写成 RECT，客户端只钻中间一个圆孔，引脚就插不进去了（盲测 D22）。正方形的照写，它和 Altium 都钻一个圆孔。"""
+    long = pad(0, "1", 0, 0, 600, 500, layer=74, size=(80, 80), shape="round", hole=20, hole_shape="square", slot_length=50 * MIL, slot_rotation=90.0)
+    _, conv, docs = converted(one_part([long, replace(long, index=1, name="2", y=700 * MIL, slot_length=0, slot_rotation=0.0)]))
+    assert [r.body["hole"] for r in records(docs, "FOOTPRINT", "PAD")] == [{"holeType": "SLOT", "width": 50, "height": 20}, {"holeType": "RECT", "width": 20, "height": 20}]
+    assert records(docs, "FOOTPRINT", "PAD")[0].body["relativeAngle"] == 90 and sum(n.startswith("长方孔写成了槽孔") for n in conv.notes) == 1
+
+
+@pytest.mark.parametrize("size, regular, cut", [((60, 60), False, 15), ((60, 60), True, 60 * (1 - math.sqrt(0.5))), ((80, 40), True, 10)])
+def test_corners_of_an_octagon(size, regular, cut):
+    """切短边的四分之一；旧版 Altium 把长宽相等的画成正八边形。原厂的光圈就是这样（盲测 D22 是第一种，B2、D14 是第二种，B4、B5、B23 是第三种）。"""
+    p = pad(0, "1", 0, 0, 600, 500, size=size, shape="octagon", regular_octagon=regular)
+    board, _, docs = converted(one_part([p, pad(1, "", 0, None, 600, 700, size=size, shape="octagon", regular_octagon=regular, layer=33)]))
     corners = lambda points: sorted({(round(x, 2), round(y, 2)) for x, y in points})
     w, h = size[0] / 2, size[1] / 2
     wanted = corners([(sx * x + 100, sy * y) for x, y in ((w - cut, h), (w, h - cut)) for sx in (1, -1) for sy in (1, -1)])  # 器件在 (500, 500)

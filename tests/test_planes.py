@@ -3,6 +3,7 @@
 import math
 import sys
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 
@@ -71,6 +72,12 @@ def test_holes_follow_net_and_rules():
     assert found[(300, 600)].relief == Relief(20 * MIL, 10 * MIL, 10 * MIL, 4) and found[(300, 600)].outer == 100 * MIL
     slot = found[(300, 800)]
     assert (slot.connect, slot.slot, slot.angle, slot.outer) == ("clear", 50 * MIL, 90.0, 50 * MIL)
+
+
+def test_a_blind_via_that_stops_above_leaves_the_plane_alone():
+    through, stopped, buried = via(0, SIG, 300, 300), replace(via(1, SIG, 500, 300), layers=(1, 2)), replace(via(2, GND, 700, 300), layers=(39, 32))
+    layers = [Layer(1, "Top", False, 1), Layer(2, "Mid", False, 1), Layer(39, "PWR", True, 1), Layer(32, "Bottom", False, 1)]
+    assert [(h.index, h.connect) for h in plane_holes(board(layers=layers, vias=[through, stopped, buried]), 39)] == [(0, "clear"), (2, "direct")]
 
 
 def test_rings_of_connected_pads():

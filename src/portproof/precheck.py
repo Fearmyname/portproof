@@ -61,6 +61,7 @@ class Sources:
     files: int = 0  # 读到的文件总数
     from_easyeda: bool = False  # 文件头写明是嘉立创EDA 导出的：那是转换以后的结果，不能当原厂文件用
     software: str = ""  # 文件头写明的输出软件和版本，例如 Altium Designer 24.4.1
+    mirrored: bool = False  # 整套 Gerber 是左右镜像输出的，由 align() 认出来。钻孔文件不镜像
     warnings: list[str] = field(default_factory=list)
 
 
@@ -175,12 +176,20 @@ def load_sources(path: str | Path, stem: str = "") -> Sources:
     return sources
 
 
+_DRILL_PAIR = re.compile(r"_(Top|Inner\d+)_to_(Inner\d+|Bottom)(?=\.|$)", re.IGNORECASE)  # 嘉立创EDA 盲埋孔的钻孔文件名
+_ALTIUM_PAIR = re.compile(r"\.TX\d+$", re.IGNORECASE)  # Altium 的
+
+
 def _without_duplicates(drills: list[DrillFile], warnings: list[str]) -> list[DrillFile]:
-    """去掉内容完全包含在另一个文件里的钻孔文件。嘉立创EDA 除了总的 PTH 文件，还单独导出一份只有过孔的，孔是重复的。"""
+    """去掉内容完全包含在另一个文件里的钻孔文件。嘉立创EDA 除了总的 PTH 文件，还单独导出一份只有过孔的，孔是重复的。
+
+    盲孔、埋孔一层叠一层地打时，不同层的钻孔文件里坐标可以完全相同，那不是重复。
+    """
+    pair = lambda name: (found := _DRILL_PAIR.search(name) or _ALTIUM_PAIR.search(name)) and found[0].lower()
     keep = []
     for k, drill in enumerate(drills):
         hits = {(h.x, h.y, h.diameter, h.end) for h in drill.hits}
-        others = [(j, o, {(h.x, h.y, h.diameter, h.end) for h in o.hits}) for j, o in enumerate(drills) if j != k]
+        others = [(j, o, {(h.x, h.y, h.diameter, h.end) for h in o.hits}) for j, o in enumerate(drills) if j != k and pair(o.name) == pair(drill.name)]
         inside = [o for j, o, theirs in others if hits < theirs or hits == theirs and j < k]  # 板上只有过孔时两份完全相同，留前一份
         if hits and inside:
             warnings.append(f"{drill.name}：{len(drill.hits)} 个孔都已包含在 {inside[0].name} 里，忽略这个文件")
@@ -281,6 +290,7 @@ class PrecheckReport:
     warnings: list[str] = field(default_factory=list)
     artwork: object = None  # 原厂各层的图形，见 reference.FabArtwork
     close: bool = False  # 是同一块板子，但有对不上的地方，见 _nearly_same()
+    mirrored: bool = False  # 见 Sources.mirrored
 
     @property
     def verdict(self) -> str:
@@ -350,7 +360,8 @@ class _Item:
     label: str
     diameter: int = 0
     plated: bool | None = None
-    slot_length: int = 0  # 槽孔全长；圆孔为 0
+    slot_length: int = 0  # 槽孔、长方孔的全长；圆孔为 0。长方孔也是用铣刀走一条槽
+    layers: tuple[int, ...] = ()  # 盲孔、埋孔经过的铜层，见 ir.Via.layers
 
 
 def _pad_label(board: Board, pad) -> str:
@@ -359,9 +370,9 @@ def _pad_label(board: Board, pad) -> str:
 
 
 def _holes(board: Board) -> list[_Item]:
-    items = [_Item(v.x, v.y, f"过孔 #{v.index + 1}", v.hole, True) for v in board.vias if v.hole > 0]
+    items = [_Item(v.x, v.y, f"过孔 #{v.index + 1}", v.hole, True, layers=v.layers) for v in board.vias if v.hole > 0]
     items += [
-        _Item(p.x, p.y, _pad_label(board, p), p.hole, p.plated, p.slot_length if p.hole_shape == "slot" else 0)
+        _Item(p.x, p.y, _pad_label(board, p), p.hole, p.plated, p.slot_length if p.slot else 0)
         for p in board.pads
         if p.hole > 0
     ]
@@ -371,26 +382,56 @@ def _holes(board: Board) -> list[_Item]:
 def _flash_targets(board: Board, side: int) -> list[tuple[int, int]]:
     """这一面上焊盘和过孔的中心，用来求坐标的平移量。"""
     return [p.centre(side) for p in board.pads if p.layer in (side, MULTI_LAYER)] + [
-        (v.x, v.y) for v in board.vias
-        if (side == TOP_LAYER and v.layer_start == TOP_LAYER) or (side == BOTTOM_LAYER and v.layer_end == BOTTOM_LAYER)
+        (v.x, v.y) for v in board.vias if v.passes(side)
     ]
 
 
 def merge_repeated(points: list[tuple]) -> tuple[list[int], int]:
     """同一位置、同样大小的孔只留一个：板上有两个焊盘叠在一起时，Altium 只钻一次。返回 (留下的序号, 去掉几个)。
 
-    points：[(x, y, 直径, 槽长, 是否金属化)]。
+    points：[(x, y, 直径, 槽长, 种类)]，种类不同的不算重复：是否金属化、钻的是哪几层。
     """
     seen, keep = {}, []
-    for k, (x, y, diameter, length, plated) in enumerate(points):
+    for k, (x, y, diameter, length, kind) in enumerate(points):
         cell = round(x / POSITION_TOLERANCE), round(y / POSITION_TOLERANCE)
         near = [j for i in (-1, 0, 1) for n in (-1, 0, 1) for j in seen.get((cell[0] + i, cell[1] + n), ())]
         if any(math.dist(points[j][:2], (x, y)) <= POSITION_TOLERANCE / 10 and abs(points[j][2] - diameter) <= DIAMETER_TOLERANCE
-               and abs(points[j][3] - length) <= DIAMETER_TOLERANCE and points[j][4] == plated for j in near):
+               and abs(points[j][3] - length) <= DIAMETER_TOLERANCE and points[j][4] == kind for j in near):
             continue
         seen.setdefault(cell, []).append(k)
         keep.append(k)
     return keep, len(points) - len(keep)
+
+
+def drill_layers(board: Board, sources: Sources, offset: tuple[int, int]) -> list[tuple[int, ...]]:
+    """每个钻孔文件钻的是哪几层，与 sources.drills 一一对应；通孔的为空，见 ir.Via.layers。
+
+    盲孔、埋孔每一对层单独一个钻孔文件。嘉立创EDA 导出的，文件名里写着起止层（Drill_PTH_Top_to_Inner1.DRL）；
+    别家的看里面的孔与哪一种过孔对上得最多，一样多时取个数最接近的。一层叠一层打的孔，几个文件里的坐标可以完全相同，
+    所以每一对层只认领一个文件。
+    """
+    out: list = [()] * len(sources.drills)
+    if not any(v.layers for v in board.vias):
+        return out
+    ids, holes = [l.id for l in board.layers], defaultdict(list)
+    for item in _holes(board):
+        holes[item.layers].append((item.x, item.y))
+    place = lambda name: {"top": 0, "bottom": len(ids) - 1}[name] if name in ("top", "bottom") else int(name.removeprefix("inner"))
+    fits = []
+    for n, drill in enumerate(sources.drills):
+        if named := _DRILL_PAIR.search(drill.name):
+            first, last = sorted(place(name.lower()) for name in named.groups())
+            out[n] = () if last - first >= len(ids) - 1 else tuple(ids[first:last + 1])
+        elif not sources.from_easyeda:
+            points = [h.center for h in drill.hits]
+            fits += [(-len(_pair(at, points, offset, POSITION_TOLERANCE)), abs(len(at) - len(points)), n, layers) for layers, at in holes.items()]
+    settled, taken = set(), set()
+    for _, _, n, layers in sorted(fits):
+        if n not in settled and layers not in taken:
+            out[n] = layers
+            settled.add(n)
+            taken |= {layers} if layers else set()  # 通孔可以分成金属化、非金属化几个文件
+    return out
 
 
 def _drill_offset(board: Board, sources: Sources, hint: tuple[int, int] | None) -> tuple[int, int] | None:
@@ -403,20 +444,28 @@ def _check_drills(board: Board, sources: Sources, hint: tuple[int, int] | None) 
     if not sources.drills:
         return Check("drills", "钻孔", "skip", "没有钻孔文件"), None
     expected = _holes(board)
-    hits = [h for d in sources.drills for h in d.hits]
-    if not expected and not hits:
+    count = sum(len(d.hits) for d in sources.drills)
+    if not expected and not count:
         return Check("drills", "钻孔", "pass", "PcbDoc 和钻孔文件都没有孔"), None
     offset = _drill_offset(board, sources, hint)
     if offset is None:
-        return Check("drills", "钻孔", "fail", f"PcbDoc 有 {len(expected)} 个孔，钻孔文件有 {len(hits)} 个"), None
-    kept, repeated = merge_repeated([(e.x, e.y, e.diameter, e.slot_length, e.plated) for e in expected])
+        return Check("drills", "钻孔", "fail", f"PcbDoc 有 {len(expected)} 个孔，钻孔文件有 {count} 个"), None
+    given = drill_layers(board, sources, offset)
+    unseen = sum(1 for e in expected if e.layers and e.layers not in given)
+    expected = [e for e in expected if not e.layers or e.layers in given]
+    kept, repeated = merge_repeated([(e.x, e.y, e.diameter, e.slot_length, (e.plated, e.layers)) for e in expected])
     expected = [expected[k] for k in kept]
-    hits = [hits[k] for k in merge_repeated([(*h.center, h.diameter, _hit_slot_length(h), h.plated) for h in hits])[0]]
-    group = ([(e.x, e.y) for e in expected], [h.center for h in hits])
+    found = [(h, layers) for d, layers in zip(sources.drills, given) for h in d.hits]
+    found = [found[k] for k in merge_repeated([(*h.center, h.diameter, _hit_slot_length(h), (h.plated, layers)) for h, layers in found])[0]]
+    hits = [h for h, _ in found]
     # 坐标、直径写的位数少时，按最后一位的一半放宽
     position = max(POSITION_TOLERANCE, *(round(0.6 * d.step) for d in sources.drills))
     diameter = max(DIAMETER_TOLERANCE, *(round(0.6 * d.tool_step) for d in sources.drills))
-    pairs = _pair(*group, offset, position, prefer=lambda i, j: abs(expected[i].diameter - hits[j].diameter) <= diameter)
+    pairs = []
+    for layers in sorted({e.layers for e in expected}):  # 盲孔、埋孔只与同样几层的配
+        a, b = [i for i, e in enumerate(expected) if e.layers == layers], [j for j, (_, k) in enumerate(found) if k == layers]
+        pairs += [(a[i], b[j]) for i, j in _pair([(expected[i].x, expected[i].y) for i in a], [hits[j].center for j in b], offset, position,
+                                                 prefer=lambda i, j: abs(expected[a[i]].diameter - hits[b[j]].diameter) <= diameter)]
     dx, dy = offset
     paired_e = {i for i, _ in pairs}
     paired_h = {j for _, j in pairs}
@@ -455,8 +504,10 @@ def _check_drills(board: Board, sources: Sources, hint: tuple[int, int] | None) 
         "slot_mismatch": len(slot_bad),
         "max_position_error_mm": round(mm(error), 5),
         "slots": sum(1 for h in hits if h.is_slot),
+        "not_compared": unseen,
     }
     twice = f"；PcbDoc 里另有 {repeated} 个孔与别的孔完全重合，只钻一次" if repeated else ""
+    twice += f"；另有 {unseen} 个盲孔、埋孔，原厂文件里没有它们的钻孔文件，没有比" if unseen else ""
     if not (missing or extra or diameter_bad or plating_bad or slot_bad):
         slots = details["slots"]
         same = f"孔径、PTH/NPTH 和 {slots} 个槽孔的槽长都一致" if slots else "孔径和 PTH/NPTH 都一致"
@@ -494,7 +545,7 @@ def _slot_text(length: int) -> str:
     return f"长 {mm(length):.3f} mm 的槽孔" if length else "圆孔"
 
 
-def _check_artwork(art, source, offset: tuple[int, int], key: str, title: str, kinds: tuple[str, ...], expected: list[int]) -> Check:
+def _check_artwork(art, source, offset: tuple[int, int], key: str, title: str, kinds: tuple[str, ...], expected: list[int], mirrored: bool = False) -> Check:
     """逐层相减的结果。expected：板子上有图形的层，原厂文件里没有的要说明。"""
     layers = [layer for layer in art.layers.values() if layer.info.kind in kinds]
     absent = [layer.title for layer in expected if layer.altium not in art.layers and not source.artwork(layer.altium).is_empty]
@@ -504,13 +555,15 @@ def _check_artwork(art, source, offset: tuple[int, int], key: str, title: str, k
         return Check(key, title, "skip", f"没有{title}的 Gerber")
     found = sorted(art.differences(*kinds), key=lambda t: -t[1].area)
     rings, tolerance = sum(layer.rings for layer in layers), (layers[0].info.tolerance + art.slack) * 1000
-    trifles, chords = (sum(len(getattr(layer, k)) for layer in layers) for k in ("trifles", "chords"))
-    details = {"layers": len(layers), "differences": len(found), "area_mm2": round(sum(d.area for _, d in found), 4), "trifles": trifles, "chords": chords, "rings": rings, "absent": absent}
+    trifles, chords, drilled = (sum(len(getattr(layer, k)) for layer in layers) for k in ("trifles", "chords", "drilled"))
+    details = {"layers": len(layers), "differences": len(found), "area_mm2": round(sum(d.area for _, d in found), 4), "trifles": trifles, "chords": chords, "drilled": drilled, "rings": rings, "absent": absent}
     notes = []
     if chords:
         notes.append(f"原厂文件把圆弧画成了折线，有 {chords} 处因此超出容差，不算")
     if trifles:
         notes.append(f"另有 {trifles} 处每处不到 0.001 mm²，小到不影响制造，不算")
+    if drilled:
+        notes.append(f"有 {drilled} 处整个在孔里，会被钻掉，不算")
     if rings:
         notes.append(f"中间层上 {rings} 个没有连接的焊环，原厂文件没有输出，不影响连接")
     if art.overlays:
@@ -527,7 +580,7 @@ def _check_artwork(art, source, offset: tuple[int, int], key: str, title: str, k
     for layer, d in found[:MAX_EXAMPLES]:
         at, near = d.shape.representative_point(), source.locate(layer.info.altium, d.shape, 2)
         where = f"，在{'、'.join(p.label for p in near)}" if near else ""
-        examples.append(f"{layer.info.title} ({at.x - dx:.3f}, {at.y - dy:.3f})：{'原厂文件多出' if d.side == 'missing' else '原厂文件少了'} {d.area:.4f} mm²{where}")
+        examples.append(f"{layer.info.title} ({dx - at.x if mirrored else at.x - dx:.3f}, {at.y - dy:.3f})：{'原厂文件多出' if d.side == 'missing' else '原厂文件少了'} {d.area:.4f} mm²{where}")
     return Check(key, title, "fail", f"{len(layers)} 层与 PcbDoc 的读取结果相减，超出 {tolerance:.0f} µm 的有 {len(found)} 处，共 {details['area_mm2']:.3f} mm²{tail}", details, examples)
 
 
@@ -558,7 +611,7 @@ def _check_outline(board: Board, sources: Sources, offset) -> Check:
     size = f"{mm(width):.2f} × {mm(height):.2f} mm"
     tried = []
     for layer in sources.outlines:
-        gx0, gy0, gx1, gy1 = layer.bbox
+        gx0, gy0, gx1, gy1 = layer.bbox if not sources.mirrored else (-layer.bbox[2], layer.bbox[1], -layer.bbox[0], layer.bbox[3])
         size_error = max(abs((gx1 - gx0) - width), abs((gy1 - gy0) - height))
         position_error = 0 if offset is None else max(abs(box[0] - offset[0] - gx0), abs(box[1] - offset[1] - gy0))
         details = {"file": layer.name, "pcbdoc_mm": [round(mm(width), 3), round(mm(height), 3)],
@@ -580,11 +633,23 @@ def same_offset(a: tuple[int, int] | None, b: tuple[int, int] | None) -> bool:
 
 
 def align(board: Board, sources: Sources) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
-    """制造文件坐标加上多少就是 PcbDoc 的坐标：(Gerber 的平移量, 钻孔文件的平移量)。"""
-    # 同一套 Gerber 共用一个原点：顶层、底层的焊盘一起求平移量，板框也沿用它
-    groups = [(_flash_targets(board, side), [(f.x, f.y) for f in layer.flashes]) for side, layer in ((TOP_LAYER, sources.top), (BOTTOM_LAYER, sources.bottom)) if layer]
-    gerber = _best_offset(groups, [c for group in groups for c in _candidates(*group)])
-    return gerber, _drill_offset(board, sources, gerber) if sources.drills else None
+    """制造文件坐标加上多少就是 PcbDoc 的坐标：(Gerber 的平移量, 钻孔文件的平移量)。
+
+    整套 Gerber 左右镜像输出的（盲测 D12），记在 sources.mirrored 里，平移量是翻回来以后的。只有底层几张镜像的还不认得。
+    """
+    def attempt(sign: int):
+        # 同一套 Gerber 共用一个原点：顶层、底层的焊盘一起求平移量，板框也沿用它
+        groups = [(_flash_targets(board, side), [(sign * f.x, f.y) for f in layer.flashes]) for side, layer in ((TOP_LAYER, sources.top), (BOTTOM_LAYER, sources.bottom)) if layer]
+        offset = _best_offset(groups, [c for group in groups for c in _candidates(*group)])
+        matched = sum(len(_pair(*group, offset, POSITION_TOLERANCE)) for group in groups) if offset is not None else 0
+        return offset, matched, sum(min(len(a), len(b)) for a, b in groups)
+
+    gerber, matched, possible = attempt(1)
+    if 2 * matched < possible and not sources.from_easyeda:  # 转换以后的结果是反的就是反的，不能替它翻回来
+        flipped, more, _ = attempt(-1)
+        if more > 2 * matched and 2 * more > possible:
+            gerber, sources.mirrored = flipped, True
+    return gerber, _drill_offset(board, sources, None if sources.mirrored else gerber) if sources.drills else None
 
 
 def precheck(board: Board, sources: Sources | None, source=None) -> PrecheckReport:
@@ -596,7 +661,7 @@ def precheck(board: Board, sources: Sources | None, source=None) -> PrecheckRepo
     from .reference import read_fab
 
     gerber_offset = align(board, sources)[0]
-    drills, drill_offset = _check_drills(board, sources, gerber_offset)
+    drills, drill_offset = _check_drills(board, sources, None if sources.mirrored else gerber_offset)
     outline = _check_outline(board, sources, gerber_offset if gerber_offset is not None else drill_offset)
     warnings, art, parts = list(sources.warnings), None, []
     if gerber_offset is None:
@@ -606,10 +671,12 @@ def precheck(board: Board, sources: Sources | None, source=None) -> PrecheckRepo
         art = read_fab(board, sources, gerber_offset, source)
         infos = layer_list(board)
         for key, title, kinds in (("copper", "铜层", ("copper", "plane")), ("openings", "开窗", ("solder", "paste")), ("silk", "丝印", ("silk",))):
-            parts.append(_check_artwork(art, source, gerber_offset, key, title, kinds, [i for i in infos if i.kind in kinds]))
-        if drills.status == "pass" and parts[0].status == "pass" and not same_offset(drill_offset, gerber_offset):
+            parts.append(_check_artwork(art, source, gerber_offset, key, title, kinds, [i for i in infos if i.kind in kinds], sources.mirrored))
+        if sources.mirrored:
+            warnings.append("整套 Gerber 是左右镜像输出的（Altium 的 Mirror 选项），已经翻回来再比")
+        elif drills.status == "pass" and parts[0].status == "pass" and not same_offset(drill_offset, gerber_offset):
             warnings.append("钻孔文件与 Gerber 的坐标原点不同，各自按自己的平移量比对")
-    report = PrecheckReport(board.path, sources.label, drill_offset, gerber_offset, [drills, *parts, outline], warnings, art)
+    report = PrecheckReport(board.path, sources.label, drill_offset, gerber_offset, [drills, *parts, outline], warnings, art, mirrored=sources.mirrored)
     report.close = _nearly_same(drills, art, outline, len(board.layers))
     return report
 

@@ -2,6 +2,7 @@
 
 import math
 import random
+import re
 from dataclasses import replace
 
 import pytest
@@ -17,6 +18,7 @@ from portproof.connectivity import connect
 from portproof.ir import Arc, Component, Layer, MaskSetting, Net, Vertex, Via, from_mm, mm
 from portproof.precheck import load_sources, precheck
 from portproof.reference import read_fab
+from portproof.render import render_precheck
 
 STACK = [Layer(1, "Top", False, 1), Layer(2, "Mid1", False, 1), Layer(3, "Mid2", False, 1), Layer(32, "Bottom", False, 1)]
 FILES = {1: ("top.gbr", "Copper,L1,Top,Signal"), 2: ("mid1.gbr", "Copper,L2,Inr,Signal"), 3: ("mid2.gbr", "Copper,L3,Inr,Signal"), 32: ("bottom.gbr", "Copper,L4,Bot,Signal"),
@@ -117,6 +119,55 @@ def test_rings_left_out_on_middle_layers(tmp_path):
     crossing = replace(b, tracks=[*b.tracks, track(20, 0, 3, (600, 700), (600, 900), 10)])  # GND 走线从 NC 过孔上穿过
     art, report = fab(write_fab(tmp_path / "short", crossing, drop), crossing)
     assert art.layers[3].rings == 2 and report.verdict != "pass"
+
+
+def test_ring_left_out_of_a_pad_without_a_hole(tmp_path):
+    """画在各层上、没有孔的定位点，中间层上没有连接的那一份同样可以不输出（盲测 D31）。"""
+    b = board(pads=[pad(0, "1", 0, 0, 300, 500, size=(60, 40)), pad(1, "FID", None, None, 1000, 700, layer=74, size=(40, 40), shape="round")])
+    drop = lambda layer, shape: shape.difference(Point(*(mm(v) for v in mils(1000, 700))).buffer(1)) if layer in (2, 3) else shape
+    art, report = fab(write_fab(tmp_path / "fab", b, drop), b)
+    assert [art.layers[k].rings for k in (2, 3)] == [1, 1] and report.verdict == "pass"
+
+
+def test_ring_of_a_pad_that_falls_apart_when_shrunk(tmp_path):
+    """异形的定位焊盘，两块之间只连着一根细脖子：往里收一点就断成两块，不能因此出错。"""
+    from portproof.ir import Region
+
+    bell = tuple(Vertex(*mils(1000 + x, 700 + y)) for x, y in ((-40, -20), (-10, -20), (-10, -1), (10, -1), (10, -20), (40, -20), (40, 20), (10, 20), (10, 1), (-10, 1), (-10, 20), (-40, 20)))
+    flat = pad(0, "FID", None, None, 1000, 700, layer=74, size=(2, 2), shape="round", custom=((2, 0),))
+    b = board(pads=[pad(0, "1", 0, 0, 300, 500, size=(60, 40)), replace(flat, index=1)], regions=[Region(0, 2, None, None, None, False, 0, bell, pad=1)])
+    drop = lambda layer, shape: shape.difference(Point(*(mm(v) for v in mils(1000, 700))).buffer(2)) if layer == 2 else shape
+    art, _ = fab(write_fab(tmp_path / "fab", b, drop), b)
+    assert art.layers[2].rings == 1
+
+
+def test_copper_that_will_be_drilled_away_does_not_count(tmp_path):
+    """去掉焊环的过孔，有的 Altium 在孔的正中画一个和孔一样大的圆点（盲测 D39 有 1785 处）。比孔大的照样要报。"""
+    b = board()
+    b = replace(b, vias=[replace(v, hidden=frozenset({2, 3})) for v in b.vias])
+    dots = lambda size: lambda layer, shape: shape.union(unary_union([Point(mm(v.x), mm(v.y)).buffer(mm(size) / 2) for v in b.vias])) if layer == 3 else shape
+    art, report = fab(write_fab(tmp_path / "fab", b, dots(12 * MIL)), b)
+    copper = next(c for c in report.checks if c.key == "copper")
+    assert report.verdict == "pass" and copper.details["drilled"] == 3 and "3 处整个在孔里，会被钻掉，不算" in copper.summary
+    assert art.patched(3, Source(b)).area == pytest.approx(Source(b).artwork(3).area, abs=1e-6)  # 当参照用时，换成读取结果
+    _, report = fab(write_fab(tmp_path / "big", b, dots(18 * MIL)), b)
+    assert report.verdict != "pass" and next(c for c in report.checks if c.key == "copper").details["drilled"] == 0
+
+
+def test_a_set_plotted_as_a_mirror_image_is_turned_back(tmp_path):
+    """盲测 D12：整套 Gerber 左右镜像输出，钻孔文件没有镜像。转换以后的结果要是反的，不能替它翻回来。"""
+    b = board()
+    folder = write_fab(tmp_path / "fab", b)
+    for name, _ in FILES.values():
+        text = re.sub(r"(?m)^X(-?\d+)", lambda m: f"X{-int(m[1])}", (folder / name).read_text())
+        (folder / name).write_text(text)
+    sources = load_sources(folder)
+    report = precheck(b, sources)
+    assert report.verdict == "pass" and report.mirrored and any("镜像" in w for w in report.warnings)
+    assert "左右翻过来（x 取反）再加上" in render_precheck(report, folder, None)
+    ours = load_sources(folder)
+    ours.from_easyeda = True
+    assert precheck(b, ours).verdict == "fail" and not ours.mirrored
 
 
 def test_a_few_changes_after_plotting_leave_the_files_usable(tmp_path):

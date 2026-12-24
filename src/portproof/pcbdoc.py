@@ -50,6 +50,7 @@ from .ir import (
     is_copper,
     is_plane,
     layer_from_v7,
+    release,
 )
 
 __all__ = [
@@ -434,7 +435,7 @@ def _pad_mask(s: bytes) -> MaskSetting | None:
         return None
     paste, top = struct.unpack_from("<2i", s, 86)
     bottom = struct.unpack_from("<i", s, 121)[0] if len(s) >= 125 and s[120] else top
-    return MaskSetting((top, bottom), s[102] == _MANUAL, paste, s[101] == _MANUAL, _tented(s))
+    return MaskSetting((top, bottom), s[102] == _MANUAL, paste, s[101] == _MANUAL, _tented(s), len(s) > 125 and s[125] == 1)
 
 
 def _via_mask(s: bytes) -> MaskSetting | None:
@@ -442,7 +443,20 @@ def _via_mask(s: bytes) -> MaskSetting | None:
         return None
     top = struct.unpack_from("<i", s, 54)[0]
     bottom = struct.unpack_from("<i", s, 242)[0] if len(s) >= 246 and s[241] else top
-    return MaskSetting((top, bottom), s[66] == _MANUAL, tented=_tented(s))
+    return MaskSetting((top, bottom), s[66] == _MANUAL, tented=_tented(s), from_hole=_from_hole_edge(s))
+
+
+def _from_hole_edge(s: bytes) -> bool:
+    """过孔的阻焊扩展是不是从孔边算起。
+
+    第 246 字节起是一段各层的直径：[u32 条数][u32 每条字节数][各条]，长短不定；之后是 [u32 长度][标志 u8][两个 GUID …]。
+    按规则的过孔，标志与规则的 SOLDERMASKFROMHOLE 一致（盲测 B14 有 589 个）。
+    """
+    if len(s) < 259:
+        return False
+    count, size = struct.unpack_from("<2I", s, 246)
+    at = 254 + count * size + 4
+    return at < len(s) and s[at] == 1
 
 
 _MANUAL = 2  # 扩展量的模式：1 按规则，2 手动
@@ -475,7 +489,7 @@ def _copper_openings(records: list, cp: str, counts: dict[str, int], warnings: l
     return out
 
 
-def _custom_masks(records: list[Props], pads: list[Pad], cp: str) -> tuple[int, ...]:
+def _custom_masks(records: list[Props], pads: list[Pad], regions: list[Region], cp: str) -> tuple[int, ...]:
     """CustomMaskShapes：焊盘在某个阻焊层、锡膏层上另设的开窗形状，写作 SPMn.LAYER、SHAPE、XSIZE、YSIZE。
 
     返回需要人看一眼的焊盘。那一层本来就设成不开窗的不算：盲测 B27 的 14 个就是这样，原厂文件里也没有开窗。
@@ -494,7 +508,7 @@ def _custom_masks(records: list[Props], pads: list[Pad], cp: str) -> tuple[int, 
             side = TOP_LAYER if layer in (35, 37) else BOTTOM_LAYER
             manual = pad.mask.paste_manual if layer in (35, 36) else pad.mask.solder_manual
             grown = pad.mask.paste if layer in (35, 36) else pad.mask.solder[0 if side == TOP_LAYER else 1]
-            if not (manual and min(pad.on_side(side)[1]) + 2 * grown <= 0):
+            if not (manual and min(pad.copper_size(side, regions)) + 2 * grown <= 0):
                 found.add(index)
     return tuple(sorted(found))
 
@@ -536,10 +550,24 @@ def _spread(items: list, layers: list[int]) -> int:
     return len(found)
 
 
-def _via_stack(record: bytes, diameter: int) -> tuple[int, ...]:
-    """过孔各层的直径，第 75 字节起 32 个 i32，第一个是顶层。都与 diameter 相同时返回空。"""
+def _via_stack(record: bytes, diameter: int) -> tuple[tuple[int, ...], frozenset[int]]:
+    """过孔各层的直径，第 75 字节起 32 个 i32，第一个是顶层。都与 diameter 相同时返回空。
+
+    另外返回直径为 0 的中间层：那一层上没有焊环（盲测 D39 的 759 个过孔就是这样去掉焊环的）。
+    """
     sizes = struct.unpack_from("<32i", record, 75) if len(record) >= 203 and record[74] else ()  # 74 为 0 是各层相同
-    return sizes if any(size != diameter for size in sizes) else ()
+    bare = frozenset(n for n, size in enumerate(sizes, 1) if size <= 0 and TOP_LAYER < n < BOTTOM_LAYER)
+    sizes = tuple(diameter if n in bare else size for n, size in enumerate(sizes, 1))
+    return sizes if any(size != diameter for size in sizes) else (), bare
+
+
+def _passed(start: int, end: int, stack: list[Layer]) -> tuple[int, ...]:
+    """盲孔、埋孔经过的铜层，按叠层顺序。贯穿各层的返回空；起止层不在叠层里的也按通孔。"""
+    ids = [l.id for l in stack]
+    if start not in ids or end not in ids:
+        return ()
+    first, last = sorted((ids.index(start), ids.index(end)))
+    return () if last - first == len(ids) - 1 else tuple(ids[first:last + 1])
 
 
 def _hidden(record: bytes, base: int) -> frozenset[int]:
@@ -831,6 +859,8 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
             custom.setdefault(r.pad, []).extend((layer, r.index) for layer in (stack if r.layer == MULTI_LAYER else [r.layer]))
 
     pads = []
+    version = _format_version(cf)
+    old = release(version) < 18  # 八边形焊盘的画法变了，见 OCTAGONS_CHANGED
     for i, subs in enumerate(records.get("Pads6", [])):
         where = f"Pads6 第 {i + 1} 条"
         s5, s6 = subs[4], subs[5]
@@ -844,10 +874,10 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         hole_shape, slot_length, slot_rotation = "", 0, 0.0
         if hole > 0:
             hole_shape = HOLE_SHAPES.get(s6[262], f"code_{s6[262]}") if len(s6) >= 596 else "round"
-            if hole_shape == "slot":
+            if hole_shape in ("slot", "square"):  # 长方孔也有长度（盲测 D22）
                 slot_length = struct.unpack_from("<i", s6, 263)[0]
                 slot_rotation = struct.unpack_from("<d", s6, 267)[0]
-                if 0 < slot_length < hole:  # 槽长填得比槽宽小：钻出来是横过来的一条槽
+                if 0 < slot_length < hole:  # 长度填得比宽度小：钻出来是横过来的
                     hole, slot_length, slot_rotation = slot_length, hole, (slot_rotation + 90) % 360
         offsets = tuple(tuple(struct.unpack_from("<i", s6, base + 4 * k)[0] for base in (275, 403)) for k in (0, 1, 31)) if len(s6) >= 596 else ()
         shape_top, shape_bottom, shape_mid = _pad_shape(s5[49], alt[0]), _pad_shape(s5[51], alt[1]), _pad_shape(s5[50], alt[2])
@@ -878,6 +908,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                 offsets=offsets if any(map(any, offsets)) else (),
                 hidden=_hidden(s6, 596) if hole > 0 else frozenset(),
                 custom=tuple(custom.get(i, ())),
+                regular_octagon=old,
             )
         )
 
@@ -886,9 +917,10 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         where = f"Vias6 第 {i + 1} 条"
         _need(s, 31, where)
         x, y, diameter, hole = struct.unpack_from("<4i", s, 13)
+        sizes, bare = _via_stack(s, diameter)
         vias.append(
             Via(i, _index(struct.unpack_from("<H", s, 3)[0], n_nets, "网络", where), x, y, diameter, hole, s[29], s[30],
-                _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where), _via_mask(s), _hidden(s, 209), _via_stack(s, diameter))
+                _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where), _via_mask(s), _hidden(s, 209) | bare, sizes, _passed(s[29], s[30], layers))
         )
 
     tracks = []
@@ -949,6 +981,8 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         layer = layer_from_v7(props.text("LAYER", cp))
         if layer is None or not (is_copper(layer) or 33 <= layer <= 38):
             continue  # 画在机械层、钻孔图上的不影响制造
+        if props.int("DIMENSIONKIND", 0) == 8:
+            continue  # 旧式的标注：线和数值另存成了普通的走线和文字（盲测 D12）
         drawn = _dimension(props, cp, len(tracks))
         if drawn is None:
             lost_dimensions.append((layer, props.length("X1"), props.length("Y1")))
@@ -979,7 +1013,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
     ]
     openings = _copper_openings(records.get("ExtendedPrimitiveInformation", []), cp,
                                 {"tracks": len(tracks), "arcs": len(arcs), "fills": len(fills), "regions": len(regions)}, warnings)
-    odd_masks = _custom_masks([Props(r) for r in records.get("CustomMaskShapes", [])], pads, cp)
+    odd_masks = _custom_masks([Props(r) for r in records.get("CustomMaskShapes", [])], pads, regions, cp)
     rules = [_rule(Props(r), cp) for r in records.get("Rules6", [])]
     classes = [_object_class(Props(r), cp) for r in records.get("Classes6", [])]
     net_index = {n.name: n.index for n in nets}
@@ -993,7 +1027,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
 
     return Board(
         path=path,
-        format_version=_format_version(cf),
+        format_version=version,
         codepage=cp,
         codepage_source=cp_source,
         layers=layers,

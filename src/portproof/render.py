@@ -100,7 +100,7 @@ def render_summary(board: Board, path: Path, case: Case | None = None, problems:
         row(
             "规模",
             f"网络 {c['nets']} · 器件 {c['components']} · 焊盘 {c['pads']}（通孔 {c['through_hole_pads']}）"
-            f" · 过孔 {c['vias']} · 走线 {c['tracks']} · 圆弧 {c['arcs']}",
+            f" · 过孔 {c['vias']}" + (f"（盲孔、埋孔 {c['blind_vias']}）" if c["blind_vias"] else "") + f" · 走线 {c['tracks']} · 圆弧 {c['arcs']}",
         )
     )
     lines.append(
@@ -171,8 +171,8 @@ _VERDICT = {
 }
 
 
-def _offset_text(offset) -> str:
-    return f"制造文件坐标加上 ({mm(offset[0]):.3f}, {mm(offset[1]):.3f}) mm 即为 PcbDoc 坐标"
+def _offset_text(offset, mirrored: bool = False) -> str:
+    return f"制造文件坐标{'左右翻过来（x 取反）再' if mirrored else ''}加上 ({mm(offset[0]):.3f}, {mm(offset[1]):.3f}) mm 即为 PcbDoc 坐标"
 
 
 def render_precheck(report: PrecheckReport, path: Path, case: Case | None) -> str:
@@ -180,11 +180,11 @@ def render_precheck(report: PrecheckReport, path: Path, case: Case | None) -> st
     lines = [f"迁证 PortProof {__version__} · precheck · {title}"]
     lines.append(row("源文件", display(path)))
     lines.append(row("制造文件", display(Path(report.sources)) if report.sources else "无"))
-    if report.drill_offset and report.gerber_offset and not same_offset(report.drill_offset, report.gerber_offset):
+    if report.drill_offset and report.gerber_offset and (report.mirrored or not same_offset(report.drill_offset, report.gerber_offset)):
         lines.append(row("坐标偏移", "钻孔：" + _offset_text(report.drill_offset)))
-        lines.append(row("", "Gerber：" + _offset_text(report.gerber_offset)))
+        lines.append(row("", "Gerber：" + _offset_text(report.gerber_offset, report.mirrored)))
     elif report.drill_offset or report.gerber_offset:
-        lines.append(row("坐标偏移", _offset_text(report.drill_offset or report.gerber_offset)))
+        lines.append(row("坐标偏移", _offset_text(report.drill_offset or report.gerber_offset, report.mirrored and not report.drill_offset)))
     for check in report.checks:
         if check.key == "sources":
             continue  # 没有制造文件：只在结论里说明

@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
+import threading
 from pathlib import Path
 
 from . import __version__
@@ -300,6 +302,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _cut_short(number: int, _frame) -> None:
+    """被结束，或者终端窗口被关掉：收尾交给一个独立的进程，自己马上退出，免得留下看不见的客户端窗口和临时文件。"""
+    from .client import hand_over
+
+    hand_over()
+    os._exit(128 + number)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["_clean-up"]:  # MCP 服务提前退出时，自己启动的收尾进程，不给人用
@@ -312,6 +322,10 @@ def main(argv: list[str] | None = None) -> int:
         if reconfigure is not None:
             reconfigure(errors="replace")  # Windows 西文代码页的控制台也不会因中文报错
     args = build_parser().parse_args(argv)
+    for name in ("SIGTERM", "SIGHUP", "SIGBREAK") if threading.current_thread() is threading.main_thread() else ():
+        # 没有 SIGHUP 的是 Windows，关掉窗口时收到的是 SIGBREAK。用 nohup 启动的本来就不理会 SIGHUP，照旧
+        if (sign := getattr(signal, name, None)) is not None and signal.getsignal(sign) != signal.SIG_IGN:
+            signal.signal(sign, _cut_short)
     if getattr(args, "dir", None) is None:
         args.dir = default_data_dir()
     try:

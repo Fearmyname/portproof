@@ -7,17 +7,21 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from shapely.geometry import LineString, Point, box
+from shapely.ops import unary_union
 from fake_client import CASES, FakeClient, board_of, fab_as_export, fab_of, fab_with_a_moved_part, pack, run, valid
 from synthetic import build_cfb, gerber_text, sample_pcbdoc
 
 from portproof import certificate, client as eda, migrate
+from portproof.artwork import compare_contours
 from portproof.cases import default_data_dir, load_cases
 from portproof.cli import main
-from portproof.ir import UNITS_PER_MIL
+from portproof.connectivity import Hole, connect
+from portproof.ir import UNITS_PER_MIL, from_mm
 from portproof.pcbdoc import read_pcbdoc
 from portproof.precheck import align, load_sources
 from portproof.project import VerifyError, project_digest, write_record
-from portproof.verify import choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify
+from portproof.verify import _check_drills, choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify
 from portproof.writer import convert
 
 
@@ -128,6 +132,57 @@ def test_a_turned_part_is_recognised_but_a_changed_footprint_is_not():
     assert not places.keys() & find_pads(twins, read(lambda p, x, y: (x, y))).keys()  # 位号重复，分不清谁是谁
     changed = look(lambda p, x, y: (x + 40 * (p is ours[0]), y))
     assert find_motions(board, changed) == {} and list(moved_pads(board, changed, {})) == [ours[0].index]  # 只有这一个焊盘不在原位
+
+
+def _contours(*boxes):
+    return [("板框" if k == 0 else f"开槽 {k}", box(*b)) for k, b in enumerate(boxes)]
+
+
+def test_outline_is_compared_line_by_line():
+    """开槽伸出板边时线会交叉（盲测 D11），板边没有正好接上时会多出看不见的小环（D30），都不能因此算不一致。"""
+    wanted = _contours((0, 0, 50, 30), (20, 25, 30, 35))
+    lines = lambda *shapes: unary_union([s.exterior for s in shapes])
+    same = compare_contours(wanted, lines(*(s for _, s in wanted)))
+    assert same == ([], [], [], 0.0)
+    loops = unary_union([lines(box(0, 0, 50, 30), box(20, 25, 30, 35)), LineString([(50, 10), (50.004, 10.005), (50, 10.01)])])
+    assert compare_contours(wanted, loops)[:3] == ([], [], [])
+    moved = compare_contours(wanted, lines(box(0, 0, 50, 30), box(20, 25.1, 30, 35)))
+    assert [name for name, _ in moved[0]] == ["开槽 1"] and len(moved[1]) == 1 and moved[3] == pytest.approx(0.1)
+    extra = compare_contours(wanted, unary_union([lines(*(s for _, s in wanted)), LineString([(5, 5), (9, 5)])]))
+    assert extra[0] == [] and [round(line.length, 1) for line in extra[1]] == [4.0]
+    gap = compare_contours(_contours((0, 0, 50, 30)), LineString([(0.03, 0), (50, 0), (50, 30), (0, 30), (0, 0)]))
+    assert gap[:3] == ([], [], ["板框"])  # 缺口小得看不出来，但是没有围拢
+    inside = _contours((0, 0, 50, 30), (10, 10, 20, 20))
+    slot = unary_union([lines(inside[0][1]), LineString([(10.03, 10), (20, 10), (20, 20), (10, 20), (10, 10)])])
+    assert compare_contours(inside, slot)[:3] == ([], [], ["开槽 1"])  # 板子中间的开槽有缺口，不能因为外框围拢了就算数
+    assert compare_contours(inside, lines(*(s for _, s in inside)))[:3] == ([], [], [])
+    assert [name for name, _ in compare_contours(wanted, LineString())[0]] == ["板框", "开槽 1"]
+
+
+@pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
+def test_an_export_without_an_outline_file_fails(tmp_path, monkeypatch):
+    files = {name: text for name, text in fab_as_export("C1").items() if not name.endswith(".GKO")}
+    _, data, _ = run("C1", tmp_path, monkeypatch, files=files)
+    outline = next(c for c in data["checks"] if c["key"] == "outline")
+    assert (data["verdict"], outline["status"]) == ("FAIL", "fail") and "1 个没有对上" in outline["summary"]
+
+
+def test_blind_holes_only_join_the_layers_they_pass():
+    from test_reference import STACK, board as stacked
+
+    b = stacked(vias=[], tracks=[])
+    spot, copper = Point(5, 5), Point(5, 5).buffer(0.3)
+    hole = lambda layers: Hole(tuple(spot.coords[0]), tuple(spot.coords[0]), 0.2, True, layers)
+    pads = [replace(b.pads[0], index=k, layer=layer, x=from_mm(5), y=from_mm(5)) for k, layer in enumerate((1, 32))]
+    b, art = replace(b, pads=pads), {l.id: copper for l in STACK}
+    joined = lambda *spans: connect(b, art, [hole(s) for s in spans]).partition()
+    assert joined(()) == {frozenset({0, 1})} == joined((1, 2), (2, 3), (3, 32))  # 通孔；一层接一层的
+    assert joined((1, 2)) == set() == joined((1, 2), (3, 32))
+    stack = tuple(l.id for l in STACK)
+    good, bad = _check_drills([hole((1, 2))], [hole((1, 2))], " PcbDoc ", stack=stack), _check_drills([hole((1, 2))], [hole((2, 3))], " PcbDoc ", stack=stack)
+    assert good.status == "pass" and "含 1 个盲孔、埋孔" in good.summary and "钻的是哪几层都一致" in good.summary
+    assert "其中 1 个盲孔、埋孔，原厂没有给钻孔文件，是与 PcbDoc 的读取结果比的" in _check_drills([hole((1, 2))], [hole((1, 2))], "原厂文件", stack=stack, borrowed=1).summary
+    assert bad.status == "fail" and [e.rpartition("，")[2] for e in bad.examples] == ["从第 1 层到第 2 层", "从第 2 层到第 3 层"]
 
 
 def test_what_needs_a_look_says_where(tmp_path):

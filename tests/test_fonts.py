@@ -140,6 +140,15 @@ def test_reversed_labels(frame, block, ink):
     assert bounds(hole) == ink and hole.area == pytest.approx(10 * 70 * MIL**2)
 
 
+def test_spaces_at_the_ends_take_room():
+    """盲测 D35 的反白标签两头各有一个空格，底随着变宽。"""
+    assert bounds(text_shape(board(), label(" I ", layer=33, inverted=True, margin=5 * MIL))) == (495, 295, 615, 375)  # 两个空格各 40，I 的字框 30
+    assert bounds(text_shape(board(), replace(label(" I"), index=1))) == (550, 300, 560, 370)
+    centred = label(" I ", layer=33, inverted=True, margin=5 * MIL, framed=True, box=(200 * MIL, 120 * MIL), justification=4)
+    shape = text_shape(board(), replace(centred, index=2))
+    assert bounds(shape) == (500, 300, 700, 420) and bounds(box(*shape.bounds).difference(shape))[::2] == (595, 605)
+
+
 def test_which_texts_are_drawn_and_which_stay_text():
     b = board()
     assert drawn_shape(b, label("IO", layer=33)) is None  # 丝印上的照样写成文字，能改

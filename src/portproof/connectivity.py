@@ -1,6 +1,6 @@
 """从铜皮重建连通性：哪些引脚实际连在一起。
 
-只用各层的铜皮和孔，不看文件里写的网络名。同一层上连成一片的铜是一个节点，金属化孔把它碰到的各层铜连起来。
+只用各层的铜皮和孔，不看文件里写的网络名。同一层上连成一片的铜是一个节点，金属化孔把它碰到的各层铜连起来，盲孔、埋孔只连经过的那几层。
 两份制造文件各算一遍，再比较引脚的分组，就知道转换有没有弄断或短接什么。
 """
 
@@ -17,7 +17,7 @@ from shapely.geometry import LineString, Point
 from shapely.strtree import STRtree
 
 from .ir import MULTI_LAYER, Board, mm
-from .precheck import Sources
+from .precheck import Sources, drill_layers
 
 _CONTACT = 0.005  # mm：孔壁往里收这么多再判断碰没碰到铜，避免只在边上相切也算
 _DUST = 1e-5  # mm²：比它小的不算铜
@@ -32,26 +32,30 @@ class Hole:
     end: tuple[float, float]
     diameter: float
     plated: bool
+    layers: tuple[int, ...] = ()  # 盲孔、埋孔经过的铜层；贯穿各层的为空，见 ir.Via.layers
+
+    def passes(self, layer: int) -> bool:
+        return not self.layers or layer in self.layers
 
     def shape(self, grow: float = 0.0):
         axis = LineString([self.start, self.end]) if self.start != self.end else Point(self.start)
         return axis.buffer(self.diameter / 2 + grow, quad_segs=12)
 
 
-def holes_from_drills(sources: Sources, offset: tuple[int, int]) -> list[Hole]:
+def holes_from_drills(board: Board, sources: Sources, offset: tuple[int, int]) -> list[Hole]:
     """钻孔文件里的全部孔，换到 PcbDoc 的坐标系。没有写明是否金属化的按金属化算。"""
     dx, dy = mm(offset[0]), mm(offset[1])
     out = []
-    for hit in (h for d in sources.drills for h in d.hits):
+    for hit, layers in ((h, layers) for d, layers in zip(sources.drills, drill_layers(board, sources, offset)) for h in d.hits):
         ends = sorted([(mm(hit.x) + dx, mm(hit.y) + dy), (mm(hit.end[0]) + dx, mm(hit.end[1]) + dy)] if hit.is_slot else [(mm(hit.x) + dx, mm(hit.y) + dy)] * 2)
-        out.append(Hole(*ends, mm(hit.diameter), hit.plated is not False))
+        out.append(Hole(*ends, mm(hit.diameter), hit.plated is not False, layers))
     return out
 
 
 def holes_from_board(board: Board) -> list[Hole]:
-    out = [Hole((mm(v.x), mm(v.y)), (mm(v.x), mm(v.y)), mm(v.hole), True) for v in board.vias if v.hole > 0]
+    out = [Hole((mm(v.x), mm(v.y)), (mm(v.x), mm(v.y)), mm(v.hole), True, v.layers) for v in board.vias if v.hole > 0]
     for p in (p for p in board.pads if p.hole > 0):
-        half = mm(p.slot_length - p.hole) / 2 if p.hole_shape == "slot" and p.slot_length > p.hole else 0
+        half = mm(p.slot) / 2
         a = math.radians(p.rotation + p.slot_rotation)
         dx, dy = half * math.cos(a), half * math.sin(a)
         out.append(Hole(*sorted([(mm(p.x) - dx, mm(p.y) - dy), (mm(p.x) + dx, mm(p.y) + dy)]), mm(p.hole), p.plated))
@@ -63,7 +67,7 @@ def unique_holes(holes: list[Hole]) -> tuple[list[Hole], int]:
     kept, seen = [], defaultdict(list)
     for h in holes:
         cells = [(round(h.start[0] * 100) + i, round(h.start[1] * 100) + j) for i in (-1, 0, 1) for j in (-1, 0, 1)]
-        if any(max(math.dist(h.start, o.start), math.dist(h.end, o.end)) <= 0.001 and abs(h.diameter - o.diameter) <= 0.005 and h.plated == o.plated for c in cells for o in seen.get(c, ())):
+        if any(max(math.dist(h.start, o.start), math.dist(h.end, o.end)) <= 0.001 and abs(h.diameter - o.diameter) <= 0.005 and (h.plated, h.layers) == (o.plated, o.layers) for c in cells for o in seen.get(c, ())):
             continue
         seen[cells[4]].append(h)
         kept.append(h)
@@ -79,7 +83,7 @@ def settled_holes(fab: list[Hole], board: list[Hole], precision: float) -> list[
     for h in board:
         cells = [(round(h.start[0] * 10) + i, round(h.start[1] * 10) + j) for i in (-1, 0, 1) for j in (-1, 0, 1)]
         options = [(max(math.dist(h.start, fab[k].start), math.dist(h.end, fab[k].end)), k) for c in cells for k in near.get(c, ())
-                   if k not in used and abs(fab[k].diameter - h.diameter) <= max(0.005, precision) and fab[k].plated == h.plated]
+                   if k not in used and abs(fab[k].diameter - h.diameter) <= max(0.005, precision) and (fab[k].plated, fab[k].layers) == (h.plated, h.layers)]
         distance, k = min(options, default=(math.inf, -1))
         out.append(fab[k] if distance <= limit else h)
         if distance <= limit:
@@ -143,8 +147,9 @@ def connect(board: Board, layers: dict[int, object], holes: list[Hole], places: 
                 parent[find(first + i)] = find(first + j)
     plated = [(h, hole.shape(-_CONTACT)) for h, hole in enumerate(holes, count) if hole.plated]
     for layer in layers:
-        for a, k in touching(layer, [wall for _, wall in plated]):
-            parent[find(k)] = find(plated[a][0])
+        here = [(h, wall) for h, wall in plated if holes[h - count].passes(layer)]
+        for a, k in touching(layer, [wall for _, wall in here]):
+            parent[find(k)] = find(here[a][0])
     # 贴片焊盘看中心落在哪片铜上；通孔焊盘的中心在孔里，看孔壁
     places = places or {}
     centre = lambda p: (mm(p.x), mm(p.y)) if p.hole > 0 else tuple(map(mm, p.centre(p.layer)))

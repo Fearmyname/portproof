@@ -1,6 +1,7 @@
 import math
 import types
 import zipfile
+from collections import Counter
 from dataclasses import replace
 
 import pytest
@@ -25,9 +26,10 @@ from synthetic import (
 )
 
 from portproof.cfb import CompoundFile
-from portproof.ir import Vertex, signed_sweep
+from portproof.connectivity import holes_from_drills
+from portproof.ir import Layer, Vertex, Via, signed_sweep
 from portproof.pcbdoc import read_compound
-from portproof.precheck import align_points, load_sources, outline_bbox, precheck
+from portproof.precheck import align_points, drill_layers, load_sources, outline_bbox, precheck
 
 OFFSET = (-300 * MIL, 250 * MIL)  # 制造文件的坐标原点与 PcbDoc 不同
 BOARD = read_compound(CompoundFile(build_cfb(sample_pcbdoc())), "synthetic.PcbDoc")
@@ -55,7 +57,7 @@ def test_consistent_files_pass(tmp_path):
     report = precheck(BOARD, load_sources(write_set(tmp_path / "gerber")))
     assert report.verdict == "pass"
     assert statuses(report) == {"drills": "pass", "copper": "pass", "openings": "skip", "silk": "skip", "outline": "pass"}
-    assert check(report, "copper").details == {"layers": 2, "differences": 0, "area_mm2": 0, "trifles": 0, "chords": 0, "rings": 0, "absent": []}
+    assert check(report, "copper").details == {"layers": 2, "differences": 0, "area_mm2": 0, "trifles": 0, "chords": 0, "drilled": 0, "rings": 0, "absent": []}
     assert report.drill_offset == report.gerber_offset == OFFSET
     drills = report.checks[0].details
     assert (drills["expected"], drills["matched"], drills["missing"], drills["extra"]) == (2, 2, 0, 0)
@@ -224,3 +226,51 @@ def test_drill_file_repeated_inside_another_is_ignored(tmp_path):
     assert any("vias.drl：1 个孔都已包含在 all.drl 里" in w for w in sources.warnings)
     (tmp_path / "vias.drl").write_text(excellon_text([(123 * MIL, 456 * MIL, 12 * MIL, True)]), encoding="utf-8")
     assert len(load_sources(tmp_path).drills) == 2  # 孔不重复的文件要保留
+
+
+STACKED = [(700 * MIL, 300 * MIL, 4 * MIL, True)]  # 三种过孔叠在同一个位置
+
+
+def hdi_board():
+    """四层板：两个通孔，一处叠着的盲孔、埋孔，另有一个单独的盲孔。"""
+    layers = [Layer(1, "Top", False, 1), Layer(5, "In1", False, 1), Layer(3, "In2", False, 1), Layer(32, "Bottom", False, 1)]  # 编号不按顺序，和盲测 D38 一样
+    spots = [(100, 100, 12, ()), (900, 800, 12, ()), (700, 300, 4, (1, 5)), (700, 300, 4, (5, 3)), (700, 300, 4, (3, 32)), (300, 650, 4, (1, 5))]
+    vias = [Via(k, 0, x * MIL, y * MIL, 20 * MIL, hole * MIL, *((span[0], span[-1]) if span else (1, 32)), layers=span) for k, (x, y, hole, span) in enumerate(spots)]
+    return replace(BOARD, layers=layers, pads=[], vias=vias)
+
+
+THROUGH, BLIND = [(100 * MIL, 100 * MIL, 12 * MIL, True), (900 * MIL, 800 * MIL, 12 * MIL, True)], [*STACKED, (300 * MIL, 650 * MIL, 4 * MIL, True)]
+
+
+@pytest.mark.parametrize("names", [("b.TXT", "b.TX1", "b.TX2", "b.TX3"), ("Drill_PTH_Through.DRL", "Drill_PTH_Top_to_Inner1.DRL", "Drill_PTH_Inner1_to_Inner2.DRL", "Drill_PTH_Inner2_to_Bottom.DRL")])
+def test_every_pair_of_layers_has_its_own_drill_file(tmp_path, names):
+    """叠在一起的盲孔、埋孔，几个文件里的坐标完全相同，那不是重复的文件。"""
+    board = hdi_board()
+    for name, holes in zip(names, (THROUGH, BLIND, STACKED, STACKED)):
+        (tmp_path / name).write_text(excellon_text(holes, OFFSET))
+    sources = load_sources(tmp_path)
+    layers = dict(zip([d.name for d in sources.drills], drill_layers(board, sources, OFFSET)))
+    assert layers[names[0]] == () and layers[names[1]] == (1, 5) and {layers[n] for n in names[2:]} == {(5, 3), (3, 32)}
+    result = precheck(board, sources).checks[0]
+    assert (result.status, result.details["expected"], result.details["actual"]) == ("pass", 6, 6)
+    assert Counter(h.layers for h in holes_from_drills(board, sources, OFFSET)) == Counter({(): 2, (1, 5): 2, (5, 3): 1, (3, 32): 1})
+    if names[1].startswith("Drill"):  # 文件名写着起止层的，照它说的对，钻错了层要报出来
+        (tmp_path / names[1]).rename(tmp_path / "Drill_PTH_Top_to_Inner2.DRL")
+        wrong = precheck(board, load_sources(tmp_path)).checks[0]
+        assert wrong.status == "fail" and wrong.details["extra"] == 2
+
+
+def test_blind_holes_without_a_drill_file_are_not_compared(tmp_path):
+    """盲测 D38 的仓库里只有通孔的钻孔文件。"""
+    (tmp_path / "b.TXT").write_text(excellon_text(THROUGH, OFFSET))
+    result = precheck(hdi_board(), load_sources(tmp_path)).checks[0]
+    assert result.status == "pass" and "另有 4 个盲孔、埋孔，原厂文件里没有它们的钻孔文件，没有比" in result.summary
+    assert precheck(replace(hdi_board(), vias=hdi_board().vias[:1]), load_sources(tmp_path)).checks[0].status == "fail"
+
+
+def test_a_rectangular_hole_is_a_slot_in_the_drill_file(tmp_path):
+    """长方孔也是用铣刀走一条槽（盲测 D22）。"""
+    record = pad_record("1", net=0, component=0, x=500 * MIL, y=500 * MIL, hole=60 * MIL, layer=74, shape=1, size=(90 * MIL, 90 * MIL), rotation=0.0, sub6=pad_sub6(hole_shape=1, slot_length=20 * MIL))
+    board = read_compound(CompoundFile(build_cfb(sample_pcbdoc(**storage("Pads6", [record])))), "rect.PcbDoc")
+    (tmp_path / "board.TXT").write_text("M48\nINCH,TZ\n;TYPE=PLATED\nT1C0.0200\nT2C0.0120\n%\nT01\nX0.5000Y0.4800G85X0.5000Y0.5200\nT02\nX1.5000Y0.5000\nM30\n")
+    assert precheck(board, load_sources(tmp_path)).checks[0].status == "pass"

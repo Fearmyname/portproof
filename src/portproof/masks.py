@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, Pad, Region, Rule, Vertex, Via, flatten
+from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Arc, Board, Fill, Pad, Rule, Track, Vertex, Via, octagon_cut
 from .notes import ASSUMED, Notes
 from .scope import RuleError, first_match, rule_length, rules_of, subject
 
@@ -80,13 +80,28 @@ class Masks:
     def _solder_of(self, rule: Rule, obj: Pad | Via | None = None) -> tuple[int | None, int | None]:
         """规则给 obj 的阻焊扩展：(顶面, 底面)，None 为盖油。规则可以从孔边算起，换算成从铜皮边上算起的。"""
         expansions = self._expansions(rule)
-        if obj is not None and obj.hole > 0 and rule.params.get("SOLDERMASKFROMHOLE", "").upper() == "TRUE":
-            sizes = [self._size(obj, side) for side in _SIDES]
-            if isinstance(obj, Pad) and any(obj.on_side(side)[0] != "round" or w != h for side, (w, h) in zip(_SIDES, sizes)) or getattr(obj, "slot_length", 0):
-                self.notes.add(ASSUMED, "从孔边算起的开窗，不是圆形的焊盘仍按从铜皮边上算起处理", at=[("pads", obj.index)])
-            else:
-                expansions = tuple(round((obj.hole + 2 * e - w) / 2) for e, (w, _) in zip(expansions, sizes))
+        if obj is not None and rule.params.get("SOLDERMASKFROMHOLE", "").upper() == "TRUE":
+            expansions = self._from_hole(obj, expansions)
         return tuple(None if rule.params.get(f"ISTENTING{side}", "").upper() == "TRUE" else e for side, e in zip(("TOP", "BOTTOM"), expansions))
+
+    def _from_hole(self, obj: Pad | Via, expansions: tuple[int, int]) -> tuple[int, int]:
+        """从孔边算起的扩展量，换算成从铜皮边上算起的。开窗的形状就是放大了的孔，孔在正中、四周焊环一样宽时才换算得了；没有孔的照原样。"""
+        if obj.hole <= 0:
+            return expansions
+        long = obj.slot_length if isinstance(obj, Pad) and obj.slot else obj.hole
+        turn = obj.slot_rotation % 180 if isinstance(obj, Pad) and obj.slot else 0
+        hole = (long, obj.hole) if turn == 0 else (obj.hole, long) if turn == 90 else None
+        out = []
+        for side, e in zip(_SIDES, expansions):
+            w, h = self._size(obj, side)
+            round_ends = isinstance(obj, Via) or obj.hole_shape != "square" and not any(layer == side for layer, _ in obj.custom) and (
+                (shape := obj.on_side(side))[0] == "round" or shape[0] == "rounded_rect" and 2 * shape[2] >= min(w, h) - 2)
+            if hole is None or not round_ends or abs((w - hole[0]) - (h - hole[1])) > 2 or getattr(obj, "offsets", ()):
+                self.notes.add(ASSUMED, "从孔边算起的开窗，孔和焊盘形状不同或者不同心的，仍按从铜皮边上算起处理", at=[("pads", obj.index)])
+                out.append(e)
+            else:
+                out.append(round((hole[0] + 2 * e - w) / 2))
+        return tuple(out)
 
     def opening(self, obj: Pad | Via) -> Opening | None:
         """焊盘或过孔的开窗；None 表示完全按默认规则，不用单独写。"""
@@ -101,7 +116,7 @@ class Masks:
         """一个焊盘或过孔开的窗。"""
         out, kind, opening = [], "pad" if isinstance(obj, Pad) else "via", self._resolve(obj)[0]
         for k, side in enumerate(_SIDES):
-            if opening is None or kind == "pad" and obj.hole == 0 and obj.layer not in (side, MULTI_LAYER):
+            if opening is None or kind == "pad" and obj.hole == 0 and obj.layer not in (side, MULTI_LAYER) or kind == "via" and not obj.passes(side):
                 continue
             shape, (width, height), radius = obj.on_side(side) if kind == "pad" else ("round", (obj.on_layer(side),) * 2, 0)
             x, y = obj.centre(side) if kind == "pad" else (obj.x, obj.y)
@@ -109,7 +124,7 @@ class Masks:
             paste = opening.paste if kind == "pad" and obj.layer == side else None  # 通孔焊盘、过孔不开锡膏窗
             for layer, e in ((_SOLDER[side], opening.solder[k]), (_PASTE[side], paste)):
                 if e is not None and min(self._size(obj, side)) + 2 * e > 0:
-                    rounded = max(0, radius + e) if shape == "rounded_rect" else 0
+                    rounded = max(0, radius + e) if shape == "rounded_rect" else round(octagon_cut(width + 2 * e, height + 2 * e, obj.regular_octagon)) if shape == "octagon" else 0
                     out.append(Window(layer, kind, obj.index, x, y, width + 2 * e, height + 2 * e, getattr(obj, "rotation", 0.0), shape, rounded, e, custom))
         return out
 
@@ -117,12 +132,7 @@ class Masks:
         """铜皮的宽和高，用来判断开窗会不会缩没。"""
         if isinstance(obj, Via):
             return (obj.on_layer(side),) * 2
-        width, height = obj.on_side(side)[1]
-        for layer, index in obj.custom:
-            if layer == side:
-                xs, ys = [v.x for v in self.board.regions[index].outline], [v.y for v in self.board.regions[index].outline]
-                width, height = max(width, max(xs) - min(xs)), max(height, max(ys) - min(ys))
-        return width, height
+        return obj.copper_size(side, self.board.regions)
 
     def _resolve(self, obj: Pad | Via) -> tuple[Opening | None, bool]:
         """(开窗, 是不是完全按默认规则)。"""
@@ -133,7 +143,9 @@ class Masks:
         pad = isinstance(obj, Pad)
         item = subject(self.board, obj, "pad" if pad else "via")
         solder, paste = setting.solder, setting.paste
-        if not setting.solder_manual:
+        if setting.solder_manual:
+            solder = self._from_hole(obj, solder) if setting.from_hole else solder
+        else:
             rule = first_match(self._solder_rules, item, self.notes)
             solder = self._solder_of(rule, obj) if rule else solder  # 没有适用的规则时用记录里存的值
         if not setting.paste_manual:
@@ -168,15 +180,27 @@ class Masks:
         return out
 
 
-def grown(region: Region, expansion: int) -> list[Region]:
-    """把区域每边放大 expansion，拐角是圆的，与 Altium 相同。可能变成几块，也可能缩没。"""
+def grown(obj, expansion: int) -> list:
+    """把走线、圆弧、填充或区域每边放大 expansion 以后的图元，expansion 可以为负。缩没了的返回空，区域可能变成几块。
+
+    走线、圆弧改的是线宽，与 Altium 相同：半径小的圆弧变窄以后，中间会露出一个小洞（盲测 D23）。区域的拐角是圆的，填充的是直角。
+    """
     if expansion == 0:
-        return [region]
+        return [obj]
+    if isinstance(obj, (Track, Arc)):
+        width = obj.width + 2 * expansion
+        return [replace(obj, width=width)] if width > 0 else []
+    if isinstance(obj, Fill):
+        (x1, x2), (y1, y2) = sorted((obj.x1, obj.x2)), sorted((obj.y1, obj.y2))
+        x1, y1, x2, y2 = x1 - expansion, y1 - expansion, x2 + expansion, y2 + expansion
+        return [replace(obj, x1=x1, y1=y1, x2=x2, y2=y2)] if x1 < x2 and y1 < y2 else []  # 缩过了头的不能翻过来（盲测 D38）
     try:
-        from shapely.geometry import Polygon
+        from .shapes import copper_shape
     except ImportError as exc:
         raise MaskError("放大铜皮的开窗需要 shapely：python -m pip install shapely") from exc
-    shape = Polygon(flatten(region.outline), region.holes).buffer(expansion, quad_segs=12)
+    if (whole := copper_shape("regions", replace(obj, kind=0))) is None:
+        return []
+    shape = whole.buffer(expansion, quad_segs=12)  # copper_shape 已经把自己交叉的轮廓理顺了，直接放大会少掉一半
     corners = lambda ring: [(round(x), round(y)) for x, y in ring.coords[:-1]]
-    return [replace(region, outline=tuple(Vertex(x, y) for x, y in corners(p.exterior)), holes=tuple(tuple(corners(h)) for h in p.interiors))
+    return [replace(obj, outline=tuple(Vertex(x, y) for x, y in corners(p.exterior)), holes=tuple(tuple(corners(h)) for h in p.interiors))
             for p in getattr(shape, "geoms", [shape]) if p.area > 0]

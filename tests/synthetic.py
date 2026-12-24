@@ -195,15 +195,16 @@ def pad_sub6(*, hole_shape: int = 0, slot_length: int = 0, slot_rotation: float 
 def pad_record(
     name: str, *, net: int, component: int, x: int, y: int, hole: int = 0, layer: int = 1,
     shape: int = 2, size: tuple[int, int] = (20 * MIL, 24 * MIL), rotation: float = 90.0, sub6: bytes = b"",
-    solder: int | None = None, solder_bottom: int | None = None, paste: int | None = None, tent: int = 0,
+    solder: int | None = None, solder_bottom: int | None = None, paste: int | None = None, tent: int = 0, from_hole: bool = False,
 ) -> bytes:
-    """solder、paste 给出手动的阻焊、锡膏扩展，不给时按规则；solder_bottom 让底面与顶面分开；tent 0x20 为顶面盖油，0x40 为底面。"""
+    """solder、paste 给出手动的阻焊、锡膏扩展，不给时按规则；solder_bottom 让底面与顶面分开；tent 0x20 为顶面盖油，0x40 为底面；from_hole：阻焊扩展从孔边算起。"""
     s5 = bytearray(185)
     s5[0], s5[1] = layer, 0x0C | tent
     struct.pack_into("<2i", s5, 86, paste or 0, solder or 0)
     s5[101], s5[102] = (1 if paste is None else 2), (1 if solder is None else 2)
     s5[120] = int(solder_bottom is not None)
     struct.pack_into("<i", s5, 121, (solder or 0) if solder_bottom is None else solder_bottom)
+    s5[125] = int(from_hole)
     struct.pack_into("<H", s5, 3, net)
     struct.pack_into("<H", s5, 7, component)
     struct.pack_into("<2i", s5, 13, x, y)
@@ -218,7 +219,9 @@ def pad_record(
 
 
 def via_record(*, net: int, x: int, y: int, diameter: int, hole: int, component: int = 0xFFFF,
-               solder: tuple[int, int] | None = None, tent: int = 0, hidden: tuple[int, ...] = (), stack: tuple[int, ...] = ()) -> bytes:
+               solder: tuple[int, int] | None = None, tent: int = 0, hidden: tuple[int, ...] = (), stack: tuple[int, ...] = (), span: tuple[int, int] = (1, 32),
+               from_hole: bool = False, table: int = 0) -> bytes:
+    """from_hole：阻焊扩展从孔边算起。table：第 246 字节起那段各层的直径有几条，每条 9 个字节，后面的内容跟着往后挪。"""
     s = bytearray(321)
     s[74] = 2 if stack else 0  # 各层的直径可以不同
     struct.pack_into("<32i", s, 75, *(stack or [diameter] * 32))
@@ -232,7 +235,11 @@ def via_record(*, net: int, x: int, y: int, diameter: int, hole: int, component:
         struct.pack_into("<i", s, 242, solder[1])
     struct.pack_into("<3H", s, 3, net, 0xFFFF, component)
     struct.pack_into("<4i", s, 13, x, y, diameter, hole)
-    s[29], s[30] = 1, 32
+    s[29], s[30] = span
+    s[254], s[258] = 42, int(from_hole)
+    if table:
+        struct.pack_into("<2I", s, 246, table, 9)
+        s[254:254] = b"".join(struct.pack("<Iib", 0x01800004, diameter, 0) for _ in range(table))
     return binary_record(0x03, bytes(s))
 
 

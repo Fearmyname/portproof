@@ -17,11 +17,11 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.strtree import STRtree
 
 from . import __version__, client as eda, eprj3
-from .artwork import (OUTLINE_TOLERANCE, LayerResult, Motion, Source, board_contours, compare_layer, explain, gerber_contours, gerber_files, gerber_shape, joined,
+from .artwork import (LayerResult, Motion, Source, board_contours, compare_contours, compare_layer, explain, gerber_files, gerber_lines, gerber_shape, joined,
                       layer_list, outline_shape, owner)
 from .connectivity import ConnectivityReport, compare_connectivity, connect, holes_from_board, holes_from_drills, settled_holes, unique_holes
 from .fonts import drawn_shape
@@ -373,8 +373,12 @@ def _check_round_trip(before: dict, after: dict) -> Check:
 # ---- 制造文件 ----
 
 
-def _check_drills(reference: list, exported: list, against: str, precision: float = 0.0, repeated: int = 0) -> Check:
-    """逐孔一一配对。槽孔用两个端点比，方向不分先后。precision：参照的坐标位数少时，容差至少放到这么多。repeated：客户端导出的孔里完全重合的个数。"""
+def _check_drills(reference: list, exported: list, against: str, precision: float = 0.0, repeated: int = 0, stack: tuple[int, ...] = (), borrowed: int = 0) -> Check:
+    """逐孔一一配对。槽孔用两个端点比，方向不分先后。precision：参照的坐标位数少时，容差至少放到这么多。
+
+    repeated：客户端导出的孔里完全重合的个数。stack：各铜层的编号，用来说明盲孔、埋孔钻的是第几层到第几层。
+    borrowed：原厂文件里没有钻孔文件、改用 PcbDoc 读取结果的盲孔、埋孔个数。
+    """
     limit, wide = max(DRILL_TOLERANCE, precision), max(DIAMETER_TOLERANCE, precision)
     near: dict[tuple, list[int]] = defaultdict(list)
     for k, h in enumerate(exported):
@@ -386,7 +390,7 @@ def _check_drills(reference: list, exported: list, against: str, precision: floa
         for k in (k for cell in cells for k in near.get(cell, []) if k not in used):
             other = exported[k]
             distance = max(math.dist(h.start, other.start), math.dist(h.end, other.end))
-            if distance <= limit and abs(other.diameter - h.diameter) <= wide and other.plated == h.plated and (best is None or distance < best[0]):
+            if distance <= limit and abs(other.diameter - h.diameter) <= wide and (other.plated, other.layers) == (h.plated, h.layers) and (best is None or distance < best[0]):
                 best = (distance, k)
         if best is None:
             unmatched.append(h)
@@ -394,14 +398,18 @@ def _check_drills(reference: list, exported: list, against: str, precision: floa
             used.add(best[1])
             worst = max(worst, best[0])
     extra = [h for k, h in enumerate(exported) if k not in used]
-    slots = sum(1 for h in reference if h.start != h.end)
+    slots, blind = sum(1 for h in reference if h.start != h.end), sum(1 for h in reference if h.layers)
     twice = f"；另有 {repeated} 个孔与别的孔完全重合（原设计里两个焊盘叠在一起），客户端会重复输出，下单前请板厂合并" if repeated else ""
-    details = {"repeated": repeated, "expected": len(reference), "exported": len(exported), "matched": len(used), "slots": slots, "worst_mm": round(worst, 5), "mismatch": len(unmatched) + len(extra)}
-    text = lambda h: f"({h.start[0]:.3f}, {h.start[1]:.3f}) 直径 {h.diameter:.3f} mm {'金属化' if h.plated else '非金属化'}"
+    twice += f"；其中 {borrowed} 个盲孔、埋孔，原厂没有给钻孔文件，是与 PcbDoc 的读取结果比的" if borrowed else ""
+    details = {"repeated": repeated, "expected": len(reference), "exported": len(exported), "matched": len(used), "slots": slots, "blind": blind, "worst_mm": round(worst, 5), "mismatch": len(unmatched) + len(extra)}
+    depth = lambda h: f"，从第 {stack.index(h.layers[0]) + 1} 层到第 {stack.index(h.layers[-1]) + 1} 层" if h.layers else ""
+    text = lambda h: f"({h.start[0]:.3f}, {h.start[1]:.3f}) 直径 {h.diameter:.3f} mm {'金属化' if h.plated else '非金属化'}{depth(h)}"
     if unmatched or extra:
         return Check("drills", "钻孔", "fail", f"{against.strip()} {len(reference)} 个孔，客户端 {len(exported)} 个，对上 {len(used)} 个{twice}", details,
                      [f"客户端缺：{text(h)}" for h in unmatched[:5]] + [f"客户端多：{text(h)}" for h in extra[:5]])
-    return Check("drills", "钻孔", "pass", f"{len(reference)} 个孔" + (f"（含 {slots} 个槽孔）" if slots else "") + f"与{against}逐个对上，位置、孔径、金属化都一致{twice}", details)
+    special = "、".join([f"{slots} 个槽孔"] * bool(slots) + [f"{blind} 个盲孔、埋孔"] * bool(blind))
+    same = "位置、孔径、金属化、钻的是哪几层都一致" if blind else "位置、孔径、金属化都一致"
+    return Check("drills", "钻孔", "pass", f"{len(reference)} 个孔" + (f"（含 {special}）" if special else "") + f"与{against}逐个对上，{same}{twice}", details)
 
 
 def _summary(key: str, title: str, results: list[LayerResult], against: str) -> Check:
@@ -557,6 +565,8 @@ def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: P
         clip = source.silk_clip(info.altium, client[{33: 37, 34: 38}[info.altium]]) if info.kind == "silk" else None
         result = compare_layer(info, reference[info.altium], client[info.altium], source.texts(info.altium), clip, slack if info.altium in theirs else 0.0,
                                source.square_corners(info.altium) if info.kind in ("solder", "paste") else None)
+        if copper:
+            result.differences = [d for d in result.differences if not source.drilled(info.altium, d.shape)]
         explain(result, source, info.altium in theirs, motions)
         cert.layers.append(result)
     if borrowed:
@@ -564,13 +574,14 @@ def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: P
     copper_layers = [r for r in cert.layers if r.info.kind in ("copper", "plane")]
     cert.checks.append(_summary("copper", "铜层", copper_layers, against))
     cert.checks.append(_summary("openings", "阻焊和锡膏开窗", [r for r in cert.layers if r.info.kind in ("solder", "paste")], against))
-    client_holes, repeated = unique_holes(holes_from_drills(client_sources, drill_offset or offset))
+    client_holes, repeated = unique_holes(holes_from_drills(board, client_sources, drill_offset or offset))
     holes, precision = unique_holes(holes_from_board(board))[0], 0.0
-    from_fab = against_fab and bool(fab_sources.drills)
+    from_fab, unseen = against_fab and bool(fab_sources.drills), 0
     if from_fab:
+        unseen = cert.precheck.checks[0].details.get("not_compared", 0)
         precision = max(0.6 * mm(max(d.step, d.tool_step)) for d in fab_sources.drills)
-        holes = settled_holes(unique_holes(holes_from_drills(fab_sources, cert.precheck.drill_offset or cert.precheck.gerber_offset))[0], holes, precision)
-    cert.checks.append(_check_drills(holes, client_holes, against if from_fab else " PcbDoc ", precision, repeated))
+        holes = settled_holes(unique_holes(holes_from_drills(board, fab_sources, cert.precheck.drill_offset or cert.precheck.gerber_offset))[0], holes, precision)
+    cert.checks.append(_check_drills(holes, client_holes, against if from_fab else " PcbDoc ", precision, repeated, tuple(l.id for l in board.layers), unseen))
     cert.checks.append(_check_outline(cert, exported, offset))
     cert.checks.append(_summary("silk", "丝印图形", [r for r in cert.layers if r.info.kind == "silk"], against))
     ids = [l.id for l in board.layers]
@@ -581,25 +592,19 @@ def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: P
 
 
 def _check_outline(cert: Certificate, exported: Path, offset) -> Check:
-    """客户端轮廓层里的每个封闭图形，与 PcbDoc 的板框和板内开槽逐个对照形状。"""
+    """客户端轮廓层里画的线，与 PcbDoc 的板框和板内开槽逐条对照。"""
     wanted = board_contours(cert.board)
     if wanted[0][1].is_empty:
         return Check("outline", "板框", "skip", "PcbDoc 没有板框")
     text = next(((n, d.decode("latin-1")) for n, d in _iter_files(exported) if n.upper().endswith(".GKO")), None)
-    found = gerber_contours(text[1], text[0], offset) if text else []
-    missing, worst = [], 0.0
-    for name, shape in wanted:
-        distance, k = min(((shape.exterior.hausdorff_distance(p.exterior), k) for k, p in enumerate(found)), default=(math.inf, -1))
-        if distance > OUTLINE_TOLERANCE:
-            x, y = cert.point(shape.centroid.x, shape.centroid.y)
-            missing.append(f"{name}没有对上：中心 ({x}, {y})，{shape.bounds[2] - shape.bounds[0]:.2f} × {shape.bounds[3] - shape.bounds[1]:.2f} mm")
-        else:
-            found.pop(k)
-            worst = max(worst, distance)
-    extra = [f"客户端多出一个轮廓：{p.bounds[2] - p.bounds[0]:.2f} × {p.bounds[3] - p.bounds[1]:.2f} mm" for p in found]
-    details = {"contours": len(wanted), "cutouts": len(wanted) - 1, "missing": len(missing), "extra": len(extra), "worst_mm": round(worst, 5)}
-    if missing or extra:
-        return Check("outline", "板框", "fail", f"板框和板内开槽共 {len(wanted)} 个轮廓，{len(missing)} 个没有对上，多出 {len(extra)} 个", details, (missing + extra)[:10])
+    lost, extra, leaking, worst = compare_contours(wanted, gerber_lines(text[1], text[0], offset) if text else LineString())
+    size = lambda g: f"{g.bounds[2] - g.bounds[0]:.2f} × {g.bounds[3] - g.bounds[1]:.2f} mm"
+    place = lambda g: "({}, {})".format(*cert.point(g.centroid.x, g.centroid.y))
+    details = {"contours": len(wanted), "cutouts": len(wanted) - 1, "missing": len(lost), "extra": len(extra), "open": len(leaking), "worst_mm": round(worst, 5)}
+    if lost or extra or leaking:
+        found = [f"{len(lost)} 个没有对上"] * bool(lost) + [f"多出 {len(extra)} 处线"] * bool(extra) + [f"{len(leaking)} 个没有围拢"] * bool(leaking)
+        examples = [f"{name}没有对上：中心 {place(shape)}，{size(shape)}" for name, shape in lost] + [f"{name}没有围拢" for name in leaking] + [f"客户端多出来的线：{place(line)} 附近，{size(line)}" for line in extra]
+        return Check("outline", "板框", "fail", f"板框和板内开槽共 {len(wanted)} 个轮廓，" + "，".join(found), details, examples[:10])
     box = wanted[0][1].bounds
     return Check("outline", "板框", "pass", f"板框 {box[2] - box[0]:.2f} × {box[3] - box[1]:.2f} mm" + (f"，连同 {len(wanted) - 1} 处板内开槽" if len(wanted) > 1 else "") + "，形状一致", details)
 
@@ -609,8 +614,9 @@ def _check_rebuilt(cert: Certificate, files: dict, offset, reference: dict, hole
     total, lost, examples = 0, 0, []
     for layer in (l for l in cert.board.layers if l.plane):
         rebuilt = gerber_shape(*files[layer.id], cert.board, offset) if layer.id in files else Polygon()
-        before, after = joined(reference[layer.id], holes), joined(rebuilt, holes)
-        gone = [h for h, a, b in zip(holes, before, after) if a and not b]
+        here = [h for h in holes if h.passes(layer.id)]
+        before, after = joined(reference[layer.id], here), joined(rebuilt, here)
+        gone = [h for h, a, b in zip(here, before, after) if a and not b]
         total, lost = total + sum(before), lost + len(gone)
         examples += [f"{layer.name}：({cert.point(*h.start)[0]}, {cert.point(*h.start)[1]}) 处的孔断开了" for h in gone[:3]]
     if lost:

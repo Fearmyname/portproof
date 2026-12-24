@@ -19,13 +19,13 @@ import numpy as np
 import shapely
 from shapely import affinity, make_valid
 from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
-from shapely.ops import polygonize, unary_union
+from shapely.ops import linemerge, polygonize, unary_union
 from shapely.strtree import STRtree
 
 from .eprj3 import text_size
 from .fonts import drawn_shape, wrapped
 from .gerber import GerberError, _commands, _evaluate, is_gerber
-from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, arc_step, encloses, flatten, from_mm, mm, octagon_cut
+from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, arc_step, encloses, flatten, from_mm, mm
 from .masks import Masks, grown
 from .notes import Notes
 from .planes import solve_plane
@@ -36,6 +36,7 @@ COPPER_TOLERANCE = 0.025  # mm：一边的铜超出另一边这么多才算差�
 MASK_TOLERANCE = 0.01  # mm：阻焊、锡膏层更严
 SILK_TOLERANCE = 0.05  # mm：丝印
 OUTLINE_TOLERANCE = 0.02  # mm：板框和板内开槽的轮廓
+HOLE_EDGE = 0.005  # mm：判断铜是不是在孔里时，孔往外放这么多
 PLANE_SIZE = 10  # mm：外接矩形的长边超过它才算内电层的整片铜，免得把断开的焊盘自己那一圈也算作接着
 SEGMENTS = 12  # 四分之一圆的段数：0.5 mm 的圆，弦与弧最多差 1 µm
 NOISE = 1e-5  # mm²，小于它的碎片是数值误差
@@ -142,7 +143,7 @@ def render(text: str, name: str = "", lines: list | None = None):
         if len(contour) > 3:
             polygon = Polygon(contour)
             # 带孔的铜皮常用零宽的缝把孔并进外轮廓。默认的修复方法在两条缝重合时会算错，要用 structure
-            shapes.append(polygon if polygon.is_valid else make_valid(polygon, method="structure", keep_collapsed=False))
+            shapes.append(_solid(polygon))
         contour = []
 
     for kind, word in _commands(text, name):
@@ -264,7 +265,7 @@ def _in_cells(shapes: np.ndarray) -> dict[tuple[int, int], np.ndarray]:
             for j in range(j0, j1):
                 piece = _clip(column, i * CELL, j * CELL, (i + 1) * CELL, (j + 1) * CELL)
                 if not piece.is_empty:
-                    found.setdefault((i, j), []).append(piece if piece.is_valid else make_valid(piece, method="structure", keep_collapsed=False))
+                    found.setdefault((i, j), []).append(_solid(piece))
     return {cell: _polygons(np.array(parts, dtype=object)) for cell, parts in found.items()}
 
 
@@ -449,35 +450,65 @@ def gerber_files(sources: Path | Sources, board: Board) -> dict[int, tuple[str, 
     return found
 
 
-def gerber_shape(name: str, text: str, board: Board, offset: tuple[int, int], copper: bool = True):
-    """一个 Gerber 文件的图形，换到 PcbDoc 的坐标系。
+def gerber_shape(name: str, text: str, board: Board, offset: tuple[int, int], copper: bool = True, mirrored: bool = False):
+    """一个 Gerber 文件的图形，换到 PcbDoc 的坐标系。mirrored：整套是左右镜像输出的，见 precheck.Sources。
 
     负片铜层用板框减去画出来的部分还原成铜。阻焊层在 X2 属性里也标着“负”，但画出来的就是开窗，不用反转。
     """
-    shape = affinity.translate(render(text, name), mm(offset[0]), mm(offset[1]))
+    shape = render(text, name)
+    shape = affinity.translate(affinity.scale(shape, -1, 1, origin=(0, 0)) if mirrored else shape, mm(offset[0]), mm(offset[1]))
     return outline_shape(board).difference(shape) if copper and _negative(name, text) else shape
 
 
-def outline_shape(board: Board) -> Polygon:
-    return Polygon([(mm(x), mm(y)) for x, y in flatten(board.outline)]) if encloses(board.outline) else Polygon()
+def _solid(shape):
+    """轮廓来回画过、自己碰到自己的，整理成合法的面。"""
+    return shape if shape.is_valid else make_valid(shape, method="structure", keep_collapsed=False)
+
+
+def _ring(vertices) -> Polygon:
+    return Polygon([(mm(x), mm(y)) for x, y in flatten(vertices)]) if encloses(vertices) else Polygon()
+
+
+def outline_shape(board: Board):
+    """板框围成的面。"""
+    return _solid(_ring(board.outline))
 
 
 def board_contours(board: Board) -> list[tuple[str, Polygon]]:
-    """做板时要铣的轮廓：板框，加上板内开槽。"""
-    found = [("板框", outline_shape(board))]
+    """做板时要铣的轮廓：板框，加上板内开槽。轮廓照文件里的样子，板边上有来回画过的线时不是合法的面（盲测 D1、D24、D30）。"""
+    found = [("板框", _ring(board.outline))]
     for r in board.regions:
         if r.cutout and encloses(r.outline):
             owner = board.components[r.component].designator if r.component is not None else None
-            found.append((f"开槽{f'（{owner}）' if owner else ''}", Polygon([(mm(x), mm(y)) for x, y in flatten(r.outline)])))
+            found.append((f"开槽{f'（{owner}）' if owner else ''}", _ring(r.outline)))
     return found
 
 
-def gerber_contours(text: str, name: str, offset: tuple[int, int]) -> list[Polygon]:
-    """轮廓层里线条围成的各个封闭图形，换到 PcbDoc 的坐标系。"""
+def gerber_lines(text: str, name: str, offset: tuple[int, int]):
+    """轮廓层里画的线（不管线宽），换到 PcbDoc 的坐标系。"""
     lines: list = []
     render(text, name, lines)
-    found = [Polygon(p.exterior) for p in polygonize(unary_union(lines))] if lines else []
-    return [affinity.translate(p, mm(offset[0]), mm(offset[1])) for p in found]
+    return affinity.translate(unary_union(lines), mm(offset[0]), mm(offset[1])) if lines else LineString()
+
+
+def compare_contours(wanted: list[tuple[str, Polygon]], drawn) -> tuple[list[tuple[str, Polygon]], list, list[str], float]:
+    """轮廓层里的线与应有的轮廓两个方向对照：(没画全的轮廓, 多出来的线, 画全了却没有围拢的轮廓, 最大偏差 mm)。
+
+    比的是线，不是线围成的一块块：开槽伸出板边时线会交叉，围成的块和原来的轮廓不是一一对应的（盲测 D11）；
+    板边上几条线没有正好接上时，又会围出几个看不见的小块（D30）。
+    """
+    rings = unary_union([shape.exterior for _, shape in wanted])
+    near = drawn.buffer(OUTLINE_TOLERANCE)
+    missing = [(name, shape) for name, shape in wanted if not shape.exterior.difference(near).is_empty]
+    rest = drawn.difference(rings.buffer(OUTLINE_TOLERANCE))
+    extra = list(getattr(linemerge(rest) if rest.geom_type == "MultiLineString" else rest, "geoms", [rest])) if not rest.is_empty else []
+    faces, leaking = [*polygonize(drawn)], []
+    for name, shape in wanted:  # 围拢了的，里面的每一块都不会越过它；有缺口的，会和外面连成一块
+        inner, outer = (_solid(shape).buffer(d) for d in (-OUTLINE_TOLERANCE, OUTLINE_TOLERANCE))
+        inside = [f for f in faces if f.intersects(inner)]
+        if not any(name is n for n, _ in missing) and not (all(outer.covers(f) for f in inside) and inner.difference(unary_union(inside)).area < NOISE):
+            leaking.append(name)
+    return missing, extra, leaking, 0.0 if drawn.is_empty else drawn.hausdorff_distance(rings)
 
 
 # ---- PcbDoc → 图形 ----
@@ -495,13 +526,13 @@ class Primitive:
 
 
 def _placed(shape: str, size: tuple[float, float], radius: float, rotation: float, x: float, y: float) -> Polygon:
-    """焊盘或开窗的图形。"""
+    """焊盘或开窗的图形。radius 是圆角半径，八边形的是四角各切掉多少。"""
     w, h = size
     if shape == "round":
         r = min(w, h) / 2
         body = (Point(0, 0) if w == h else LineString([(r - w / 2, r - h / 2), (w / 2 - r, h / 2 - r)])).buffer(r, quad_segs=SEGMENTS)
     elif shape == "octagon":
-        c = octagon_cut(w, h)
+        c = radius
         body = Polygon([(-w / 2 + c, -h / 2), (w / 2 - c, -h / 2), (w / 2, -h / 2 + c), (w / 2, h / 2 - c), (w / 2 - c, h / 2), (-w / 2 + c, h / 2), (-w / 2, h / 2 - c), (-w / 2, -h / 2 + c)])
     else:
         r = min(radius, w / 2 - 1e-6, h / 2 - 1e-6) if shape == "rounded_rect" else 0
@@ -511,11 +542,16 @@ def _placed(shape: str, size: tuple[float, float], radius: float, rotation: floa
 
 
 def pad_copper(board: Board, p, layer: int, unit: float = mm(1)) -> Polygon:
-    """焊盘在某一铜层上的铜皮。自定义形状是基本形状加上另存的那块区域。unit 是一个内部单位换算成多少，默认 mm。"""
-    shape, size, radius = p.on_side(layer)
-    body = _placed(shape, (size[0] * unit, size[1] * unit), radius * unit, p.rotation, *(v * unit for v in p.centre(layer)))
-    extra = [copper_shape("regions", board.regions[k], unit, SEGMENTS) for side, k in p.custom if side == layer]
-    return unary_union([body, *(s for s in extra if s is not None)]) if extra else body
+    """焊盘在某一铜层上的铜皮，或者画在丝印等层上的“焊盘”在那一层上的图形。unit 是一个内部单位换算成多少，默认 mm。
+
+    自定义形状的就是另存的那块区域，基本形状伸出去的部分不画（盲测 D25）。
+    """
+    own = [s for side, k in p.custom if side == layer and (s := copper_shape("regions", board.regions[k], unit, SEGMENTS)) is not None]
+    if own:
+        return unary_union(own)
+    side = TOP_LAYER if p.graphic else layer
+    shape, size, radius = p.on_side(side)
+    return _placed(shape, (size[0] * unit, size[1] * unit), radius * unit, p.rotation, *(v * unit for v in p.centre(side)))
 
 
 def window_shape(board: Board, w, unit: float = mm(1)) -> Polygon:
@@ -544,6 +580,7 @@ class Source:
         self._primitives: dict[int, list[Primitive]] = {}
         self._trees: dict[int, STRtree] = {}
         self._texts: dict[int, object] = {}
+        self._drilled: dict[int, STRtree] = {}
 
     def _owner(self, kind: str, obj) -> str:
         return owner(self.board, kind, obj)
@@ -552,8 +589,8 @@ class Source:
         """直接画在这一层上的走线、圆弧、填充、区域，以及画在丝印等层上的“焊盘”。"""
         b = self.board
         for p in b.pads:
-            if p.graphic and p.layer == layer:
-                yield Primitive("pads", p.index, self._owner("pads", p), None, pad_copper(b, p, TOP_LAYER))
+            if p.graphic and p.layer == layer and not p.covered:
+                yield Primitive("pads", p.index, self._owner("pads", p), None, pad_copper(b, p, layer))
         for kind in ("tracks", "arcs", "fills", "regions"):
             for obj in getattr(b, kind):
                 if obj.layer == layer and not obj.keepout and getattr(obj, "pad", None) is None:
@@ -579,7 +616,7 @@ class Source:
                 continue
             yield Primitive("pads", p.index, self._owner("pads", p), b.net_name(p.net), pad_copper(b, p, layer))
         for v in b.vias:
-            if layer in v.hidden:
+            if layer in v.hidden or not v.passes(layer):
                 continue
             yield Primitive("vias", v.index, self._owner("vias", v), b.net_name(v.net), Point(mm(v.x), mm(v.y)).buffer(mm(v.on_layer(layer)) / 2, quad_segs=SEGMENTS))
         yield from self._drawn(layer)
@@ -602,11 +639,16 @@ class Source:
             for obj in getattr(b, kind):
                 for number, e in self.masks.on_copper(kind, obj):
                     if number == layer:
-                        for part in grown(obj, e) if kind == "regions" else [obj]:
-                            shape = copper_shape(kind, part, mm(1), SEGMENTS)
-                            if shape is not None:
-                                shape = shape if kind == "regions" or not e else shape.buffer(mm(e), join_style="mitre" if kind == "fills" else "round")
-                                yield Primitive(kind, obj.index, self._owner(kind, obj), None, shape)
+                        shapes = (copper_shape(kind, part, mm(1), SEGMENTS) for part in grown(obj, e))
+                        yield from (Primitive(kind, obj.index, self._owner(kind, obj), None, shape) for shape in shapes if shape is not None)
+
+    def drilled(self, layer: int, shape) -> bool:
+        """这一小块铜是不是整个在孔里。会被钻掉，有没有都一样。"""
+        if layer not in self._drilled:
+            from .connectivity import holes_from_board
+
+            self._drilled[layer] = STRtree([h.shape(HOLE_EDGE) for h in holes_from_board(self.board) if h.passes(layer)])
+        return len(self._drilled[layer].query(shape, predicate="within")) > 0
 
     def arc_edges(self, layer: int, margin: float):
         """这一层上全部圆弧的边，往两边各加宽 margin：圆弧图元，以及区域轮廓里的圆弧。"""
@@ -627,7 +669,8 @@ class Source:
         found = [w for w in self.masks.windows() if w.layer == layer and w.shape in ("rect", "octagon") and w.expansion > 0 and w.custom is None]
         if not found:
             return Polygon()
-        pads, windows = ([_placed(w.shape, (mm(w.width - 2 * e * w.expansion), mm(w.height - 2 * e * w.expansion)), 0, w.rotation, mm(w.x), mm(w.y)) for w in found] for e in (1, 0))
+        cut = lambda w, e: w.radius * (1 - 2 * e * w.expansion / min(w.width, w.height)) if w.shape == "octagon" else 0
+        pads, windows = ([_placed(w.shape, (mm(w.width - 2 * e * w.expansion), mm(w.height - 2 * e * w.expansion)), mm(cut(w, e)), w.rotation, mm(w.x), mm(w.y)) for w in found] for e in (1, 0))
         return unary_union(list(shapely.difference(windows, shapely.buffer(pads, [mm(w.expansion) for w in found], quad_segs=SEGMENTS))))
 
     def artwork(self, layer: int):

@@ -2,8 +2,9 @@
 
 相减没有差别，就说明原厂文件与 PcbDoc 是同一版本，可以当参照。有差别时分三种情况：
 
-- Altium 的导出选项造成的，不算差别。目前认得三种：把某个机械层叠加到每一张图上（Mechanical Layers to Add to All
-  Plots）；不输出中间层上没有连接的焊环（没有勾 Include unconnected mid-layer pads）；圆弧画成折线（Use Software Arcs）。
+- Altium 的导出选项造成的，不算差别。目前认得四种：把某个机械层叠加到每一张图上（Mechanical Layers to Add to All
+  Plots）；不输出中间层上没有连接的焊环（没有勾 Include unconnected mid-layer pads）；圆弧画成折线（Use Software Arcs）；
+  整套图左右镜像（Mirror）。孔里的铜会被钻掉，有没有也不算差别。
 - 孔和铜层对得上，或者只有零星几处不同：是同一块板子。不同的地方可能是导出 Gerber 以后又改过，也可能是我们没有读对，
   都要列出来请人看。这几处改用 PcbDoc 的读取结果，其余照样以原厂文件为准，见 patched()。
   其中小到不影响制造的（见 TRIFLE），多半是铺铜重灌时的舍入，不算差别，只提一句。
@@ -25,7 +26,7 @@ from shapely.ops import unary_union
 
 from .artwork import (Difference, LayerInfo, LayerResult, Source, assemble, beyond, compare_layer, copper_number, gerber_files, gerber_shape, layer_list, merge,
                       overlap, resolution, subtract)
-from .ir import BOTTOM_LAYER, TOP_LAYER, Board, default_layer_name, mm
+from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, default_layer_name, mm
 from .precheck import Sources
 from .shapes import copper_shape
 
@@ -47,6 +48,7 @@ class FabLayer:
     rings: int = 0  # 补回来的焊环个数
     trifles: list[Difference] = field(default_factory=list)  # 小到可以忽略的差别，不在 result.differences 里
     chords: list[Difference] = field(default_factory=list)  # 圆弧画成折线带来的差别，同样不在里面
+    drilled: list[Difference] = field(default_factory=list)  # 整个在孔里、会被钻掉的，同样不在里面
     arcs: object = None  # 整个文件没有一段圆弧、板上却有时，全部圆弧的边占的地方
 
 
@@ -63,7 +65,7 @@ class FabArtwork:
     def patched(self, layer: int, source: Source):
         """当参照用的图形：与 PcbDoc 对不上的那几处、画成折线的圆弧，换成 PcbDoc 的读取结果。"""
         found = self.layers[layer]
-        changed = found.result.differences + found.trifles
+        changed = found.result.differences + found.trifles + found.drilled
         zones = [unary_union([d.shape for d in changed]).buffer(found.info.tolerance + self.slack + AROUND)] if changed else []
         zones += [found.arcs] if found.arcs is not None else []  # 折线与圆弧差得恰好在容差上下的，也不拿来比
         if not zones:
@@ -92,10 +94,13 @@ def _with_rings(board: Board, source: Source, layer: int, shape) -> tuple[object
     """把原厂文件省略的焊环补回来。只补碰不到别的网络的：碰得到就不是没用的焊环，要当差别报出来。"""
     items = source.primitives(layer)
     # 焊环靠里一点取一圈点，看有没有铜。贴着铜皮的焊环，边上会有一点重叠，所以不取边上的点
-    rings = [(p, core) for p in items if p.kind in ("pads", "vias") and getattr(board, p.kind)[p.index].hole > 0 and not (core := p.shape.buffer(-0.03)).is_empty]
+    # 各层都有的焊盘没有孔也算，例如拿来当基准点的（盲测 D31）
+    through = lambda p: p.kind == "vias" and board.vias[p.index].hole > 0 or p.kind == "pads" and board.pads[p.index].layer == MULTI_LAYER
+    rings = [(p, core) for p in items if through(p) and not (core := p.shape.buffer(-0.03)).is_empty]
     if not rings:
         return shape, 0
-    points = shapely.line_interpolate_point(np.array([core.exterior for _, core in rings])[:, None], np.linspace(0, 1, 24, endpoint=False)[None, :], normalized=True)
+    biggest = lambda core: max(getattr(core, "geoms", [core]), key=lambda g: g.area)  # 异形的焊盘往里收一点可能断成几块
+    points = shapely.line_interpolate_point(np.array([biggest(core).exterior for _, core in rings])[:, None], np.linspace(0, 1, 24, endpoint=False)[None, :], normalized=True)
     shapely.prepare(shape)
     absent = shapely.contains_xy(shape, shapely.get_x(points), shapely.get_y(points)).mean(axis=1) < 0.5
     tree = STRtree([p.shape for p in items])
@@ -109,7 +114,7 @@ def read_fab(board: Board, sources: Sources, offset: tuple[int, int], source: So
     infos = {info.altium: info for info in layer_list(board) if info.altium in files}
     planes = {n for n, info in infos.items() if info.kind == "plane"}
     pool = ThreadPoolExecutor(3)  # 图形运算不占着解释器，几层一起算能快不少
-    raw = dict(zip(infos, pool.map(lambda n: gerber_shape(*files[n], board, offset, infos[n].kind in ("copper", "plane")), infos)))
+    raw = dict(zip(infos, pool.map(lambda n: gerber_shape(*files[n], board, offset, infos[n].kind in ("copper", "plane"), sources.mirrored), infos)))
     overlays = _overlays(board, raw, planes)
     added = unary_union(list(overlays.values())).buffer(0.002) if overlays else Polygon()
     art = FabArtwork(overlays=[default_layer_name(n) for n in overlays], slack=max((resolution(text) for _, text in files.values()), default=0.0),
@@ -129,10 +134,12 @@ def read_fab(board: Board, sources: Sources, offset: tuple[int, int], source: So
             near = shapely.prepared.prep(arcs)
             chords = [d for d in result.differences if near.covers(d.shape)]
             arcs = None if arcs.is_empty else arcs
-        rest = [d for d in result.differences if not any(d is c for c in chords)]
+        # 去掉焊环的过孔，有的 Altium 会在孔的正中画一个和孔一样大的圆点（盲测 D39）
+        drilled = [d for d in result.differences if source.drilled(n, d.shape)] if info.kind in ("copper", "plane") else []
+        rest = [d for d in result.differences if not any(d is c for c in chords + drilled)]
         trifles = [d for d in rest if d.area < TRIFLE]
         result.differences = [d for d in rest if d.area >= TRIFLE]
-        return FabLayer(info, files[n][0], shape, result, rings, trifles, chords, arcs)
+        return FabLayer(info, files[n][0], shape, result, rings, trifles, chords, drilled, arcs)
 
     with pool:
         art.layers = dict(zip(infos, pool.map(compare, infos)))

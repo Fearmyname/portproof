@@ -276,6 +276,42 @@ def test_a_killed_service_still_leaves_everything_as_it_was(tmp_path, running):
         assert not program.state["running"]
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Windows 上不能给别的进程发这种信号")
+@pytest.mark.parametrize("sign", ["SIGTERM", "SIGHUP"], ids=["被结束", "终端窗口被关掉"])
+def test_a_command_cut_short_leaves_nothing_behind(tmp_path, sign):
+    program = Program(tmp_path, running=False, sessions=[])
+    before = program.state
+    (tmp_path / "板.PcbDoc").write_bytes(build_cfb(sample_pcbdoc()))
+    environment = {**os.environ, "PYTHONPATH": str(Path(eda.__file__).parents[1]), "TMPDIR": str(tmp_path)}
+    command = subprocess.Popen([sys.executable, "-m", "portproof", "migrate", str(tmp_path / "板.PcbDoc"), "--no-open", "--client", str(program.path)],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=environment)
+    deadline = time.monotonic() + 30
+    while sum("portproof-" in s["path"] for s in program.state["sessions"]) < 2:  # 等两份副本都在隐藏窗口里打开
+        assert time.monotonic() < deadline and command.poll() is None
+        time.sleep(0.05)
+    command.send_signal(getattr(signal, sign))
+    command.communicate(timeout=5)
+    while program.state != before | {"count": program.state["count"]} or list(tmp_path.glob("portproof-*")):
+        assert time.monotonic() < deadline, program.state
+        time.sleep(0.1)
+    assert command.returncode == 128 + getattr(signal, sign) and not (tmp_path / "板-portproof").exists()
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="Windows 上没有 nohup")
+def test_started_with_nohup_it_outlives_the_terminal(monkeypatch):
+    from portproof import cli
+
+    before, seen = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}, {}
+    monkeypatch.setattr(cli, "cmd_cases", lambda args: seen.update({s: signal.getsignal(s) for s in before}) or 0)
+    try:
+        for hang_up, wanted in ((signal.SIG_IGN, signal.SIG_IGN), (signal.SIG_DFL, cli._cut_short)):
+            signal.signal(signal.SIGHUP, hang_up)
+            assert cli.main(["cases"]) == 0 and seen == {signal.SIGTERM: cli._cut_short, signal.SIGHUP: wanted}
+    finally:
+        for sign, handler in before.items():
+            signal.signal(sign, handler)
+
+
 def test_a_service_killed_while_starting_the_client_is_cleaned_up(tmp_path):
     """窗口已经打开，编号还没拿到就被结束了：什么都没来得及记下。"""
     program = Program(tmp_path, running=True, sessions=[{"sessionId": "11", "status": "alive", "path": "", "headless": True, "origin": "cli"}])

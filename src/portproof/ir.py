@@ -224,14 +224,25 @@ class MaskSetting:
     paste: int = 0  # 锡膏扩展，只对贴片焊盘有意义
     paste_manual: bool = False
     tented: tuple[bool, bool] = (False, False)  # 顶面、底面盖油，优先于扩展量
+    from_hole: bool = False  # 手动的阻焊扩展从孔边算起，不是从铜皮边上（Altium 的 From Hole Edge）
 
 
-def octagon_cut(width: float, height: float) -> float:
-    """八边形焊盘的四个角各切掉多少：长宽相等的是正八边形，不相等的切短边的四分之一。
+def release(version: str) -> float:
+    """"Release 17.1" → 17.1。更早的格式没有这样写，算 0。"""
+    match = re.fullmatch(r"Release (\d+(?:\.\d+)?)", version.strip())
+    return float(match[1]) if match else 0.0
 
-    原厂 Gerber 的光圈就是这样写的：前者是 P,…X8X22.5（盲测 B2），后者是 OCTAGON 宏（B4、B5、B23）。
+
+OCTAGONS_CHANGED = 17.1, 23.6  # 长宽相等的八边形焊盘：见过的最晚的旧画法、最早的新画法。中间从哪一版开始变的不知道
+
+
+def octagon_cut(width: float, height: float, regular: bool = False) -> float:
+    """八边形焊盘的四个角各切掉多少：短边的四分之一。
+
+    旧版 Altium（regular）把长宽相等的画成正八边形。都是照原厂 Gerber 的光圈量的：17.1 的写成 P,…X8X22.5（盲测 B2、D14），
+    25.5 的写成 OCTAGON 宏，切四分之一（D22）；长宽不等的，新旧版都切四分之一（B4、B5、B23）。
     """
-    return width * (1 - math.tan(math.pi / 8)) / 2 if width == height else min(width, height) / 4
+    return width * (1 - math.tan(math.pi / 8)) / 2 if regular and width == height else min(width, height) / 4
 
 
 @dataclass(frozen=True)
@@ -265,14 +276,15 @@ class Pad:
     size_mid: tuple[int, int] = (0, 0)
     shape_mid: str = ""
     corner_radius: tuple[int, int, int] = (0, 0, 0)  # 顶层、底层、中间层圆角：占短边一半的百分比（0–100），只对 rounded_rect 有意义
-    hole_shape: str = ""  # round / square / slot；贴片焊盘为空
-    slot_length: int = 0  # 槽孔全长，含两端半圆；不是槽孔时为 0
+    hole_shape: str = ""  # round / square / slot；贴片焊盘为空。square 可以是长方形的
+    slot_length: int = 0  # 槽孔、长方孔的全长，槽孔含两端半圆；圆孔、方孔为 0
     slot_rotation: float = 0.0
     stack_mode: int = 0  # 0 简单，1 顶-中-底，2 全叠层（各中间层的尺寸尚未展开）
     mask: MaskSetting | None = None  # None：记录太短，没有这些字段
     offsets: tuple[tuple[int, int], ...] = ()  # 铜皮中心相对 (x, y) 的偏移：顶层、中间层、底层，没有旋转时的方向；空表示都没有偏移
     hidden: frozenset[int] = frozenset()  # 去掉了焊环的中间信号层（Altium 的 Remove Unused Pad Shapes）。铺铜会靠得更近，把焊环画回去就可能短路
-    custom: tuple[tuple[int, int], ...] = ()  # 自定义形状：((层, 区域序号), …)，这一层的铜皮是基本形状加上那块区域
+    custom: tuple[tuple[int, int], ...] = ()  # 自定义形状：((层, 区域序号), …)，这一层的铜皮就是那块区域，不含基本形状
+    regular_octagon: bool = False  # 长宽相等的八边形画成正八边形，见 octagon_cut()
 
     @property
     def graphic(self) -> bool:
@@ -284,6 +296,11 @@ class Pad:
         """只画在某个内层上的焊盘，例如放在内层的网络连接点。嘉立创EDA 的焊盘只能在顶层、底层或者贯穿各层。"""
         return self.layer not in (TOP_LAYER, BOTTOM_LAYER, MULTI_LAYER) and is_copper(self.layer)
 
+    @property
+    def covered(self) -> bool:
+        """画在阻焊层上的“焊盘”，这一面又设了盖油：Altium 不输出它（盲测 D26）。"""
+        return self.mask is not None and (self.layer == 37 and self.mask.tented[0] or self.layer == 38 and self.mask.tented[1])
+
     def centre(self, side: int) -> tuple[int, int]:
         """这一层上铜皮的中心。有偏移的焊盘，(x, y) 是孔的位置，铜皮不以它为中心；贴片焊盘也可以有偏移。"""
         if not self.offsets:
@@ -292,8 +309,16 @@ class Pad:
         a = math.radians(self.rotation)
         return round(self.x + dx * math.cos(a) - dy * math.sin(a)), round(self.y + dx * math.sin(a) + dy * math.cos(a))
 
+    def copper_size(self, side: int, regions: list["Region"]) -> tuple[int, int]:
+        """铜皮的外接尺寸。自定义形状的按区域量，圆弧要展开：半圆只有两个顶点。"""
+        own = [p for layer, index in self.custom if layer == side for p in flatten(regions[index].outline)]
+        if not own:
+            return self.on_side(side)[1]
+        xs, ys = zip(*own)
+        return round(max(xs) - min(xs)), round(max(ys) - min(ys))
+
     def on_side(self, side: int) -> tuple[str, tuple[int, int], int]:
-        """某一层上的 (形状, 尺寸, 圆角半径)，圆角半径为内部单位。中间层都一样，给哪一层的编号都行。
+        """某一层上的 (形状, 尺寸, 圆角半径)，圆角半径为内部单位；八边形的第三项是四角各切掉多少。中间层都一样，给哪一层的编号都行。
 
         顶、中、底分开设尺寸的焊盘，某一层的尺寸可以是 0，意思是那一层没有铜（盲测 B2 的 USB 座定位脚）。
         """
@@ -306,8 +331,13 @@ class Pad:
                 size = self.size_top
         else:
             shape, size, percent = self.shape_top, self.size_top, self.corner_radius[0]
-        radius = round(percent / 100 * min(size) / 2) if shape == "rounded_rect" else 0
+        radius = round(percent / 100 * min(size) / 2) if shape == "rounded_rect" else round(octagon_cut(*size, self.regular_octagon)) if shape == "octagon" else 0
         return shape, size, radius
+
+    @property
+    def slot(self) -> int:
+        """长孔（槽孔、长方孔）的全长减去宽，也就是铣刀要走多远。圆孔、方孔为 0。"""
+        return max(0, self.slot_length - self.hole) if self.hole > 0 else 0
 
 
 @dataclass(frozen=True)
@@ -324,6 +354,11 @@ class Via:
     mask: MaskSetting | None = None
     hidden: frozenset[int] = frozenset()  # 同 Pad.hidden
     stack: tuple[int, ...] = ()  # 第 1–32 层各自的直径；各层都与 diameter 相同时为空
+    layers: tuple[int, ...] = ()  # 盲孔、埋孔经过的铜层，按叠层顺序；通孔为空
+
+    def passes(self, layer: int) -> bool:
+        """有没有经过某一铜层。"""
+        return not self.layers or layer in self.layers
 
     def on_layer(self, layer: int) -> int:
         """某一铜层上的直径。"""
@@ -615,6 +650,7 @@ class Board:
             "through_hole_pads": sum(1 for p in self.pads if p.hole > 0),
             "pins": len(self._pins()),
             "vias": len(self.vias),
+            "blind_vias": sum(1 for v in self.vias if v.layers),
             "tracks": len(self.tracks),
             "arcs": len(self.arcs),
             "texts": len(self.texts),

@@ -79,6 +79,7 @@ def test_reads_sample_board():
         "through_hole_pads": 1,
         "pins": 2,
         "vias": 1,
+        "blind_vias": 0,
         "tracks": 2,
         "arcs": 1,
         "texts": 2,
@@ -339,10 +340,22 @@ def test_pads_on_other_layers_are_drawings():
     assert list(board.pad_netlist()) == [("R1", "1"), ("R1", "3")]
 
 
-def test_slot_shorter_than_its_width_lies_across():
-    slot = pad_record("1", net=0, component=0, x=0, y=0, hole=60 * MIL, layer=74, sub6=pad_sub6(hole_shape=2, slot_length=20 * MIL))
-    pad = read(sample_pcbdoc(**storage("Pads6", [slot]))).pads[0]
-    assert (pad.hole, pad.slot_length, pad.slot_rotation) == (20 * MIL, 60 * MIL, 90.0)
+@pytest.mark.parametrize("code, shape", [(1, "square"), (2, "slot")])
+def test_hole_shorter_than_its_width_lies_across(code, shape):
+    """槽孔和长方孔都有长度（盲测 D22 的 6 个长方孔）。"""
+    record = pad_record("1", net=0, component=0, x=0, y=0, hole=60 * MIL, layer=74, sub6=pad_sub6(hole_shape=code, slot_length=20 * MIL))
+    pad = read(sample_pcbdoc(**storage("Pads6", [record]))).pads[0]
+    assert (pad.hole_shape, pad.hole, pad.slot_length, pad.slot_rotation, pad.slot) == (shape, 20 * MIL, 60 * MIL, 90.0, 40 * MIL)
+
+
+@pytest.mark.parametrize("version, regular", [("Release 17.1", True), ("Release 23.6", False)])
+def test_how_an_octagon_is_drawn_depends_on_the_version(version, regular):
+    """长宽相等的八边形焊盘，旧版 Altium 画成正八边形，新版四角各切短边的四分之一（盲测 B2、D14 与 D22）。"""
+    record = pad_record("1", net=0, component=0, x=0, y=0, shape=3, size=(60 * MIL, 60 * MIL))
+    info = storage("FileVersionInfo", [prop_record({"COUNT": "1", "VER0": codepoints(version)})])
+    pad = read(sample_pcbdoc(**storage("Pads6", [record]), **info)).pads[0]
+    shape, _, cut = pad.on_side(1)
+    assert shape == "octagon" and cut / MIL == pytest.approx(60 * (1 - math.sqrt(0.5)) if regular else 15, abs=1e-3)
 
 
 def test_copper_drawn_on_the_multi_layer_is_on_every_signal_layer():
@@ -391,6 +404,8 @@ def test_linear_dimension_is_drawn():
                      (100, 300, 160, 320), (100, 300, 160, 280), (1100, 300, 1040, 320), (1100, 300, 1040, 280)}
     assert [t.text for t in board.texts if t.source == "dimension"] == ["25.40mm"]
     assert len(board.lost_dimensions) == 1  # 别的种类还不会画，要说明
+    old = read(sample_pcbdoc(**storage("Dimensions6", [prop_record({**values, "DIMENSIONKIND": "8"}, prefix=b"\x08\x00")])))
+    assert old.lost_dimensions == () and not any(t.dimension for t in old.tracks)  # 旧式的，线和数值本来就另存着
 
 
 def test_via_sizes_per_layer():
@@ -399,3 +414,31 @@ def test_via_sizes_per_layer():
     uneven, plain = read(sample_pcbdoc(**storage("Vias6", vias))).vias
     assert uneven.stack == sizes and [uneven.on_layer(k) // MIL for k in (1, 2, 32)] == [60, 24, 40]
     assert plain.stack == () and plain.on_layer(32) == 60 * MIL
+
+
+def test_size_zero_on_a_middle_layer_means_no_ring_there():
+    """盲测 D39：759 个过孔用这种办法去掉中间层上的焊环。"""
+    sizes = [24 * MIL] * 32
+    sizes[2] = 0
+    via = read(sample_pcbdoc(**storage("Vias6", [via_record(net=0, x=0, y=0, diameter=24 * MIL, hole=12 * MIL, stack=tuple(sizes))]))).vias[0]
+    assert (via.stack, via.hidden) == ((), frozenset({3}))
+
+
+def test_flag_of_a_via_behind_the_table_of_sizes():
+    """“从孔边算起”的标志在一段长短不定的数据后面：盲测 D39 的过孔记录有 330 到 519 字节的 8 种长度。"""
+    record = lambda flag, table: via_record(net=0, x=0, y=0, diameter=24 * MIL, hole=12 * MIL, solder=(MIL, MIL), from_hole=flag, table=table)
+    vias = read(sample_pcbdoc(**storage("Vias6", [record(flag, table) for table in (0, 1, 4) for flag in (True, False)]))).vias
+    assert [v.mask.from_hole for v in vias] == [True, False] * 3 and {v.mask.solder for v in vias} == {(MIL, MIL)}
+
+
+def test_layers_a_blind_via_passes():
+    """按叠层顺序数，编号不一定连续：盲测 D38 的叠层是 1、4、2、3、5、32。"""
+    from portproof.ir import Layer
+    from portproof.pcbdoc import _passed
+
+    stack = [Layer(n, "", False, 1) for n in (1, 4, 2, 3, 5, 32)]
+    assert [_passed(a, b, stack) for a, b in ((1, 4), (2, 4), (4, 3), (5, 32))] == [(1, 4), (4, 2), (4, 2, 3), (5, 32)]
+    assert _passed(1, 32, stack) == () == _passed(1, 7, stack)  # 通孔；起止层不在叠层里的也按通孔
+    board = read(sample_pcbdoc(**storage("Vias6", [via_record(net=0, x=0, y=0, diameter=24 * MIL, hole=12 * MIL, span=span) for span in ((1, 39), (1, 32))])))
+    assert [(v.layers, [v.passes(l.id) for l in board.layers]) for v in board.vias] == [((1, 39), [True, True, False]), ((), [True, True, True])]
+    assert board.counts()["blind_vias"] == 1

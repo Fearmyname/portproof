@@ -36,6 +36,7 @@ from .ir import (
     UNITS_PER_MIL,
     Board,
     Component,
+    MaskSetting,
     Pad,
     Region,
     Vertex,
@@ -44,8 +45,9 @@ from .ir import (
     natural_key,
     encloses,
     flatten,
-    octagon_cut,
+    release,
     signed_sweep,
+    OCTAGONS_CHANGED,
 )
 
 # 嘉立创EDA 的层编号（ELayerCode）
@@ -341,6 +343,11 @@ def _ray_hits(ring: list[tuple], mx: float, my: float):
                 yield ix - mx, k, (ix, my), math.copysign(d, s)
 
 
+def _pieces(shape) -> list:
+    """图形分成的几块，大的在前。单位与 IR 相同。"""
+    return sorted((g for g in getattr(shape, "geoms", [shape]) if g.geom_type == "Polygon" and g.area > MIN_AREA * UNITS_PER_MIL**2), key=lambda g: -g.area)
+
+
 def keyhole(outer: list[tuple], holes: list[list[tuple[float, float]]]) -> list[tuple]:
     """把带孔的区域连成一个环：从每个孔最右的点向 +x 引一条零宽的缝接到外轮廓上。
 
@@ -472,7 +479,7 @@ def _pad_def(pad: Pad, side: int, x: float, y: float, angle: float) -> dict:
     RECT 的 radius 是圆角占短边一半的百分比（0–100），与 Altium 的存法相同。格式文档写的是 mil，
     但用客户端 4.1.128 导出 Gerber 实测是百分比：40×20 mil 的焊盘写 25，圆角为 2.5 mil。
     """
-    shape, size, _ = pad.on_side(side)
+    shape, size, radius = pad.on_side(side)
     w, h = mil(size[0]), mil(size[1])
     if shape == "round":
         if size[0] == size[1]:
@@ -483,7 +490,7 @@ def _pad_def(pad: Pad, side: int, x: float, y: float, angle: float) -> dict:
         return {"padType": "RECT", "width": num(w), "height": num(h), "radius": num(percent)}
     if shape == "octagon":
         # 多边形焊盘的路径是所在文档的绝对坐标，角度要先转好：客户端不会再按 centerX、centerY、padAngle 变换它
-        c, hw, hh = octagon_cut(w, h), w / 2, h / 2
+        c, hw, hh = mil(radius), w / 2, h / 2
         corners = [(-hw + c, -hh), (hw - c, -hh), (hw, -hh + c), (hw, hh - c), (hw - c, hh), (-hw + c, hh), (-hw, hh - c), (-hw, -hh + c)]
         cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
         placed = [(x + px * cos - py * sin, y + px * sin + py * cos) for px, py in corners]
@@ -495,7 +502,7 @@ def _hole_def(pad: Pad) -> dict | None:
     if pad.hole <= 0:
         return None
     d = num(mil(pad.hole))
-    if pad.hole_shape == "slot" and pad.slot_length > pad.hole:
+    if pad.slot:  # 长方孔也写成槽孔：写成 RECT，客户端 4.1.128 只钻中间一个圆孔。原厂的钻孔文件里也是用铣刀走一条槽（盲测 D22）
         return {"holeType": "SLOT", "width": num(mil(pad.slot_length)), "height": d}
     if pad.hole_shape == "square":
         return {"holeType": "RECT", "width": d, "height": d}
@@ -505,7 +512,7 @@ def _hole_def(pad: Pad) -> dict | None:
 def _plane_pad(pad: Pad, ring: int, relative: float) -> dict:
     """通孔焊盘在它接着的内电层上的形状：孔加上四周 ring 宽的一圈，这一圈在铜皮里本来就是铜。"""
     d = num(mil(pad.hole + 2 * ring))
-    if pad.hole_shape == "slot" and pad.slot_length > pad.hole and min(relative % 90, -relative % 90) < SAME_ANGLE_TOLERANCE:
+    if pad.slot and min(relative % 90, -relative % 90) < SAME_ANGLE_TOLERANCE:
         long = num(mil(pad.slot_length + 2 * ring))
         along = min(relative, 180 - relative) < 45  # 槽沿着焊盘的宽度方向
         return {"padType": "OVAL", "width": long if along else d, "height": d if along else long}
@@ -587,7 +594,7 @@ def pad_item(pad: Pad, frame: Frame, net: str, rings: dict[int, dict[int, int]] 
     if default.get("padType") != "POLYGON":
         angle %= 180  # 这几种形状转 180° 不变
     relative = 0.0
-    if pad.hole_shape == "slot":
+    if pad.slot:
         relative = (-pad.slot_rotation if frame.flip else pad.slot_rotation) % 180
     hidden = _hidden_layers(pad, frame)
     for inner, joined in (rings or {}).items() if pad.hole > 0 else ():
@@ -664,7 +671,7 @@ def _pad_ring(pad: Pad, frame: Frame) -> list[tuple]:
     w, h = mil(w) / 2, mil(h) / 2
     r = min(w, h) if shape == "round" else min(mil(radius), w, h) if shape == "rounded_rect" else 0.0
     if shape == "octagon":
-        c = octagon_cut(2 * w, 2 * h)
+        c = mil(radius)
         corners = [(-w + c, -h, 0), (w - c, -h, 0), (w, -h + c, 0), (w, h - c, 0), (w - c, h, 0), (-w + c, h, 0), (-w, h - c, 0), (-w, -h + c, 0)]
     elif r:
         # 每个角：直边的终点（从这里起 90° 圆弧）、下一条直边的起点
@@ -725,12 +732,33 @@ class Converter:
             return self._pad_graphic(p, frame)
         if p.buried:
             return self._pad_buried(p, frame)
+        if p.slot and p.hole_shape == "square":
+            self.note(CHANGED, "长方孔写成了槽孔：客户端导出长方孔时只钻中间一个圆孔。原厂也是用铣刀走槽，做出来两端都是圆的", at=[("pads", p.index)])
         opening, p = self.masks.opening(p), _top_only(p)
-        outline = self._outline(p)
-        if outline is None and p.layer == MULTI_LAYER and self._odd_layers(p):  # 写成最接近的现成形状，差的部分见 pad_extras()
-            p = replace(p, custom=(), **{k: "round" for k in ("shape_top", "shape_mid", "shape_bottom") if getattr(p, k) == "octagon"})
-        path = _ring_tokens(_oriented(_outline_ring(outline, frame), clockwise=True)) if outline else None
+        outline, holes = self._outline(p) or (None, [])
+        if outline is None and p.layer == MULTI_LAYER and self._odd_layers(p):
+            p = self._plain(p)
+        ring = _oriented(_outline_ring(outline, frame), clockwise=True) if outline else []
+        path = _ring_tokens(keyhole(ring, [[frame.xy(x, y) for x, y in hole] for hole in holes]) if holes else ring) if ring else None
         return [pad_item(p, frame, self.net(p.net), self.rings, opening, path)]
+
+    def _signal_layers(self, p: Pad) -> list[int]:
+        """焊盘在哪几个信号层上有铜。"""
+        return [p.layer] if p.layer != MULTI_LAYER else [l.id for l in self.board.layers if not l.plane and l.id not in p.hidden]
+
+    def _plain(self, p: Pad) -> Pad:
+        """写不成一个多边形的异形通孔焊盘，写成最接近的现成形状，差的部分见 pad_extras()。
+
+        八边形改成圆的。自定义形状没有盖住基本形状的那几层，缩到和孔一样大：那一圈本来没有铜，这样会被钻掉。
+        """
+        from .artwork import pad_copper
+
+        sides = {TOP_LAYER: "top", BOTTOM_LAYER: "bottom"}
+        own = replace(p, custom=(), **{f"{field}_{name}": p.on_side(side)[k] for side, name in ((MIDDLE, "mid"), (BOTTOM_LAYER, "bottom")) for k, field in enumerate(("shape", "size"))})
+        bare = {sides.get(k, "mid") for k in self._signal_layers(p) if any(side == k for side, _ in p.custom)
+                and pad_copper(self.board, own, k, 1.0).difference(pad_copper(self.board, p, k, 1.0)).area > MIN_AREA * UNITS_PER_MIL**2}
+        shapes = {f"shape_{name}": "round" for name in ("top", "mid", "bottom") if name in bare or getattr(own, f"shape_{name}") == "octagon"}
+        return replace(own, **{f"size_{name}": (p.hole, p.hole) for name in bare}, **shapes)
 
     def _pad_graphic(self, p: Pad, frame: Frame) -> list[Item]:
         """画在丝印、阻焊、锡膏、机械等层上的“焊盘”：没有铜，写成同样形状的填充。写成焊盘的话，板上会多出一块铜。"""
@@ -738,8 +766,19 @@ class Converter:
         if layer is None or p.layer == KEEPOUT:
             self.note(PENDING, "画在禁止布线层等层上的焊盘未写出（没有对应的层）")
             return []
+        if p.covered:
+            self.note(CHANGED, "画在阻焊层上、又设了盖油的焊盘，Altium 不输出，没有写出")
+            return []
         self.note(CHANGED, "画在丝印、阻焊等层上的焊盘只是图形，写成填充")
-        return [_fill([_ring_tokens(_oriented(_pad_ring(p, frame), clockwise=True))], layer)]
+        return self._pad_fill(p, frame, layer)
+
+    def _pad_fill(self, p: Pad, frame: Frame, layer: int, net: str = "") -> list[Item]:
+        """没有写成焊盘的“焊盘”：同样形状的填充。"""
+        if any(side == p.layer for side, _ in p.custom):
+            from .artwork import pad_copper
+
+            return self.shape_items(pad_copper(self.board, p, p.layer, 1.0), frame, layer, net)
+        return [_fill([_ring_tokens(_oriented(_pad_ring(p, frame), clockwise=True))], layer, net)]
 
     def _pad_buried(self, p: Pad, frame: Frame) -> list[Item]:
         """只在某个内层上的焊盘写成那一层的铜皮：客户端的焊盘只能在顶层、底层或者贯穿各层。"""
@@ -747,51 +786,62 @@ class Converter:
             self.note(LOST, "画在内电层上的贴片焊盘未写出", at=[("pads", p.index)])
             return []
         self.note(CHANGED, "只画在内层上的焊盘写成了那一层的铜皮，器件里少了这个脚", at=[("pads", p.index)])
-        return [_fill([_ring_tokens(_oriented(_pad_ring(p, frame), clockwise=True))], layer, self.net(p.net))]
+        return self._pad_fill(p, frame, layer, self.net(p.net))
 
     def _odd_layers(self, p: Pad) -> list[int]:
         """焊盘的铜皮在哪几层上不是客户端现成的形状：自定义形状，或者八边形。"""
-        layers = [p.layer] if p.layer != MULTI_LAYER else [l.id for l in self.board.layers if not l.plane and l.id not in p.hidden]
-        return [k for k in layers if any(side == k for side, _ in p.custom) or p.on_side(k)[0] == "octagon"]
+        return [k for k in self._signal_layers(p) if any(side == k for side, _ in p.custom) or p.on_side(k)[0] == "octagon"]
 
-    def _outline(self, p: Pad) -> list[Vertex] | None:
-        """异形焊盘能写成一个多边形焊盘时，它在板上的轮廓。
+    def _outline(self, p: Pad) -> tuple[list[Vertex], list] | None:
+        """异形焊盘能写成一个多边形焊盘时，它在板上的 (轮廓, 里面的洞)。
 
         客户端的一个焊盘只有一个多边形：只要有一层写了多边形，各层都照它画，内电层上的那一圈也不例外。
-        所以各层形状不同的、接着内电层的不能这样写；连不成一整块的也不能。
+        所以各层形状不同的、接着内电层的通孔焊盘不能这样写，连不成一整块的也不能。贴片焊盘只有一层，写最大的那一块，
+        其余的见 pad_extras()。
         """
         odd = self._odd_layers(p)
-        if not odd or p.layer == MULTI_LAYER and (len(odd) < sum(not l.plane and l.id not in p.hidden for l in self.board.layers) or any(p.index in joined for joined in self.rings.values())):
+        if not odd or p.layer == MULTI_LAYER and (len(odd) < len(self._signal_layers(p)) or any(p.index in joined for joined in self.rings.values())):
             return None
         from shapely.geometry import Polygon
 
         from .artwork import pad_copper
 
         whole, *others = [pad_copper(self.board, p, layer, 1.0) for layer in odd]
-        if whole.geom_type != "Polygon" or whole.interiors or any(whole.symmetric_difference(o).area > MIN_AREA * UNITS_PER_MIL**2 for o in others):
+        if p.layer != MULTI_LAYER:
+            whole = next(iter(_pieces(whole)), None)
+        elif whole.geom_type != "Polygon" or whole.interiors or any(whole.symmetric_difference(o).area > MIN_AREA * UNITS_PER_MIL**2 for o in others):
+            return None
+        if whole is None:
             return None
         regions = [self.board.regions[k] for layer, k in p.custom if layer == odd[0]]
-        if len(regions) == 1 and Polygon(flatten(regions[0].outline)).area >= whole.area * (1 - 1e-6):
-            return list(regions[0].outline)  # 整个就是那块区域，圆弧照原样
-        return [Vertex(round(x), round(y)) for x, y in whole.exterior.coords[:-1]]
+        if len(regions) == 1 and not whole.interiors and (one := Polygon(flatten(regions[0].outline))).is_valid and one.symmetric_difference(whole).area <= 1e-6 * whole.area:
+            return list(regions[0].outline), []  # 整个就是那块区域，圆弧照原样
+        return [Vertex(round(x), round(y)) for x, y in whole.exterior.coords[:-1]], [list(ring.coords[:-1]) for ring in whole.interiors]
 
     def pad_extras(self, p: Pad) -> list[Item]:
         """写不成一个多边形的异形焊盘，比现成形状多出来的铜皮和开窗，写成板上的填充。"""
         if p.layer == MULTI_LAYER and p.hole <= 0:
             return self.pad_extras(_top_only(p)) + self._undrilled(p)
         odd = self._odd_layers(p) if not p.graphic and not p.buried else []
-        if not odd or self._outline(p) is not None:
+        if not odd or p.layer == MULTI_LAYER and self._outline(p) is not None:
             return []
-        from .artwork import pad_copper
+        from .artwork import SEGMENTS, pad_copper
 
+        frame = Frame(self.layers)
+        if p.layer != MULTI_LAYER:  # 最大的一块已经写成焊盘，连同它的开窗
+            rest = _pieces(pad_copper(self.board, p, p.layer, 1.0))[1:]
+            if rest:
+                self.note(CHANGED, "不连在一起的异形焊盘，最大的一块写成焊盘，其余的写成了板上的填充，移动器件时不会跟着走", at=[("pads", p.index)])
+            return [item for part in rest for item in self.shape_items(part, frame, self.layers(p.layer), self.net(p.net))] + [
+                item for w in self.masks.windows_of(p) for part in rest for item in self.shape_items(part.buffer(w.expansion, quad_segs=SEGMENTS), frame, self.layers(w.layer))]
         self.note(CHANGED, "各层形状不同的异形焊盘，多出来的铜皮和开窗写成了板上的填充，移动器件时不会跟着走", at=[("pads", p.index)])
+        plain = self._plain(p)
         shapes: dict[int, list[Region]] = {}
-        for layer in odd:
+        for layer in odd + [k for k in self._signal_layers(p) if k not in odd and plain.on_side(k)[:2] != p.on_side(k)[:2]]:  # 中间层一起缩小时，别的中间层也要补
             shapes[layer] = [replace(self.board.regions[k], pad=None, component=None, net=p.net) for side, k in p.custom if side == layer]
-            if p.on_side(layer)[0] == "octagon":
+            if not shapes[layer] and min(p.on_side(layer)[1]) > 0:  # 没有自定义形状的
                 corners = pad_copper(self.board, replace(p, custom=()), layer, 1.0).exterior.coords[:-1]
                 shapes[layer].append(Region(-1, layer, p.net, None, None, False, 0, tuple(Vertex(round(x), round(y)) for x, y in corners)))
-        frame = Frame(self.layers)
         items = [item for regions in shapes.values() for r in regions for item in self.region_items(r, frame)]
         for w in self.masks.windows_of(p):
             for r in shapes.get(TOP_LAYER if w.layer in (35, 37) else BOTTOM_LAYER, []):
@@ -812,14 +862,8 @@ class Converter:
         """给铜皮单独设置的开窗，写成阻焊层、锡膏层上的图元，与铜皮放在一起。"""
         items = []
         for layer, e in self.masks.on_copper(kind, p):
-            if kind in ("tracks", "arcs"):
-                shapes = [replace(p, layer=layer, net=None, polygon=None, width=p.width + 2 * e)]
-            elif kind == "fills":
-                (x1, x2), (y1, y2) = sorted((p.x1, p.x2)), sorted((p.y1, p.y2))
-                shapes = [replace(p, layer=layer, net=None, x1=x1 - e, y1=y1 - e, x2=x2 + e, y2=y2 + e)]
-            else:
-                shapes = [replace(q, layer=layer, net=None, polygon=None) for q in grown(p, e)]
-            items += [item for shape in shapes for item in dict(self.shapes)[kind](shape, frame)]
+            plain = {"layer": layer, "net": None} | ({} if kind == "fills" else {"polygon": None})
+            items += [item for shape in grown(p, e) for item in dict(self.shapes)[kind](replace(shape, **plain), frame)]
         return items
 
     def plane_void(self, path: list, layer: int | None) -> list[Item]:
@@ -1009,7 +1053,7 @@ class Converter:
     def via_items(self, v, frame: Frame) -> list[Item]:
         """没有孔的过孔，例如拿过孔画的定位点，写成各层上的圆形铜皮和开窗。写成过孔的话，客户端会输出直径 0.001 mm 的钻孔（盲测候补 2）。"""
         x, y = frame.xy(v.x, v.y)
-        layers, windows = [l.id for l in self.board.layers if not l.plane and l.id not in v.hidden], self.masks.windows_of(v)
+        layers, windows = [l.id for l in self.board.layers if not l.plane and l.id not in v.hidden and v.passes(l.id)], self.masks.windows_of(v)
         dot = lambda k: _dot(x, y, mil(v.on_layer(k)), frame.layer(k), self.net(v.net))
         opening = lambda w: _dot(x, y, mil(w.width), frame.layer(w.layer))
         if v.hole <= 0:
@@ -1018,20 +1062,30 @@ class Converter:
         if not v.stack:
             return [self.via_item(v, frame)]
         self.note(CHANGED, "各层大小不同的过孔按最小的写，大出来的铜皮和开窗写成了填充", at=[("vias", v.index)])
-        small = min(map(v.on_layer, layers), default=v.diameter)
+        small, mask = min(map(v.on_layer, layers), default=v.diameter), v.mask
+        if small < v.hole:  # 直径写着 0 的那一面没有焊环。写成与孔一样大，会被钻掉；开窗照原来的大小
+            self.note(ASSUMED, "过孔在顶面或底面上的直径比孔还小，按那一面没有焊环处理", at=[("vias", v.index)])
+            widths, small = {w.layer: w.width for w in windows}, v.hole
+            mask = MaskSetting(tuple(round((widths.get(layer, -small) - small) / 2) for layer in (37, 38)), True)
         wide = [w for w in windows if v.on_layer(TOP_LAYER if w.layer == 37 else BOTTOM_LAYER) > small]
-        return [self.via_item(replace(v, diameter=small, stack=()), frame), *(dot(k) for k in layers if v.on_layer(k) > small), *map(opening, wide)]
+        return [self.via_item(replace(v, diameter=small, stack=(), mask=mask), frame), *(dot(k) for k in layers if v.on_layer(k) > small), *map(opening, wide)]
 
     def via_item(self, v, frame: Frame) -> Item:
         x, y = frame.xy(v.x, v.y)
-        if (v.layer_start, v.layer_end) != (TOP_LAYER, BOTTOM_LAYER):
-            self.note(LOST, "盲孔、埋孔写成了通孔", at=[("vias", v.index)])
+        planes = [frame.layer(l.id) for l in self.board.layers if l.plane and v.passes(l.id)]
+        if not v.layers and {v.layer_start, v.layer_end} != {self.board.layers[0].id, self.board.layers[-1].id}:
+            self.note(LOST, "起止层不在叠层里的过孔写成了通孔", at=[("vias", v.index)])
         return Item("VIA", {
-            "groupId": 0, "netName": "", "ruleName": "", "centerX": num(x), "centerY": num(y),
-            "holeDiameter": num(mil(v.hole)), "viaDiameter": num(mil(v.diameter)), "viaType": "NORMAL",
+            "groupId": 0, "netName": "", "ruleName": self.span_name(v.layers) if v.layers else "", "centerX": num(x), "centerY": num(y),
+            "holeDiameter": num(mil(v.hole)), "viaDiameter": num(mil(v.diameter)), "viaType": "BLIND" if v.layers else "NORMAL",
             **_expansions(self.masks.opening(v), frame, pad=False),
-            "unusedInnerLayers": sorted([*self.layers.planes, *_hidden_layers(v, frame)]),  # Altium 的内电层上没有焊环。过孔隐藏后重建照样接得上，与焊盘不同
+            "unusedInnerLayers": sorted([*planes, *_hidden_layers(v, frame)]),  # Altium 的内电层上没有焊环。过孔隐藏后重建照样接得上，与焊盘不同
         }, self.net(v.net))
+
+    def span_name(self, layers: tuple[int, ...]) -> str:
+        """盲孔、埋孔的名字，写明从第几层到第几层，例如 L1-L2。过孔的 ruleName 指向规则里同名的那一项，见 _via_rule()。"""
+        ids = [l.id for l in self.board.layers]
+        return f"L{ids.index(layers[0]) + 1}-L{ids.index(layers[-1]) + 1}"
 
     def text_body(self, t, frame: Frame, text: str) -> dict | None:
         layer = frame.layer(t.layer)
@@ -1182,7 +1236,7 @@ def convert(
             if getattr(p, "pad", None) is not None:
                 continue  # 自定义形状焊盘的铜皮，随焊盘一起写
             comp = getattr(p, "component", None)
-            if comp is None or comp not in owned or kind == "pads" and p.buried or kind == "vias" and (p.hole <= 0 or p.stack):  # 封装里没有内层
+            if comp is None or comp not in owned or kind == "pads" and p.buried or kind == "vias" and (p.hole <= 0 or p.stack or p.layers):  # 封装里没有内层
                 free[kind].append(p)
             elif _netted_copper(board, kind, p):
                 # 客户端 4.1.128 不认封装内图元的网络（FOOTPRINT_NET 没有效果），留在封装里会变成无网络的铜
@@ -1270,6 +1324,10 @@ def convert(
     # ---- PCB 文档
     pcb = _pcb_preamble(board, conv.layers, pcb_uuid, board_uuid, pcb_title, client, ms, template)
     _mask_rules(pcb, conv.masks.default)
+    _via_rule(pcb, conv)
+    unsure = [p.index for p in board.pads if p.shape_top == "octagon" and p.size_top[0] == p.size_top[1]]
+    if unsure and OCTAGONS_CHANGED[0] < release(board.format_version) < OCTAGONS_CHANGED[1]:
+        conv.note(ASSUMED, "长宽相等的八边形焊盘，这个版本的 Altium 四角切掉多少，没有样本核对过", len(unsure), at=[("pads", k) for k in unsure])
     if board.custom_mask_pads:
         conv.note(ASSUMED, "焊盘另存的自定义开窗形状没有采用（含义没有核对过）", len(board.custom_mask_pads), at=[("pads", k) for k in board.custom_mask_pads])
     for name_ in dict.fromkeys(n.name for n in board.nets):  # 个别文件里有同名的网络，客户端按名称认，只写一次
@@ -1355,6 +1413,16 @@ def _mask_rules(pcb: Document, default: Opening | None) -> None:
     pcb.add("RULE", '["RULE","SOLDER","solderMaskExpansion"]', {"ruleState": "DEFAULT", "ruleContext": {
         "unit": "mil", "padTopExpan": top, "padBotExpan": bottom, "viaTopExpan": top, "viaBotExpan": bottom,
         "testPointTopExpan": top, "testPointBotExpan": bottom}})
+
+
+def _via_rule(pcb: Document, conv: Converter) -> None:
+    """盲孔、埋孔的起止层写在规则里，过孔用名字引用它。"""
+    kinds = dict.fromkeys(v.layers for v in conv.board.vias if v.layers and v.hole > 0)
+    if not kinds:
+        return
+    pcb.records = [r for r in pcb.records if r.type != "RULE" or json.loads(r.id)[1] != "BLIND"]
+    pcb.add("RULE", '["RULE","BLIND","blindVia"]', {"ruleState": "DEFAULT", "ruleContext": {"blinds": {"content": [
+        {"name": conv.span_name(k), "staLayerId": conv.layers(k[0]), "endLayerId": conv.layers(k[-1]), "viaSizeRule": "viaSize"} for k in kinds]}}})
 
 
 def _plane_fill(pcb: Document, layer: int, plane: Plane, ids: IdMaker, conv: Converter) -> None:
@@ -1458,7 +1526,8 @@ def _component_block(pcb: Document, inst: _Instance, shown: dict, k: int, ids: I
     attrs = [_attr(cid, "e0", "Device", dev_uuid, -1, None, False), _attr(cid, fp.attr_footprint, "Footprint", fp.uuid, int(fp.attr_footprint[1:]), None, False)]
     designator = shown.get("designator")
     text = conv.text_body(designator, board_frame, comp.designator) if designator is not None else None
-    attrs.append(_attr(cid, fp.attr_designator, "Designator", comp.designator, int(fp.attr_designator[1:]), text, comp.name_on and text is not None))
+    visible = comp.name_on and text is not None and designator.text.strip() != ""  # 位号文字被清空的，Altium 不画（盲测 D14）
+    attrs.append(_attr(cid, fp.attr_designator, "Designator", comp.designator, int(fp.attr_designator[1:]), text, visible))
     comment = shown.get("comment")
     if comment is not None and comp.comment_on:
         text = conv.text_body(comment, board_frame, comment.text)

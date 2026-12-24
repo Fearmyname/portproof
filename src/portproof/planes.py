@@ -139,10 +139,7 @@ def _without_nested(areas: list[tuple[int | None, object]]) -> list[tuple[int | 
 
 
 def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[PlaneHole]:
-    """这一层上每个孔的接法。
-
-    盲孔、埋孔也按穿过每一层处理：写入器目前把它们写成通孔，内电层上不避让就会短路。
-    """
+    """这一层上每个孔的接法。没有经过这一层的盲孔、埋孔不算。"""
     notes = Notes() if notes is None else notes
     areas = zones(board, layer)  # 没装 shapely 时在这里报错，下面再导入
     from shapely.geometry import Point
@@ -151,14 +148,16 @@ def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[Pl
     regions = [(net, prep(shape.buffer(1))) for net, shape in areas]
     connect, clearance = rules_of(board, "PlaneConnect"), rules_of(board, "PlaneClearance")
     out = []
-    holes = [("pad", p) for p in board.pads if p.hole > 0] + [("via", v) for v in board.vias if v.hole > 0]
+    holes = [("pad", p) for p in board.pads if p.hole > 0] + [("via", v) for v in board.vias if v.hole > 0 and v.passes(layer)]
     for kind, obj in holes:
         item, here = subject(board, obj, kind), [(f"{kind}s", obj.index)]
+        if kind == "via" and obj.layers:
+            notes.add(ASSUMED, "盲孔、埋孔经过的内电层，照通孔的规则避让或连接（没有原厂样本核对过）", at=here)
         slot, angle = 0, 0.0
-        if kind == "pad" and obj.hole_shape == "slot" and obj.slot_length > obj.hole:
-            slot, angle = obj.slot_length - obj.hole, (obj.rotation + obj.slot_rotation) % 180
-        elif kind == "pad" and obj.hole_shape == "square":
-            notes.add(ASSUMED, "方孔在内电层上按圆孔处理（没有样本核对过）", at=here)
+        if kind == "pad" and obj.slot:
+            slot, angle = obj.slot, (obj.rotation + obj.slot_rotation) % 180
+        if kind == "pad" and obj.hole_shape == "square":
+            notes.add(ASSUMED, "方孔在内电层上按圆孔、槽孔处理（没有样本核对过）", at=here)
         body = Point(obj.x, obj.y).buffer(obj.hole / 2)  # 压着分区边界的孔也算在里面，孔心不必在界内
         place = (kind, obj.index, obj.x, obj.y, obj.hole, slot, angle)
         if obj.net is not None and any(net == obj.net and zone.intersects(body) for net, zone in regions):
@@ -279,7 +278,7 @@ def solve_plane(board: Board, layer: int, notes: Notes | None = None) -> Plane:
         for k in single:
             inside = [n for n in lookup.query(Point(cuts[k].x, cuts[k].y), predicate="within")]
             holes[inside[0]].append(_exact(cuts[k]))
-        same_net = [Point(o.x, o.y) for o in [*board.pads, *board.vias] if o.hole > 0 and net is not None and o.net == net]
+        same_net = [Point(o.x, o.y) for o in [*board.pads, *(v for v in board.vias if v.passes(layer))] if o.hole > 0 and net is not None and o.net == net]
         reached = {int(n) for n in lookup.query(same_net, predicate="within")[1]} if same_net else set()
         pieces += [Piece(board.net_name(net), _ring(list(p.exterior.coords), clockwise=True), tuple(h), n not in reached)
                    for n, (p, h) in enumerate(zip(parts, holes))]

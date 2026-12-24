@@ -19,6 +19,8 @@
 
 ## 背景与痛点
 
+> **2026-12-24 更正：** 下面说官方导入器只支持 ASCII，依据的是立项时的官方文档。实测客户端 4.1.128 已经能直接读二进制的 PcbDoc，见[和别的做法比一比](comparison.md)。
+
 嘉立创EDA 官方导入器目前只支持 Altium 的 ASCII 格式，二进制工程暂不支持。转换结果官方不担保，要用户自己逐项核对。官方文档（[Import Altium Designer](https://prodocs.easyeda.com/en/import-export/import-altium-designer/)、[Format Converter](https://prodocs.easyeda.com/en/import-export/easyeda-pro-format-converter/)）写明的限制：
 
 - 二进制 .SchDoc / .PcbDoc 暂不支持导入。必须先在 Altium Designer 里另存为 ASCII，批量转换也要在 Altium 里跑官方脚本，所以迁移时手上还得有 Altium。

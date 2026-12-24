@@ -2,25 +2,29 @@
 
 相减没有差别，就说明原厂文件与 PcbDoc 是同一版本，可以当参照。有差别时分三种情况：
 
-- Altium 的导出选项造成的，不算差别。目前认得两种：把某个机械层叠加到每一张图上（Mechanical Layers to Add to All
-  Plots）；不输出中间层上没有连接的焊环（没有勾 Include unconnected mid-layer pads）。
-- 只有零星几处：板子在导出 Gerber 以后改过一点。这几处改用 PcbDoc 的读取结果，其余照样以原厂文件为准，见 patched()。
+- Altium 的导出选项造成的，不算差别。目前认得三种：把某个机械层叠加到每一张图上（Mechanical Layers to Add to All
+  Plots）；不输出中间层上没有连接的焊环（没有勾 Include unconnected mid-layer pads）；圆弧画成折线（Use Software Arcs）。
+- 孔和铜层对得上，或者只有零星几处不同：是同一块板子。不同的地方可能是导出 Gerber 以后又改过，也可能是我们没有读对，
+  都要列出来请人看。这几处改用 PcbDoc 的读取结果，其余照样以原厂文件为准，见 patched()。
   其中小到不影响制造的（见 TRIFLE），多半是铺铜重灌时的舍入，不算差别，只提一句。
-- 到处都是：是别的版本，不能当参照。
+- 孔或铜层到处都对不上：是别的版本，不能当参照。
 """
 
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
+import shapely.prepared
 from shapely import STRtree
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-from .artwork import Difference, LayerInfo, LayerResult, Source, compare_layer, copper_number, gerber_files, gerber_shape, grow, layer_list, resolution, subtract
+from .artwork import (Difference, LayerInfo, LayerResult, Source, assemble, beyond, compare_layer, copper_number, gerber_files, gerber_shape, layer_list, merge,
+                      overlap, resolution, subtract)
 from .ir import BOTTOM_LAYER, TOP_LAYER, Board, default_layer_name, mm
 from .precheck import Sources
 from .shapes import copper_shape
@@ -28,6 +32,7 @@ from .shapes import copper_shape
 COVERED = 0.02  # mm：判断机械层是不是整个出现在一张图上时的余量
 AROUND = 0.05  # mm：改用 PcbDoc 的读取结果时，比有差别的地方往外多取这么多
 MECHANICAL = range(56, 73)  # Keep-Out 和 Mechanical 1–16
+CHORD = 0.1  # mm：圆弧画成折线时，折线离圆弧最远这么多。盲测里见过 0.08
 TRIFLE = 0.001  # mm²：超出容差的部分比它还小，相当于 0.03 mm 见方，最细的走线也有它的两三倍宽
 
 
@@ -41,6 +46,8 @@ class FabLayer:
     result: LayerResult
     rings: int = 0  # 补回来的焊环个数
     trifles: list[Difference] = field(default_factory=list)  # 小到可以忽略的差别，不在 result.differences 里
+    chords: list[Difference] = field(default_factory=list)  # 圆弧画成折线带来的差别，同样不在里面
+    arcs: object = None  # 整个文件没有一段圆弧、板上却有时，全部圆弧的边占的地方
 
 
 @dataclass
@@ -54,13 +61,15 @@ class FabArtwork:
         return [(layer, d) for layer in self.layers.values() if layer.info.kind in kinds for d in layer.result.differences]
 
     def patched(self, layer: int, source: Source):
-        """当参照用的图形：与 PcbDoc 对不上的那几处，换成 PcbDoc 的读取结果。"""
+        """当参照用的图形：与 PcbDoc 对不上的那几处、画成折线的圆弧，换成 PcbDoc 的读取结果。"""
         found = self.layers[layer]
         changed = found.result.differences + found.trifles
-        if not changed:
+        zones = [unary_union([d.shape for d in changed]).buffer(found.info.tolerance + self.slack + AROUND)] if changed else []
+        zones += [found.arcs] if found.arcs is not None else []  # 折线与圆弧差得恰好在容差上下的，也不拿来比
+        if not zones:
             return found.shape
-        zone = unary_union([d.shape for d in changed]).buffer(found.info.tolerance + self.slack + AROUND)
-        return unary_union([subtract(found.shape, zone), source.artwork(layer).intersection(zone)])
+        zone = unary_union(zones)
+        return assemble([subtract(found.shape, zone), overlap(source.artwork(layer), zone)])
 
 
 def _overlays(board: Board, raw: dict[int, object], planes: set[int]) -> dict[int, object]:
@@ -74,7 +83,7 @@ def _overlays(board: Board, raw: dict[int, object], planes: set[int]) -> dict[in
         if shape.is_empty:
             continue
         limit = shape.area / 1000
-        if all((shape.buffer(-COVERED).intersection(art).area if layer in planes else subtract(shape, grow(art, COVERED)).area) <= limit for layer, art in raw.items()):
+        if all((overlap(shape.buffer(-COVERED), art) if layer in planes else beyond(shape, art, COVERED)).area <= limit for layer, art in raw.items()):
             found[number] = shape
     return found
 
@@ -91,7 +100,7 @@ def _with_rings(board: Board, source: Source, layer: int, shape) -> tuple[object
     absent = shapely.contains_xy(shape, shapely.get_x(points), shapely.get_y(points)).mean(axis=1) < 0.5
     tree = STRtree([p.shape for p in items])
     add = [p.shape for (p, _), gone in zip(rings, absent) if gone and all(items[k].net == p.net for k in tree.query(p.shape, predicate="intersects"))]
-    return (unary_union([shape, *add]), len(add)) if add else (shape, 0)
+    return (merge([shape, *add]), len(add)) if add else (shape, 0)
 
 
 def read_fab(board: Board, sources: Sources, offset: tuple[int, int], source: Source) -> FabArtwork:
@@ -114,9 +123,16 @@ def read_fab(board: Board, sources: Sources, offset: tuple[int, int], source: So
             shape, rings = _with_rings(board, source, n, shape)
         texts = unary_union([source.texts(n), *(source.texts(m) for m in overlays)])
         result = compare_layer(info, shape, mine, texts, slack=art.slack)
-        trifles = [d for d in result.differences if d.area < TRIFLE]
-        result.differences = [d for d in result.differences if d.area >= TRIFLE]
-        return FabLayer(info, files[n][0], shape, result, rings, trifles)
+        chords, arcs = [], None
+        if not re.search(r"(?m)^G0?[23](?!\d)", files[n][1]):
+            arcs = source.arc_edges(n, info.tolerance + art.slack + CHORD)
+            near = shapely.prepared.prep(arcs)
+            chords = [d for d in result.differences if near.covers(d.shape)]
+            arcs = None if arcs.is_empty else arcs
+        rest = [d for d in result.differences if not any(d is c for c in chords)]
+        trifles = [d for d in rest if d.area < TRIFLE]
+        result.differences = [d for d in rest if d.area >= TRIFLE]
+        return FabLayer(info, files[n][0], shape, result, rings, trifles, chords, arcs)
 
     with pool:
         art.layers = dict(zip(infos, pool.map(compare, infos)))

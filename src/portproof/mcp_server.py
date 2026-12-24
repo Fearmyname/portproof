@@ -168,6 +168,7 @@ def _certificate_reply(data: dict, folder: Path, *, opened: bool = False, outdat
                          "source": certificate.sources_text(d), "cause": certificate.causes_of(data)[d["cause"]]} for d in certificate.largest(data)],
         "fab_gaps_total": certificate.gaps_of(data)[0],
         "fab_gaps": certificate.gaps_of(data)[1][:certificate.MAX_LISTED],
+        "fab_mismatch": [certificate.one_line(f"{c['title']}：{c['summary']}", 500) for c in certificate.unmatched(data)],
         "not_migrated": _not_migrated(data["exceptions"]),
         "next_steps": certificate.advice(data),
     })
@@ -246,7 +247,8 @@ _CERTIFICATE = {
             "type": "object", "properties": {"layer": _TEXT, "x_mm": {"type": "number"}, "y_mm": {"type": "number"}, "area_mm2": {"type": "number"}, "side": _TEXT, "source": _TEXT, "cause": _TEXT},
             "required": ["layer", "x_mm", "y_mm", "area_mm2", "side", "source", "cause"]}},
         "fab_gaps_total": {"type": "integer"},
-        "fab_gaps": {"type": "array", "items": _TEXT, "description": "原厂文件与 PcbDoc 本来就不同的地方，与转换无关，工程跟的是 PcbDoc，要用户确认"},
+        "fab_gaps": {"type": "array", "items": _TEXT, "description": "原厂文件与从 PcbDoc 读出来的不同的地方：可能是出完 Gerber 又改过板子，也可能是本工具没有读对。工程跟的是读出来的，要用户确认"},
+        "fab_mismatch": {"type": "array", "items": _TEXT, "description": "不为空：有原厂文件，却与从 PcbDoc 读出来的对不上，没有拿来作参照。可能是别的版本，也可能是本工具没有读对，不能说通过"},
         "not_migrated": _NOT_MIGRATED,
         "next_steps": {"type": "array", "items": _TEXT},
     },

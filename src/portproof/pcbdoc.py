@@ -526,6 +526,16 @@ def _polygon(index: int, props: Props, cp: str, n_nets: int, warnings: list[str]
     )
 
 
+def _spread(items: list, layers: list[int]) -> int:
+    """画在多层（Multi-Layer）上的走线、圆弧、填充、区域，每个信号层上都有一份铜。原来那条改到第一层，其余各层各加一条，返回有几条。
+    禁止布线的、挖空铺铜的、板内开槽不是铜，不动。"""
+    found = [o for o in items if o.layer == MULTI_LAYER and not o.keepout and not getattr(o, "kind", 0) and not getattr(o, "cutout", False) and getattr(o, "pad", None) is None]
+    for o in found:
+        items[o.index] = replace(o, layer=layers[0])
+        items += [replace(o, index=len(items) + k, layer=layer) for k, layer in enumerate(layers[1:])]
+    return len(found)
+
+
 def _via_stack(record: bytes, diameter: int) -> tuple[int, ...]:
     """过孔各层的直径，第 75 字节起 32 个 i32，第一个是顶层。都与 diameter 相同时返回空。"""
     sizes = struct.unpack_from("<32i", record, 75) if len(record) >= 203 and record[74] else ()  # 74 为 0 是各层相同
@@ -814,10 +824,11 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         _region(i, s, cp, n_nets, n_comps, n_polys or 0, len(records.get("Pads6", [])))
         for i, (s,) in enumerate(records.get("ShapeBasedRegions6", []))
     ]
+    stack = [l.id for l in layers if not l.plane]
     custom: dict[int, list[tuple[int, int]]] = {}
     for r in regions:
         if r.pad is not None:
-            custom.setdefault(r.pad, []).append((r.layer, r.index))
+            custom.setdefault(r.pad, []).extend((layer, r.index) for layer in (stack if r.layer == MULTI_LAYER else [r.layer]))
 
     pads = []
     for i, subs in enumerate(records.get("Pads6", [])):
@@ -932,6 +943,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
             )
         )
 
+    everywhere = _spread(tracks, stack) + _spread(arcs, stack)
     lost_dimensions = []
     for props in (Props(r) for r in records.get("Dimensions6", [])):
         layer = layer_from_v7(props.text("LAYER", cp))
@@ -958,6 +970,9 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         )
     if "Regions6" in records and len(records["Regions6"]) != len(regions):
         warnings.append(f"Regions6 有 {len(records['Regions6'])} 条，ShapeBasedRegions6 有 {len(regions)} 条，两者应当一一对应")
+    everywhere += _spread(fills, stack) + _spread(regions, stack)
+    if everywhere and any(l.plane for l in layers):
+        warnings.append(f"有 {everywhere} 个图元画在多层上，按每个信号层各有一份铜处理；内电层上会怎样没有核对过")
     unions = [
         SmartUnion(p.int("UNIONINDEX", 0), p.int("UNIONTYPE", 0), p.text("NETNAME", cp), layer_from_v7(p.text("LAYER", cp)))
         for p in (Props(r) for r in records.get("SmartUnions", []))

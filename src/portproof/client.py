@@ -296,12 +296,17 @@ class Client:
 
     def run(self, index: Path, source: str) -> dict:
         """在新的隐藏窗口里打开工程，执行一段脚本，然后关掉这个窗口。"""
-        session = self.call("open", "--path", str(index.resolve()), "--headless", "true")["sessionId"]
+        budget = _budget(index)
+        session = self.call("open", "--path", str(index.resolve()), "--headless", "true", timeout=budget)["sessionId"]
         with workspace() as folder:
-            try:
+            def execute(code: str) -> str:
                 script = Path(folder) / "script.js"
-                script.write_text(_IN_ASCII % source, encoding="utf-8")
-                return json.loads(self.call("invoke", "--session", session, "--code-file", str(script), "--timeout", "120000"))
+                script.write_text(code, encoding="utf-8")
+                return self.call("invoke", "--session", session, "--code-file", str(script), "--timeout", str(budget * 1000), timeout=budget + 30)
+
+            try:
+                length = int(execute(_KEEP % source))
+                return json.loads("".join(execute(_TAKE % (at, at + _PART)) for at in range(0, length, _PART)))
             finally:
                 with contextlib.suppress(ClientError):  # 窗口已经崩溃时关不掉，不能盖住真正的原因
                     self.call("session", "close", "--session", session, "--destroy")
@@ -430,13 +435,24 @@ return {{ moved: c[0], comps, pads }};
 """
 
 
-# 结果先编码成只有 ASCII 的 JSON 文本。4.1.128 的命令行程序分块转发回答，正好落在分块处的非 ASCII 字符会变成乱码：
-# 盲测 B27 的 460 条器件描述里有一条的 ± 因此读错，换成满是中文的板子更容易碰上
-_IN_ASCII = """const result = await (async () => {
+# 结果先编码成只有 ASCII 的 JSON 文本，存在窗口里，再一段一段取回来。
+# 编码成 ASCII：4.1.128 的命令行程序分块转发回答，正好落在分块处的非 ASCII 字符会变成乱码。盲测 B27 的 460 条器件描述里
+# 有一条的 ± 因此读错，换成满是中文的板子更容易碰上。
+# 分段：一次最多返回 8 MiB，盲测 B12 的制造文件超过了。引号和反斜杠传送时要多占一个字节，所以每段取一半以下
+_KEEP = """const result = await (async () => {
 %s
 })();
-return JSON.stringify(result === undefined ? null : result).replace(/[\\u007f-\\uffff]/g, c => '\\\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+globalThis.portproofResult = JSON.stringify(result === undefined ? null : result).replace(/[\\u007f-\\uffff]/g, c => '\\\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+return String(globalThis.portproofResult.length);
 """
+_TAKE = "return globalThis.portproofResult.slice(%d, %d);"
+_PART = 4_000_000
+
+
+def _budget(index: Path) -> int:
+    """在客户端里做一件事最多等多少秒。大板子打开、导出都慢：盲测里 60 MB 的 PcbDoc，两分钟还没有做完。"""
+    size = sum(p.stat().st_size for p in index.parent.glob("pcb/*") if p.is_file())
+    return 150 + round(size / 1e6 * 30)
 
 
 def read_and_export(client: Client, index: Path, has_planes: bool) -> dict:

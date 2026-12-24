@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from portproof import eprj3, readback, writer
+from portproof.artwork import pad_copper
 from portproof.masks import Masks
 from portproof.ir import Arc, Board, Component, CopperOpening, Fill, Layer, MaskSetting, Net, Pad, Polygon, Region, Rule, Text, Track, Vertex, Via
 
@@ -592,6 +593,31 @@ def test_custom_through_pad(shapes, layers, polygon):
     assert conv.notes["各层形状不同的异形焊盘，多出来的铜皮和开窗写成了板上的填充，移动器件时不会跟着走"] == 1
 
 
+@pytest.mark.parametrize("size, cut", [((60, 60), 60 * (1 - math.sqrt(0.5))), ((80, 40), 10)])
+def test_corners_of_an_octagon(size, cut):
+    """长宽相等的是正八边形，不相等的切短边的四分之一。原厂的光圈就是这样（盲测 B2 是前一种，B4、B5、B23 是后一种）。"""
+    p = pad(0, "1", 0, 0, 600, 500, size=size, shape="octagon")
+    board, _, docs = converted(one_part([p, pad(1, "", 0, None, 600, 700, size=size, shape="octagon", layer=33)]))
+    corners = lambda points: sorted({(round(x, 2), round(y, 2)) for x, y in points})
+    w, h = size[0] / 2, size[1] / 2
+    wanted = corners([(sx * x + 100, sy * y) for x, y in ((w - cut, h), (w, h - cut)) for sx in (1, -1) for sy in (1, -1)])  # 器件在 (500, 500)
+    assert corners(eprj3.path_points(records(docs, "FOOTPRINT", "PAD")[0].body["defaultPad"]["path"])) == wanted
+    drawn = eprj3.path_points(records(docs, "FOOTPRINT", "FILL")[0].body["path"][0])  # 画在丝印上的
+    assert corners((x, y - 200) for x, y in drawn) == wanted
+    assert pad_copper(board, p, 1, 1 / MIL).area == pytest.approx(size[0] * size[1] - 2 * cut * cut)
+
+
+def test_pad_without_copper_on_one_side():
+    """各层分开设尺寸时，某一层是 0 就是那一层没有铜，不能照顶层的画（盲测 B2 的 USB 座定位脚）。"""
+    p = pad(0, "0", 0, 0, 600, 500, layer=74, size=(40, 40), shape="round", hole=32, hole_shape="round", size_mid=mils(40, 40), shape_mid="round", size_bottom=(0, 0), shape_bottom="round", stack_mode=1)
+    board, _, docs = converted(one_part([p]))
+    assert not pad_copper(board, p, 1).is_empty and pad_copper(board, p, 32).is_empty
+    body = records(docs, "FOOTPRINT", "PAD")[0].body
+    assert body["defaultPad"] == {"padType": "ELLIPSE", "width": 40, "height": 40}
+    assert body["specialPad"] == [{"startLayer": 2, "endLayer": 2, "pad": {"padType": "ELLIPSE", "width": 0, "height": 0}}]
+    assert pad_copper(board, replace(p, stack_mode=0), 32).equals(pad_copper(board, p, 1))  # 各层相同的焊盘，另外两个尺寸可以不写
+
+
 def test_octagon_that_joins_a_plane_is_not_a_polygon_pad():
     """写成多边形的话，内电层上的那一圈也会变成整个八边形，把散热连接的空隙填掉。"""
     plane = Polygon(0, "", 39, 0, "", 0, tuple(Vertex(*mils(x, y)) for x, y in ((20, 20), (1980, 20), (1980, 980), (20, 980))))
@@ -635,6 +661,16 @@ def test_copper_whose_outline_touches_itself_is_split():
     flat = [eprj3.path_points(path) for path in fills]
     assert sum(abs(writer._signed_area(points)) for points in flat) == pytest.approx(100 * 100 - 60 * 60 - 600)  # 中间的六边形是空的
     assert conv.notes["轮廓自己碰到自己的铜皮，拆成规整的几块再写"] == 1
+
+
+def test_copper_that_crosses_itself_like_an_8_is_not_lost():
+    """两个泪滴头对头交叉成一个 8 字：两半的有向面积正好抵消，不能因此当成没有面积（盲测 B12，少了 30 块铜皮）。"""
+    eight = [(0, 0), (100, 100), (0, 100), (100, 0)]
+    region = Region(0, 1, 0, None, None, False, 0, tuple(Vertex(*mils(x, y)) for x, y in eight))
+    board, conv, docs = converted(one_part([], regions=[region]))
+    fills = [eprj3.path_points(r.body["path"][0]) for r in records(docs, "PCB", "FILL")]
+    assert len(fills) == 2 and [abs(writer._signed_area(points)) for points in fills] == pytest.approx([2500, 2500])
+    assert not any("没有面积" in n for n in conv.notes) and readback.compare(board, docs).ok
 
 
 def test_copper_without_area_and_repeated_net_names():
@@ -691,6 +727,19 @@ def test_vias_and_pads_without_a_hole_are_copper_dots():
     assert boxes("VCC") == [(1, 40), (2, 40)]  # 过孔在顶层、底层，中间层去掉了焊环
     assert boxes("GND") == [(2, 60), (15, 60)]  # 焊盘在底层和中间层，顶层的是贴片焊盘
     assert boxes("") == [(5, 48), (6, 52), (6, 72)]  # 开窗：过孔两面，焊盘的底面
+
+
+def test_undrilled_pad_with_a_shape_of_its_own_on_each_side():
+    """各层都有、没有孔的异形焊盘：顶层写成贴片焊盘，形状要跟着顶层的走，其余各层写成填充（盲测 B19）。"""
+    layers = [Layer(1, "Top", False, 1), Layer(2, "Mid", False, 1), Layer(32, "Bottom", False, 1)]
+    p, regions = custom(pad(0, "1", 0, 0, 600, 500, layer=74, size=(20, 20), shape="round", mask=MaskSetting((4 * MIL, 4 * MIL), True)), (1, l_shape(600, 500)), (32, l_shape(600, 500, -1)))
+    board, _, docs = converted(one_part([p], regions=regions, layers=layers))
+    body = records(docs, "FOOTPRINT", "PAD")[0].body
+    assert (body["layerId"], body["hole"], body["defaultPad"]["padType"]) == (1, None, "POLYGON")
+    assert set(eprj3.path_points(body["defaultPad"]["path"])) == {(v.x / MIL - 500, v.y / MIL - 500) for v in l_shape(600, 500)}
+    fills = {r.body["layerId"]: eprj3.path_points(r.body["path"][0]) for r in records(docs, "PCB", "FILL") if r.body["netName"] == "GND"}
+    assert sorted(fills) == [2, 15] and max(x for x, _ in fills[15]) - min(x for x, _ in fills[15]) == pytest.approx(20)  # 中间层上是普通的圆
+    assert eprj3.check(docs) == [] and readback.compare(board, docs).ok
 
 
 def test_undrilled_pad_opens_both_sides_but_no_paste():

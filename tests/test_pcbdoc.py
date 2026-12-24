@@ -5,6 +5,7 @@ import pytest
 from synthetic import (
     MIL,
     RESISTOR_DESCRIPTION,
+    arc_record,
     build_cfb,
     codepoints,
     fill_record,
@@ -342,6 +343,23 @@ def test_slot_shorter_than_its_width_lies_across():
     slot = pad_record("1", net=0, component=0, x=0, y=0, hole=60 * MIL, layer=74, sub6=pad_sub6(hole_shape=2, slot_length=20 * MIL))
     pad = read(sample_pcbdoc(**storage("Pads6", [slot]))).pads[0]
     assert (pad.hole, pad.slot_length, pad.slot_rotation) == (20 * MIL, 60 * MIL, 90.0)
+
+
+def test_copper_drawn_on_the_multi_layer_is_on_every_signal_layer():
+    """画在多层上的走线、圆弧、填充、区域，每个信号层上都有一份铜（盲测 B3）。禁止布线的、挖空铺铜的、板内开槽不是铜。"""
+    square = [(0, 0), (90 * MIL, 0), (90 * MIL, 90 * MIL)]
+    board = read(sample_pcbdoc(
+        **storage("Tracks6", [track_record(net=1, layer=74, start=(0, 0), end=(50 * MIL, 0), width=10 * MIL), track_record(net=0, layer=1, start=(0, 0), end=(0, 50 * MIL), width=8 * MIL),
+                              track_record(net=0xFFFF, layer=74, start=(0, 0), end=(9 * MIL, 0), width=5 * MIL, keepout=True)]),
+        **storage("Arcs6", [arc_record(net=0, layer=74, center=(0, 0), radius=50 * MIL, angles=(0.0, 180.0), width=8 * MIL)]),
+        **storage("Fills6", [fill_record(layer=74, x1=0, y1=0, x2=30 * MIL, y2=20 * MIL, net=1)]),
+        **storage("ShapeBasedRegions6", [region_record(square, layer=74, net=0), region_record(square, layer=74, kind=1), region_record(square, layer=1, net=1)])))
+    assert [l.id for l in board.layers if not l.plane] == [1, 32]
+    # 原来那条改到第一层，序号不变；多出来的接在后面
+    assert [(t.index, t.layer, t.net, t.keepout) for t in board.tracks] == [(0, 1, 1, False), (1, 1, 0, False), (2, 74, None, True), (3, 32, 1, False)]
+    assert [(a.index, a.layer) for a in board.arcs] == [(0, 1), (1, 32)] and [(f.index, f.layer, f.net) for f in board.fills] == [(0, 1, 1), (1, 32, 1)]
+    assert [(r.index, r.layer, r.kind) for r in board.regions] == [(0, 1, 0), (1, 74, 1), (2, 1, 0), (3, 32, 0)]
+    assert any("有 4 个图元画在多层上" in w for w in board.warnings)  # 这块板有内电层，那里会怎样没有核对过
 
 
 def test_custom_pad_shape_points_back_to_its_region():

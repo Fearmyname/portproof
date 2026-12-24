@@ -3,6 +3,13 @@ import pytest
 from portproof.gerber import GerberError, aperture_shape, is_gerber, parse_gerber
 from portproof.ir import from_inch, from_mm
 
+
+@pytest.mark.parametrize("header, x", [("FSLAX23Y23", "1500"), ("FSAX23Y23", "01500"), ("FSDAX23Y23", "01500"), ("FSTAX23Y23", "015")])
+def test_which_zeros_are_left_out(header, x):
+    """Altium 16 的文件不写省略哪一头的零，意思是都没有省略（盲测 14 号）。"""
+    layer = parse_gerber(f"%{header}*%\n%MOIN*%\n%ADD10C,0.01*%\nD10*\nX{x}Y{x}D03*\nM02*\n")
+    assert [(f.x, f.y) for f in layer.flashes] == [(from_inch(1.5), from_inch(1.5))]
+
 # C1 的写法：RS-274X，英寸，2.5 格式，省略前导零
 RS274X = """\
 G04 Layer: Mechanical 1*

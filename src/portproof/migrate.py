@@ -40,16 +40,16 @@ class Result:
 
 
 def nearby_fab(source: Path, board: Board, progress: Progress = _quiet) -> FabSet | None:
-    """PcbDoc 附近能作参照的原厂制造文件，找到什么、为什么没用都说清楚。"""
+    """PcbDoc 附近的原厂制造文件，找到什么、为什么没用都说清楚。看样子是这块板子的、却对不上的也返回，由证书提醒用户。"""
     progress("找原厂制造文件")
     found, others = find_fab(source, board)
-    if found:
-        progress(f"找到原厂制造文件 {found.path}，与 PcbDoc " + ("是同一版本" if found.report.verdict == "pass" else "大体一致，有几处不同"))
+    if found and found.report.verdict != "fail":
+        progress(f"找到原厂制造文件 {found.path}，与 PcbDoc " + ("是同一版本" if found.report.verdict == "pass" else "是同一块板子，但有几处不同"))
         return found
     for path, reason in list(others.items())[:3]:
         progress(f"没有采用 {path}：{reason}")
     progress(("" if others else "附近没有原厂制造文件，") + "改用 PcbDoc 的读取结果作参照")
-    return None
+    return found
 
 
 def _reference(source: Path, board: Board, fab: Path | None, search: bool, progress: Progress) -> Path | FabSet | None:

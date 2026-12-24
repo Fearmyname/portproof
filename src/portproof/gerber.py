@@ -193,12 +193,12 @@ def parse_gerber(text: str, name: str = "") -> GerberLayer:
         if kind == "ext":
             head = body[:2]
             if head == "FS":
-                match = re.fullmatch(r"FS([LT])([AI])X(\d)(\d)Y(\d)(\d)", body.split("*")[0])
+                match = re.fullmatch(r"FS([LTD]?)([AI])X(\d)(\d)Y(\d)(\d)", body.split("*")[0])
                 if not match:
                     raise GerberError(f"{name}：不支持的坐标格式 {body!r}")
                 if match.group(2) == "I":
                     raise GerberError(f"{name}：不支持增量坐标")
-                fmt = (match.group(1), int(match.group(3)), int(match.group(4)))
+                fmt = ("T" if match.group(1) == "T" else "L", int(match.group(3)), int(match.group(4)))  # 没有写省略哪头的零，就是都没有省略
             elif head == "MO":
                 layer.units = "inch" if body.startswith("MOIN") else "mm"
                 to_units = from_inch if layer.units == "inch" else from_mm

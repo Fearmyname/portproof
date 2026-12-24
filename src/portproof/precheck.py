@@ -280,15 +280,22 @@ class PrecheckReport:
     checks: list[Check]
     warnings: list[str] = field(default_factory=list)
     artwork: object = None  # 原厂各层的图形，见 reference.FabArtwork
-    close: bool = False  # 有对不上的地方，但只有零星几处：板子在导出制造文件以后改过一点
+    close: bool = False  # 是同一块板子，但有对不上的地方，见 _nearly_same()
 
     @property
     def verdict(self) -> str:
-        """pass 同一版本；close 只有零星几处不同；fail 别的版本；skip 没法比。"""
+        """pass 同一版本；close 同一块板子，但有几处不同；fail 别的版本；skip 没法比。"""
         statuses = {c.status for c in self.checks}
         if "fail" in statuses:
             return "close" if self.close else "fail"
         return "pass" if "pass" in statuses else "skip"
+
+    @property
+    def related(self) -> bool:
+        """看样子是这块板子的文件：板框一样大，或者至少一半的孔对得上。"""
+        checks = {c.key: c for c in self.checks}
+        holes = checks["drills"].details if "drills" in checks else {}
+        return "outline" in checks and checks["outline"].status == "pass" or 2 * holes.get("matched", 0) >= holes.get("expected", 0) > 0
 
     def to_dict(self) -> dict:
         def offset(value):
@@ -497,9 +504,11 @@ def _check_artwork(art, source, offset: tuple[int, int], key: str, title: str, k
         return Check(key, title, "skip", f"没有{title}的 Gerber")
     found = sorted(art.differences(*kinds), key=lambda t: -t[1].area)
     rings, tolerance = sum(layer.rings for layer in layers), (layers[0].info.tolerance + art.slack) * 1000
-    trifles = sum(len(layer.trifles) for layer in layers)
-    details = {"layers": len(layers), "differences": len(found), "area_mm2": round(sum(d.area for _, d in found), 4), "trifles": trifles, "rings": rings, "absent": absent}
+    trifles, chords = (sum(len(getattr(layer, k)) for layer in layers) for k in ("trifles", "chords"))
+    details = {"layers": len(layers), "differences": len(found), "area_mm2": round(sum(d.area for _, d in found), 4), "trifles": trifles, "chords": chords, "rings": rings, "absent": absent}
     notes = []
+    if chords:
+        notes.append(f"原厂文件把圆弧画成了折线，有 {chords} 处因此超出容差，不算")
     if trifles:
         notes.append(f"另有 {trifles} 处每处不到 0.001 mm²，小到不影响制造，不算")
     if rings:
@@ -606,9 +615,14 @@ def precheck(board: Board, sources: Sources | None, source=None) -> PrecheckRepo
 
 
 def _nearly_same(drills: Check, art, outline: Check, copper_layers: int) -> bool:
-    """对不上的只有零星几处。"""
-    if art is None or outline.status == "fail" or not art.layers or art.copper_layers > copper_layers:
+    """是同一块板子，只有局部不同：孔和铜层对得上，或者只有零星几处不同。
+
+    开窗、丝印不同不说明是别的版本，不管有多少处都要列出来请人看：可能是后来改了过孔盖油（盲测 22 号），也可能是我们没有读对。
+    当成别的版本丢开原厂文件，反而会拿我们自己的读取结果作参照，给出“通过”。
+    """
+    copper = [layer for layer in art.layers.values() if layer.info.kind in ("copper", "plane")] if art else []
+    if not copper or outline.status == "fail" or art.copper_layers > copper_layers:
         return False
     wrong = sum(drills.details.get(k, 0) for k in ("missing", "extra", "diameter_mismatch", "plating_mismatch", "slot_mismatch"))
-    area = sum(layer.shape.area for layer in art.layers.values() if layer.info.kind != "silk")
-    return wrong <= SAME_HOLES * max(1, drills.details.get("expected", 0)) and sum(d.area for _, d in art.differences("copper", "plane", "solder", "paste")) <= SAME_AREA * area
+    return (wrong <= SAME_HOLES * max(1, drills.details.get("expected", 0))
+            and sum(d.area for _, d in art.differences("copper", "plane")) <= SAME_AREA * sum(layer.shape.area for layer in copper))

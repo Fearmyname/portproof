@@ -53,6 +53,22 @@ def test_only_objects_that_differ_from_the_default_rule_get_their_own_values():
     assert [Masks(shrunk).opening(p).paste for p in shrunk.pads] == [None, -9 * MIL]
 
 
+def test_expansion_counted_from_the_edge_of_the_hole():
+    """规则可以从孔边算起（SOLDERMASKFROMHOLE）：开窗的直径是孔径加两倍扩展量，与焊环多大无关（盲测 14 号）。"""
+    hole = Rule("Vias", "SolderMaskExpansion", True, 0, "IsVia OR IsPad", params={"EXPANSION": "1mil", "SOLDERMASKFROMHOLE": "TRUE"})
+    board = read(vias=[via_record(net=0, x=0, y=0, diameter=24 * MIL, hole=12 * MIL)],
+                 pads=[smd("smd", 100), smd("round", 200, layer=74, hole=10 * MIL), smd("oval", 300, layer=74, hole=10 * MIL)], rules=[*RULES, hole])
+    board = replace(board, pads=[board.pads[0], *(replace(p, size_top=(30 * MIL, w * MIL), size_mid=(30 * MIL, w * MIL), size_bottom=(30 * MIL, w * MIL), shape_top="round", shape_mid="round",
+                                                          shape_bottom="round") for p, w in zip(board.pads[1:], (30, 20)))])
+    notes = Notes()
+    masks = Masks(board, notes)
+    assert masks.opening(board.vias[0]).solder == (-5 * MIL, -5 * MIL)  # 开窗 12 + 2 × 1 = 14，比焊环小
+    assert masks.opening(board.pads[0]).solder == (MIL, MIL)  # 没有孔的，还是从铜皮边上算起
+    assert masks.opening(board.pads[1]).solder == (-9 * MIL, -9 * MIL)  # 开窗 10 + 2 = 12
+    assert {w.width for w in masks.windows() if w.kind == "via" and w.layer == 37} == {14 * MIL}
+    assert masks.opening(board.pads[2]).solder == (MIL, MIL) and any("从孔边算起" in n for n in notes)  # 椭圆的没有见过实例，说明一下
+
+
 def test_scope_that_cannot_be_judged_falls_back_to_the_stored_value():
     room = [Rule("Room", "SolderMaskExpansion", True, 1, "WithinRoom('R')", params={"EXPANSION": "9mil"}), RULES[1]]
     board = read(pads=[smd("1", 100)], rules=room)

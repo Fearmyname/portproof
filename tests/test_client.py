@@ -18,7 +18,7 @@ from portproof import client as eda
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="假程序靠脚本首行启动，Windows 上不行")
 
 _PROGRAM = """#!{python}
-import fcntl, json, os, sys, time
+import fcntl, json, os, re, sys, time
 from pathlib import Path
 state = Path(__file__).with_name("state.json")
 lock = open(Path(__file__).with_name("lock"), "w")
@@ -55,9 +55,10 @@ elif command == "invoke" and now.get("crashes"):
     print(json.dumps({{"ok": False, "error": {{"code": "SESSION_DEAD", "message": "session render is gone: render-process-gone: crashed"}}}}))
     raise SystemExit
 elif command == "invoke" and now.get("reply") is not None:
-    code = Path(args[args.index("--code-file") + 1]).read_text(encoding="utf-8")
-    assert "toString(16)" in code  # 结果要先编码成 ASCII
-    value = json.dumps(now["reply"])
+    code, text = Path(args[args.index("--code-file") + 1]).read_text(encoding="utf-8"), json.dumps(now["reply"])
+    part = re.search(r"slice\\((\\d+), (\\d+)\\)", code)
+    assert part or "toString(16)" in code  # 结果要先编码成 ASCII，再分段取
+    value = text[int(part[1]) : int(part[2])] if part else str(len(text))
 elif command == "invoke":
     fcntl.flock(lock, fcntl.LOCK_UN)
     time.sleep(30)
@@ -197,12 +198,35 @@ def test_results_travel_as_ascii(tmp_path):
         assert client.run(tmp_path / "工程.eprj3", "return {}") == {"text": "10kΩ ±1% 电阻", "none": None}
 
 
+def test_large_results_are_fetched_in_parts(tmp_path, monkeypatch):
+    """客户端一次最多返回 8 MiB，盲测 B12 的制造文件超过了。"""
+    program, reply = Program(tmp_path), {"gerber": "A" * 250, "pads": [[1, 2.5, "网络"]] * 9}
+    (tmp_path / "state.json").write_text(json.dumps({**program.state, "reply": reply}))
+    monkeypatch.setattr(eda, "_PART", 100)
+    with eda.Client(program.path) as client:
+        assert client.run(tmp_path / "工程.eprj3", "return {}") == reply
+    assert sum(c["command"] == "invoke" for c in program.calls) == 1 + -(-len(json.dumps(reply)) // 100)
+
+
+def test_a_larger_board_is_given_more_time(tmp_path):
+    """盲测 B12 的工程有 22 MB，打开和导出都比两分钟长。"""
+    program, project = Program(tmp_path), tmp_path / "工程.eprj3"
+    (tmp_path / "state.json").write_text(json.dumps({**program.state, "reply": {}}))
+    (tmp_path / "pcb").mkdir()
+    (tmp_path / "pcb" / "板.epcb2").write_bytes(bytes(10_000_000))
+    with eda.Client(program.path) as client:
+        client.run(project, "return {}")
+    given = [c["args"][c["args"].index("--timeout") + 1] for c in program.calls if "--timeout" in c["args"]]
+    assert set(given) == {str((150 + 300) * 1000)}
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="没有安装 Node.js")
 def test_the_wrapper_encodes_everything_outside_ascii():
     """用真的 JavaScript 引擎跑一遍包在外面的那段。"""
-    script = "(async () => {" + eda._IN_ASCII % "return { a: '±1% 电阻\\u0000', b: [1, null, '😀'] };" + "})().then(v => process.stdout.write(v))"
-    out = subprocess.run(["node", "-e", script], capture_output=True, check=True).stdout
-    assert max(out) < 127 and json.loads(out) == {"a": "±1% 电阻\0", "b": [1, None, "😀"]}
+    script = ("(async () => {" + eda._KEEP % "return { a: '±1% 电阻\\u0000', b: [1, null, '😀'] };" + "})().then(async n => { const part = async () => {"
+              + eda._TAKE % (0, 1000) + "}; process.stdout.write(n + ' ' + await part()); })")
+    length, out = subprocess.run(["node", "-e", script], capture_output=True, check=True).stdout.split(b" ", 1)
+    assert max(out) < 127 and len(out) == int(length) and json.loads(out) == {"a": "±1% 电阻\0", "b": [1, None, "😀"]}
 
 
 def test_cancelling_interrupts_the_work_and_closes_the_window(tmp_path):

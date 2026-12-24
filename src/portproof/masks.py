@@ -77,8 +77,16 @@ class Masks:
         apart = rule.params.get("USESEPARATEEXPANSIONS", "").upper() == "TRUE" and "EXPANSIONBOTTOM" in rule.params
         return top, rule_length(rule, "EXPANSIONBOTTOM") if apart else top
 
-    def _solder_of(self, rule: Rule) -> tuple[int | None, int | None]:
-        return tuple(None if rule.params.get(f"ISTENTING{side}", "").upper() == "TRUE" else e for side, e in zip(("TOP", "BOTTOM"), self._expansions(rule)))
+    def _solder_of(self, rule: Rule, obj: Pad | Via | None = None) -> tuple[int | None, int | None]:
+        """规则给 obj 的阻焊扩展：(顶面, 底面)，None 为盖油。规则可以从孔边算起，换算成从铜皮边上算起的。"""
+        expansions = self._expansions(rule)
+        if obj is not None and obj.hole > 0 and rule.params.get("SOLDERMASKFROMHOLE", "").upper() == "TRUE":
+            sizes = [self._size(obj, side) for side in _SIDES]
+            if isinstance(obj, Pad) and any(obj.on_side(side)[0] != "round" or w != h for side, (w, h) in zip(_SIDES, sizes)) or getattr(obj, "slot_length", 0):
+                self.notes.add(ASSUMED, "从孔边算起的开窗，不是圆形的焊盘仍按从铜皮边上算起处理", at=[("pads", obj.index)])
+            else:
+                expansions = tuple(round((obj.hole + 2 * e - w) / 2) for e, (w, _) in zip(expansions, sizes))
+        return tuple(None if rule.params.get(f"ISTENTING{side}", "").upper() == "TRUE" else e for side, e in zip(("TOP", "BOTTOM"), expansions))
 
     def opening(self, obj: Pad | Via) -> Opening | None:
         """焊盘或过孔的开窗；None 表示完全按默认规则，不用单独写。"""
@@ -127,7 +135,7 @@ class Masks:
         solder, paste = setting.solder, setting.paste
         if not setting.solder_manual:
             rule = first_match(self._solder_rules, item, self.notes)
-            solder = self._solder_of(rule) if rule else solder  # 没有适用的规则时用记录里存的值
+            solder = self._solder_of(rule, obj) if rule else solder  # 没有适用的规则时用记录里存的值
         if not setting.paste_manual:
             rule = first_match(self._paste_rules, item, self.notes) if pad else None
             paste = rule_length(rule, "EXPANSION") if rule else paste

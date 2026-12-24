@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from shapely.strtree import STRtree
 from .eprj3 import text_size
 from .fonts import drawn_shape, wrapped
 from .gerber import GerberError, _commands, _evaluate, is_gerber
-from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, arc_step, encloses, flatten, from_mm, mm
+from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, arc_step, encloses, flatten, from_mm, mm, octagon_cut
 from .masks import Masks, grown
 from .notes import Notes
 from .planes import solve_plane
@@ -33,11 +34,12 @@ from .shapes import copper_shape
 
 COPPER_TOLERANCE = 0.025  # mm：一边的铜超出另一边这么多才算差异
 MASK_TOLERANCE = 0.01  # mm：阻焊、锡膏层更严
-SILK_TOLERANCE = 0.1  # mm：丝印。Altium 有时把丝印上的圆弧画成几段折线，在 C2 上差到 0.08 mm
+SILK_TOLERANCE = 0.05  # mm：丝印
 OUTLINE_TOLERANCE = 0.02  # mm：板框和板内开槽的轮廓
 PLANE_SIZE = 10  # mm：外接矩形的长边超过它才算内电层的整片铜，免得把断开的焊盘自己那一圈也算作接着
 SEGMENTS = 12  # 四分之一圆的段数：0.5 mm 的圆，弦与弧最多差 1 µm
 NOISE = 1e-5  # mm²，小于它的碎片是数值误差
+MANY, BIG, CELL = 4000, 250_000, 12.0  # 合并多少个图形、多少个顶点以上，按多大的格子（mm）分块做，见 merge()
 
 
 # ---- Gerber → 图形 ----
@@ -122,11 +124,17 @@ def render(text: str, name: str = "", lines: list | None = None):
 
     def flush():
         nonlocal result, shapes, strokes
-        for diameter, lines in strokes.items():
-            shapes.append(unary_union([LineString(s) if len(set(s)) > 1 else Point(s[0]) for s in lines]).buffer(diameter / 2, quad_segs=SEGMENTS))
+        for diameter, drawn in strokes.items():
+            axes = [LineString(s) if len(set(s)) > 1 else Point(s[0]) for s in drawn]
+            shapes += list(shapely.buffer(axes, diameter / 2, quad_segs=SEGMENTS)) if len(axes) > MANY else [unary_union(axes).buffer(diameter / 2, quad_segs=SEGMENTS)]
         if shapes:
-            merged = unary_union(shapes)
-            result = result.union(merged) if dark else result.difference(merged)
+            merged = merge(shapes)
+            if not dark:
+                result = subtract(result, merged)
+            elif _big(result, merged):
+                result = merge([result, merged]) if not result.is_empty else merged
+            else:
+                result = result.union(merged)
         shapes, strokes = [], {}
 
     def close():
@@ -229,38 +237,109 @@ def _tiles(shape, limit: int = 150) -> list:
     return out
 
 
-def grow(shape, distance: float):
-    """每边放大 distance。细节比 distance 还细的图形（例如丝印上的徽标），整个放大要几十秒，切成小块再放大只要一两秒，结果相同。"""
-    if shape.is_empty:
-        return shape
-    steps = np.diff(shapely.get_coordinates(shape), axis=0)
-    if len(steps) < 2000 or np.median(np.hypot(steps[:, 0], steps[:, 1])) > distance / 2:
-        return shape.buffer(distance, quad_segs=8)
-    return shapely.union_all(shapely.buffer(np.array(_tiles(shape), dtype=object), distance, quad_segs=8))
+def _polygons(shape) -> np.ndarray:
+    return np.array([p for p in shapely.get_parts(shape) if p.geom_type == "Polygon" and not p.is_empty], dtype=object)
+
+
+# 顶点多到 BIG 以上的图形按 CELL 见方的格子一块一块地算。网格状的铺铜，一层有两万多段走线、近二十万个小孔，整个拿去合并
+# 或者相减，要十几分钟、几 GB 内存（盲测 2 号），分块只要几秒。格子从坐标零点划起，各个图形的划法相同，算的时候一格对一格。
+# 这样得到的大图形由沿格子边紧挨着的许多块组成：面积、点在不在里面都对，但不能直接整个拿去做布尔运算，要用下面这几个函数
+
+
+def _big(*shapes) -> bool:
+    return any(shapely.get_num_coordinates(s) > BIG for s in shapes)
+
+
+def _in_cells(shapes: np.ndarray) -> dict[tuple[int, int], np.ndarray]:
+    """一批多边形按格子切开：格子 → 落在里面的部分。"""
+    bounds = shapely.bounds(shapes) / CELL
+    low, high = np.floor(bounds[:, :2] + 1e-9).astype(int), np.ceil(bounds[:, 2:] - 1e-9).astype(int)
+    found: dict[tuple[int, int], list] = {}
+    for shape, (i0, j0), (i1, j1) in zip(shapes, low.tolist(), high.tolist()):
+        if i1 - i0 <= 1 and j1 - j0 <= 1:
+            found.setdefault((i0, j0), []).append(shape)
+            continue
+        for i in range(i0, i1):
+            column = _clip(shape, i * CELL, j0 * CELL, (i + 1) * CELL, j1 * CELL)
+            for j in range(j0, j1):
+                piece = _clip(column, i * CELL, j * CELL, (i + 1) * CELL, (j + 1) * CELL)
+                if not piece.is_empty:
+                    found.setdefault((i, j), []).append(piece if piece.is_valid else make_valid(piece, method="structure", keep_collapsed=False))
+    return {cell: _polygons(np.array(parts, dtype=object)) for cell, parts in found.items()}
+
+
+def _cells(shape) -> dict[tuple[int, int], object]:
+    """一个图形按格子切开。"""
+    return {cell: shapely.multipolygons(parts) for cell, parts in _in_cells(_polygons(shape)).items() if len(parts)}
+
+
+def _each(operation, items) -> list:
+    """每一格算一次，几格一起算。"""
+    with ThreadPoolExecutor(3) as pool:
+        return list(pool.map(operation, items))
+
+
+def _solve(operation, *shapes):
+    try:
+        return operation(*shapes)
+    except shapely.errors.GEOSException:  # 个别图形会让 GEOS 报拓扑错误，把坐标取整到 1 nm 再算
+        return operation(*shapes, grid_size=1e-6)
+
+
+def assemble(parts):
+    """互不重叠的几块拼成一个图形。顶点不多时真正合并，块与块之间就没有缝；太多时只是放在一起。"""
+    parts = _polygons(np.array(list(parts), dtype=object))
+    return unary_union(list(parts)) if shapely.get_num_coordinates(parts).sum() <= BIG else shapely.multipolygons(parts)
+
+
+def merge(shapes):
+    """合并许多图形。"""
+    shapes = _polygons(np.array(list(shapes), dtype=object))
+    if len(shapes) <= MANY and shapely.get_num_coordinates(shapes).sum() <= BIG:
+        return unary_union(list(shapes))
+    return assemble(_each(lambda parts: _solve(shapely.union_all, parts), _in_cells(shapes).values()))
 
 
 def subtract(a, b):
-    """a 减去 b。个别图形会让 GEOS 报拓扑错误，切成小块逐块减就行。"""
+    """a 减去 b。"""
+    if _big(a, b):
+        other = _cells(b)
+        return assemble(_each(lambda item: _solve(shapely.difference, item[1], other[item[0]]) if item[0] in other else item[1], _cells(a).items()))
     try:
         return a.difference(b)
-    except shapely.errors.GEOSException:
+    except shapely.errors.GEOSException:  # 切成小块逐块减就行
         pieces_of_a, pieces_of_b = _tiles(a), _tiles(b)
         tree = STRtree(pieces_of_b)
         return shapely.union_all([shapely.difference(p, shapely.union_all([pieces_of_b[k] for k in tree.query(p)]), grid_size=1e-6) for p in pieces_of_a])
 
 
+def overlap(a, b):
+    """a 与 b 重合的部分。"""
+    if not _big(a, b):
+        return a.intersection(b)
+    mine, other = _cells(a), _cells(b)
+    return assemble(_each(lambda cell: _solve(shapely.intersection, mine[cell], other[cell]), mine.keys() & other.keys()))
+
+
 def beyond(a, b, distance: float):
-    """a 里离 b 超过 distance 的部分，即 subtract(a, grow(b, distance))，但快得多。
+    """a 里离 b 超过 distance 的部分，即 a 减去每边放大 distance 的 b，但快得多。"""
+    return _beyond(a, b, distance)[0]
+
+
+def _beyond(a, b, distance: float) -> tuple[object, float]:
+    """(a 里离 b 超过 distance 的部分, a 减去 b 的面积)。
 
     两边几乎相同，相减以后只剩一些碎片。绝大多数碎片就贴着 b，用不着把 b 整个放大，只放大碎片旁边的几小块。
     """
+    if _big(a, b):
+        return _beyond_in_cells(_cells(a), _cells(b), distance)
     rest = subtract(a, b)
     if rest.is_empty or b.is_empty:
-        return rest
+        return rest, rest.area
     parts = np.array([p for p in shapely.get_parts(rest) if p.geom_type == "Polygon" and p.area > 0], dtype=object)
     tiles = np.array(_tiles(b), dtype=object)
     if not len(parts) or not len(tiles):
-        return unary_union(list(parts))
+        return unary_union(list(parts)), rest.area
     near = STRtree(tiles).query(parts, predicate="dwithin", distance=distance)
     used, places = np.unique(near[1], return_inverse=True)
     grown = shapely.buffer(tiles[used], distance, quad_segs=8)
@@ -268,7 +347,22 @@ def beyond(a, b, distance: float):
     keep, around = np.setdiff1d(np.arange(len(parts)), covered), {}
     for part, k in zip(near[0], places):
         around.setdefault(part, []).append(k)
-    return unary_union([subtract(parts[k], unary_union(list(grown[around[k]]))) if k in around else parts[k] for k in keep])
+    return unary_union([subtract(parts[k], unary_union(list(grown[around[k]]))) if k in around else parts[k] for k in keep]), rest.area
+
+
+def _beyond_in_cells(a: dict, b: dict, distance: float) -> tuple[object, float]:
+    def one(cell: tuple[int, int]):
+        i, j = cell
+        rest = _solve(shapely.difference, a[cell], b[cell]) if cell in b else a[cell]
+        if rest.is_empty:
+            return rest, 0.0
+        window = i * CELL - distance, j * CELL - distance, (i + 1) * CELL + distance, (j + 1) * CELL + distance  # 旁边几格挨着的部分也算
+        near = [_clip(b[c], *window) for c in ((x, y) for x in (i - 1, i, i + 1) for y in (j - 1, j, j + 1)) if c in b]
+        near = [shapely.buffer(shape, distance, quad_segs=8) for shape in near if not shape.is_empty]
+        return _solve(shapely.difference, rest, shapely.union_all(near)) if near else rest, rest.area
+
+    found = _each(one, a)
+    return assemble(shape for shape, _ in found), sum(area for _, area in found)
 
 
 def resolution(text: str) -> float:
@@ -407,7 +501,7 @@ def _placed(shape: str, size: tuple[float, float], radius: float, rotation: floa
         r = min(w, h) / 2
         body = (Point(0, 0) if w == h else LineString([(r - w / 2, r - h / 2), (w / 2 - r, h / 2 - r)])).buffer(r, quad_segs=SEGMENTS)
     elif shape == "octagon":
-        c = min(w, h) / 4
+        c = octagon_cut(w, h)
         body = Polygon([(-w / 2 + c, -h / 2), (w / 2 - c, -h / 2), (w / 2, -h / 2 + c), (w / 2, h / 2 - c), (w / 2 - c, h / 2), (-w / 2 + c, h / 2), (-w / 2, h / 2 - c), (-w / 2, -h / 2 + c)])
     else:
         r = min(radius, w / 2 - 1e-6, h / 2 - 1e-6) if shape == "rounded_rect" else 0
@@ -514,6 +608,20 @@ class Source:
                                 shape = shape if kind == "regions" or not e else shape.buffer(mm(e), join_style="mitre" if kind == "fills" else "round")
                                 yield Primitive(kind, obj.index, self._owner(kind, obj), None, shape)
 
+    def arc_edges(self, layer: int, margin: float):
+        """这一层上全部圆弧的边，往两边各加宽 margin：圆弧图元，以及区域轮廓里的圆弧。"""
+        found = []
+        for a in self.board.arcs:
+            if a.layer == layer and not a.keepout and a.width > 0:
+                band = copper_shape("arcs", a, mm(1), SEGMENTS)
+                found.append(band.boundary.buffer(margin))
+        for r in self.board.regions:
+            if r.layer == layer and not r.keepout:
+                for v, w in zip(r.outline, (*r.outline[1:], *r.outline[:1])):
+                    if v.arc:
+                        found.append(LineString([(mm(x), mm(y)) for x, y in flatten((v, w))[:-1]] + [(mm(w.x), mm(w.y))]).buffer(margin))
+        return unary_union(found)
+
     def square_corners(self, layer: int):
         """客户端放大开窗时把尖角做成圆角，半径等于扩展量，圆弧正好从焊盘的角外面绕过去，不会盖住焊盘。这里给出因此可以少掉的部分。"""
         found = [w for w in self.masks.windows() if w.layer == layer and w.shape in ("rect", "octagon") and w.expansion > 0 and w.custom is None]
@@ -523,7 +631,7 @@ class Source:
         return unary_union(list(shapely.difference(windows, shapely.buffer(pads, [mm(w.expansion) for w in found], quad_segs=SEGMENTS))))
 
     def artwork(self, layer: int):
-        return unary_union([p.shape for p in self.primitives(layer)])
+        return merge([p.shape for p in self.primitives(layer)])
 
     def texts(self, layer: int):
         """这一层上文字占的地方，只宽不窄：两边字体不同，文字的笔画对不上是正常的。"""
@@ -549,14 +657,16 @@ class Source:
         side = TOP_LAYER if layer == 33 else BOTTOM_LAYER
         return unary_union([openings, *(p.shape for p in self.primitives(side) if p.kind in ("pads", "vias"))])
 
-    def locate(self, layer: int, shape, limit: int = 3) -> list[Primitive]:
-        """差异落在哪几个图元上：先取盖住它的，按重叠面积排；没有时取 0.2 mm 内最近的一个。"""
+    def near(self, layer: int, shape, distance: float) -> list[Primitive]:
+        """这一层上离 shape 不到 distance 的图元。"""
         items = self.primitives(layer)
-        if not items:
-            return []
         if layer not in self._trees:
             self._trees[layer] = STRtree([p.shape for p in items])
-        near = [items[k] for k in self._trees[layer].query(shape.buffer(0.2))]
+        return [items[k] for k in sorted(self._trees[layer].query(shape, predicate="dwithin", distance=distance))]
+
+    def locate(self, layer: int, shape, limit: int = 3) -> list[Primitive]:
+        """差异落在哪几个图元上：先取盖住它的，按重叠面积排；没有时取 0.2 mm 内最近的一个。"""
+        near = self.near(layer, shape, 0.2)
         over = sorted(((p.shape.intersection(shape).area, k, p) for k, p in enumerate(near)), key=lambda t: (-t[0], t[1]))
         hit = [p for area, _, p in over if area > NOISE][:limit]
         return hit or sorted(near, key=lambda p: p.shape.distance(shape))[:1]
@@ -588,11 +698,7 @@ class LayerResult:
     corners: int = 0  # 直角开窗做成圆角的缺口数
     text_area: float = 0.0  # 文字范围里对不上的面积，mm²。两边字体不同，不算差异
     clipped: float = 0.0  # 丝印压在焊盘、过孔和开窗上、被客户端剪掉的面积，mm²。实际做板时那里也不印丝印
-
-    @property
-    def deviation(self) -> float:
-        """两边不重合的总面积，mm²。"""
-        return self.reference.symmetric_difference(self.client).area
+    deviation: float = 0.0  # 两边不重合的总面积，mm²
 
 
 def compare_layer(info: LayerInfo, reference, client, text_area=None, clip=None, slack: float = 0.0, corners=None) -> LayerResult:
@@ -600,10 +706,11 @@ def compare_layer(info: LayerInfo, reference, client, text_area=None, clip=None,
     corners：直角开窗做成圆角可以少掉的部分，见 Source.square_corners()。"""
     clipped, tolerance = 0.0, info.tolerance + slack
     if clip is not None:
-        clipped = subtract(reference.intersection(clip), client).area
+        clipped = subtract(overlap(reference, clip), client).area
         reference, client = subtract(reference, clip), subtract(client, clip)
     result = LayerResult(info, reference, client, [], clipped=clipped)
-    for side, shape in (("missing", beyond(reference, client, tolerance)), ("extra", beyond(client, reference, tolerance))):
+    for side, (shape, apart) in (("missing", _beyond(reference, client, tolerance)), ("extra", _beyond(client, reference, tolerance))):
+        result.deviation += apart
         if text_area is not None and not text_area.is_empty:
             result.text_area += shape.intersection(text_area).area
             shape = subtract(shape, text_area)
@@ -649,7 +756,7 @@ def explain(result: LayerResult, source: Source, against_fab: bool, motions: dic
             d.cause = "moved"
             continue
         if against_fab and result.info.kind != "plane":  # 内电层的铜皮由本程序推算，不能拿它给自己作证
-            expected = unary_union([p.shape for p in source.primitives(layer) if p.shape.distance(d.shape) < 0.1])
+            expected = unary_union([p.shape for p in source.near(layer, d.shape, 0.1)])
             covered = expected.intersection(d.shape).area > d.area / 2
             d.cause = "source" if covered == (d.side == "extra") else "conversion"
 

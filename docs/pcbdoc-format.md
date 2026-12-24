@@ -89,7 +89,7 @@ Fills6、Regions6 及之后几类目前只核对了分帧和条数，字段还�
 | 49、50、51 | u8 | 顶层、中间层、底层形状：1 圆形（长宽不等时是长圆形），2 矩形，3 八边形 |
 | 52 | f64 | 旋转角度 |
 | 60 | u8 | 非 0 为金属化孔 |
-| 62 | u8 | 焊盘堆栈模式：0 简单，1 顶-中-底，2 全叠层 |
+| 62 | u8 | 焊盘堆栈模式：0 简单，1 顶-中-底，2 全叠层。模式 1 里某一层的尺寸为 0，表示那一层没有铜（B2 的两个定位脚，底面没有焊环） |
 | 86、90 | i32 | 锡膏扩展、阻焊扩展；按规则时是规则的值 |
 | 101、102 | u8 | 锡膏扩展、阻焊扩展的模式：1 按规则，2 手动 |
 | 120 | u8 | 非 0 时底面的阻焊扩展与顶面分开，第 90 字节只管顶面 |
@@ -235,6 +235,8 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 
 **Fills6。** 1 个子记录，50 字节：层 @0，网络 u16 @3，器件 u16 @7，两个对角点 i32 @13、@17、@21、@25，旋转角 f64 @29。第 2 字节的 0x02 位是禁止布线标志，与走线、圆弧、区域相同：C3 铜层上的 120 个填充都带这个标志，原厂 Gerber 里都不是铜。读取器最初漏读了它，写出的工程在这些地方多出实心铜，是和原厂 Gerber 逐层相减时发现的。
 
+**多层上的铜。** 层编号为 74（Multi-Layer）的走线、圆弧、填充和 KIND 为 0 的区域，在每个信号层上都是铜（B3 的顶层、底层与原厂 Gerber 一致）。负片内电层上会怎样，没有见过实例，转换时会提示。
+
 **板内开槽。** 属性 ISBOARDCUTOUT 为 TRUE 的区域表示把这一块板子挖掉，层写的是 Keep-Out，也可以属于器件：C4 的 USB 座有两个 0.7 mm 的定位孔就是这样画的。不能当成禁止布线区。BoardRegions 里也有这个属性，那里表示的是整块板。
 
 **ShapeBasedRegions6 与 Regions6。** 两者条数相同、一一对应，是同一批区域的两种存法：前者的顶点带圆弧，是精确几何；后者把顶点存成双精度、没有圆弧。读取器用前者。子记录的布局：
@@ -252,9 +254,13 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 
 37 字节的顶点依次是：是否圆弧 u8，x、y、圆心 x、圆心 y、半径各一个 i32，起始角、终止角各一个 f64。圆弧顶点表示从它到下一个顶点是一段圆弧，覆盖起始角到终止角（逆时针）这一段。C1–C4 的全部区域按这个布局恰好读到最后一个字节。
 
+从这个顶点出发是逆时针走还是顺时针走，要看它在圆弧的起点还是终点。只比较扫过的角度，遇到正好 180° 的圆弧就分不出来：B19 的异形焊盘、B24 丝印上的图形因此鼓向了反面。
+
+轮廓可能自己和自己交叉。B12 有 30 块铜皮是两个泪滴头对头拼成的 8 字形，两半的有向面积正好抵消，算出来是 0，不能当成没有面积的丢掉。
+
 用原厂 Gerber 的区域（G36/G37）核对过：C1–C3 顶层、底层共 106 块铜皮和 257 个孔洞，外接矩形和面积都对得上，面积偏差不超过 0.1%。Altium 输出时会把相互接触或重叠的同层铜皮合成一个轮廓（C2、C3 各有一处），孔洞输出为亮极性的区域。
 
-**Polygons6。** 铺铜的定义，属性记录：LAYER（V7 层名）、NET（网络序号）、NAME（按逗号分隔的字符码存放，例如 71,78,68 即 GND）、HATCHSTYLE、POURINDEX，外框顶点的键与 Board6 的板框相同（KIND、VX、VY、CX、CY、R、SA、EA）。C1–C4 共 159 块灌出来的铜皮都落在所属铺铜的外框里，层也一致。POLYGONTYPE 为 `Split Plane` 的不是铺铜，而是内电层的一个分区，见下节。
+**Polygons6。** 铺铜的定义，属性记录：LAYER（V7 层名）、NET（网络序号）、NAME（按逗号分隔的字符码存放，例如 71,78,68 即 GND）、HATCHSTYLE、POURINDEX。HATCHSTYLE 为 Solid 的灌成区域；为 45Degree 的是网格，灌出来是一根根走线，记在 Tracks6 里，B2 两面各有两万多根。外框顶点的键与 Board6 的板框相同（KIND、VX、VY、CX、CY、R、SA、EA）。C1–C4 共 159 块灌出来的铜皮都落在所属铺铜的外框里，层也一致。POLYGONTYPE 为 `Split Plane` 的不是铺铜，而是内电层的一个分区，见下节。
 
 ## 内电层
 
@@ -284,7 +290,7 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 
 开窗的大小等于焊盘每边加上扩展量。扩展量从这几处来：
 
-- **规则：** `SolderMaskExpansion`、`PasteMaskExpansion` 的 EXPANSION，按优先级和作用范围找。SolderMaskExpansion 另有 ISTENTINGTOP（盖油），新版还有 USESEPARATEEXPANSIONS 和 EXPANSIONBOTTOM，两面分开设。
+- **规则：** `SolderMaskExpansion`、`PasteMaskExpansion` 的 EXPANSION，按优先级和作用范围找。SolderMaskExpansion 另有 ISTENTINGTOP（盖油），新版还有 USESEPARATEEXPANSIONS 和 EXPANSIONBOTTOM，两面分开设。SOLDERMASKFROMHOLE 为 TRUE 时从孔边算起：开窗直径等于孔径加两倍 EXPANSION，与焊环多大无关（B14 的 646 个过孔与原厂逐个一致）。
 - **焊盘、过孔自己的设置：** 见 [Pads6](#pads6) 和 [Vias6](#vias6)。模式为手动时用记录里的值，盖油标志优先于扩展量。C1、C3 里不开窗的焊盘，扩展量写成 −1000 mm 或 −99999 mil。
 - **铜皮单独设置的开窗：** 走线、圆弧、填充、区域默认不开窗，设置过的在 ExtendedPrimitiveInformation 存储区里有一条属性记录：PRIMITIVEOBJECTID（如 Region）和 PRIMITIVEINDEX 指明是哪个图元，TYPE 为 Mask，SOLDERMASKEXPANSIONMODE、PASTEMASKEXPANSIONMODE 为 None、Rule 或 Manual，手动值在 `…EXPANSION_MANUAL`。C3 有 16 条，是两个芯片引脚的异形铜皮，扩展都是 0。
 - **直接画在阻焊层、锡膏层上的图元**，按普通图元处理。
@@ -307,20 +313,21 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 
 ## 原厂制造文件的几种写法
 
-核对时拿原厂 Gerber 和钻孔作参照，要认得下面这些，否则同一版本也会对不上。都是盲测的 20 块板上见到的：
+核对时拿原厂 Gerber 和钻孔作参照，要认得下面这些，否则同一版本也会对不上。都是在盲测的板子上见到的：
 
 - **层的次序。** `.G1`、`.G2`、`.GP1` 等的编号是从上往下数第几个，不是内部的层编号。文件里的 X2 属性 `Copper,Ln` 或注释 `G04 Layer_Physical_Order=n*` 直接写着是第几层铜。
-- **坐标格式。** `%FST…` 是省略末尾的零。有的只精确到 1 mil，光圈尺寸也同样取整，比较时要放宽。
+- **坐标格式。** `%FSL…` 省略开头的零，`%FST…` 省略末尾的零，`%FSA…` 两头都没有省略（Altium 16，B14）。有的只精确到 1 mil，光圈尺寸也同样取整，比较时要放宽。
 - **每张图都叠加了某个机械层。** 导出选项 Mechanical Layers to Add to All Plots，常见的是板框（B5、B6）。
 - **中间层上没有连接的焊环没有输出。** 没有勾 Include unconnected mid-layer pads（B18、B21、B23、B26、B30）。
-- **丝印上的圆弧画成折线。** 很小的圆会变成三角形，最多差到 0.08 mm。
+- **圆弧画成折线。** 导出选项 Use Software Arcs，整个文件里没有一条 G02、G03。很小的圆会变成三角形，最多差到 0.08 mm（C1、C2、B5 的丝印），铜层上也会超出 25 µm（B24）。这样的文件只在圆弧边上 0.1 mm 以内放宽，别处照常比。
 - **完全重合的孔只钻一次。**
 
 ## 尚未核对
 
 - BoardRegions、ComponentBodies6、ShapeBasedComponentBodies6 的字段；区域属性 KIND 除 0 以外的取值；
 - Polygons6 的属性含义，以及 Rules6 各类别参数的完整含义；
-- 开窗的几种情形：从孔边算起的扩展，以及 CustomMaskShapes（C4 有 22 条，写的是顶层贴片焊盘在底面的开窗，没有采用）；
+- 开窗的几种情形：从孔边算起的扩展用在不是圆形的焊盘上时怎么算，以及 CustomMaskShapes（C4 有 22 条，写的是顶层贴片焊盘在底面的开窗，没有采用）；
+- 画在多层上的铜，在负片内电层上会怎样；
 - 内电层上的几种情形，C1–C4 里都没有，转换时会提示：方孔的避让图案，连线不是 4 根的散热连接，没有存分区、只在 Board6 里有网络名的内电层，以及规则的作用范围里用到 InNet、InNetClass、InComponent、HasFootprint、IsPad、IsVia、All 之外的条件；
 - Pads6 的子记录 2–4，以及子记录 6 里 628 字节之后的部分（全叠层焊盘的各层尺寸）；
 - 线性标注以外的 Dimensions6，反白又靠下对齐的文字框，以及 Texts（无 6 后缀）等其他存储区。

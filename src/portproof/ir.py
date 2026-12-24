@@ -103,15 +103,20 @@ def signed_sweep(v, nxt) -> float:
     这时从 v 出发要顺时针走才能到 nxt。v 不是圆弧顶点时返回 0。
 
     角度由两个端点和圆心算出，起止角只用来判断走哪一边：两者有时差百分之几度，大圆弧按起止角画，
-    圆心会偏几十微米。
+    圆心会偏几十微米。正好半圆时，两种走法扫过的角一样大，还要看 v 在起点还是在终点（盲测 B19 的异形焊盘）。
     """
     if not v.arc or v.radius <= 0:
         return 0.0
     sweep = (v.end_angle - v.start_angle) % 360 or 360
-    a0 = math.atan2(v.y - v.cy, v.x - v.cx)
-    a1 = math.atan2(nxt.y - v.cy, nxt.x - v.cx)
-    turn = math.degrees(a1 - a0) % 360
-    return min((turn, turn - 360), key=lambda s: abs(abs(s) - sweep))
+    a0 = math.degrees(math.atan2(v.y - v.cy, v.x - v.cx))
+    a1 = math.degrees(math.atan2(nxt.y - v.cy, nxt.x - v.cx))
+    turn = (a1 - a0) % 360
+
+    def misfit(s: float) -> float:
+        begin = v.start_angle if s > 0 else v.end_angle
+        return abs(abs(s) - sweep) + abs((a0 - begin + 180) % 360 - 180)
+
+    return min((turn, turn - 360), key=misfit)
 
 
 def flatten(outline, step_degrees: float = 2.0) -> list[tuple[float, float]]:
@@ -221,6 +226,14 @@ class MaskSetting:
     tented: tuple[bool, bool] = (False, False)  # 顶面、底面盖油，优先于扩展量
 
 
+def octagon_cut(width: float, height: float) -> float:
+    """八边形焊盘的四个角各切掉多少：长宽相等的是正八边形，不相等的切短边的四分之一。
+
+    原厂 Gerber 的光圈就是这样写的：前者是 P,…X8X22.5（盲测 B2），后者是 OCTAGON 宏（B4、B5、B23）。
+    """
+    return width * (1 - math.tan(math.pi / 8)) / 2 if width == height else min(width, height) / 4
+
+
 @dataclass(frozen=True)
 class CopperOpening:
     """走线、圆弧、填充、区域单独设置的开窗。扩展量为整数时是手动值，"rule" 为按规则，None 为不开窗。"""
@@ -280,12 +293,16 @@ class Pad:
         return round(self.x + dx * math.cos(a) - dy * math.sin(a)), round(self.y + dx * math.sin(a) + dy * math.cos(a))
 
     def on_side(self, side: int) -> tuple[str, tuple[int, int], int]:
-        """某一层上的 (形状, 尺寸, 圆角半径)，圆角半径为内部单位。中间层都一样，给哪一层的编号都行。"""
-        if side not in (TOP_LAYER, BOTTOM_LAYER) and self.size_mid != (0, 0):
+        """某一层上的 (形状, 尺寸, 圆角半径)，圆角半径为内部单位。中间层都一样，给哪一层的编号都行。
+
+        顶、中、底分开设尺寸的焊盘，某一层的尺寸可以是 0，意思是那一层没有铜（盲测 B2 的 USB 座定位脚）。
+        """
+        apart = self.stack_mode == 1
+        if side not in (TOP_LAYER, BOTTOM_LAYER) and (apart or self.size_mid != (0, 0)):
             shape, size, percent = self.shape_mid or self.shape_top, self.size_mid, self.corner_radius[2]
         elif side == BOTTOM_LAYER:
             shape, size, percent = self.shape_bottom or self.shape_top, self.size_bottom, self.corner_radius[1]
-            if size == (0, 0):
+            if size == (0, 0) and not apart:
                 size = self.size_top
         else:
             shape, size, percent = self.shape_top, self.size_top, self.corner_radius[0]

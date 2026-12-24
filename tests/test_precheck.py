@@ -1,6 +1,7 @@
 import math
 import types
 import zipfile
+from dataclasses import replace
 
 import pytest
 
@@ -24,7 +25,7 @@ from synthetic import (
 )
 
 from portproof.cfb import CompoundFile
-from portproof.ir import Vertex
+from portproof.ir import Vertex, signed_sweep
 from portproof.pcbdoc import read_compound
 from portproof.precheck import align_points, load_sources, outline_bbox, precheck
 
@@ -54,7 +55,7 @@ def test_consistent_files_pass(tmp_path):
     report = precheck(BOARD, load_sources(write_set(tmp_path / "gerber")))
     assert report.verdict == "pass"
     assert statuses(report) == {"drills": "pass", "copper": "pass", "openings": "skip", "silk": "skip", "outline": "pass"}
-    assert check(report, "copper").details == {"layers": 2, "differences": 0, "area_mm2": 0, "trifles": 0, "rings": 0, "absent": []}
+    assert check(report, "copper").details == {"layers": 2, "differences": 0, "area_mm2": 0, "trifles": 0, "chords": 0, "rings": 0, "absent": []}
     assert report.drill_offset == report.gerber_offset == OFFSET
     drills = report.checks[0].details
     assert (drills["expected"], drills["matched"], drills["missing"], drills["extra"]) == (2, 2, 0, 0)
@@ -200,6 +201,18 @@ def test_outline_bbox_includes_arc_extremes():
     # 两个顶点之间是一段半圆（圆心 (0, 0)，半径 10，0° 到 180°），最高点 y = 10 不是顶点
     board = types.SimpleNamespace(outline=[Vertex(10, 0), Vertex(-10, 0, True, 0, 0, 10, 0.0, 180.0)])
     assert outline_bbox(board) == (-10, 0, 10, 10)
+
+
+def test_half_circles_go_the_right_way_round():
+    """正好半圆时，顺着走和倒着走扫过的角一样大，要看顶点在圆弧的起点还是终点（盲测 19、24 号）。"""
+    right, left = Vertex(10, 0, True, 0, 0, 10, 0.0, 180.0), Vertex(-10, 0)
+    assert signed_sweep(right, left) == pytest.approx(180)  # 从起点出发，逆时针，经过上面
+    assert signed_sweep(replace(right, start_angle=180.0, end_angle=360.0), left) == pytest.approx(-180)  # 从终点出发，顺时针，经过下面
+    top = Vertex(0, 10, True, 0, 0, 10, 270.0, 90.0)
+    assert signed_sweep(top, Vertex(0, -10)) == pytest.approx(-180) and signed_sweep(replace(top, start_angle=90.0, end_angle=270.0), Vertex(0, -10)) == pytest.approx(180)
+    # 不是半圆的照旧：四分之三圆和四分之一圆
+    assert signed_sweep(Vertex(10, 0, True, 0, 0, 10, 0.0, 90.0), Vertex(0, 10)) == pytest.approx(90)
+    assert signed_sweep(Vertex(10, 0, True, 0, 0, 10, 90.0, 360.0), Vertex(0, 10)) == pytest.approx(-270)
 
 
 def test_drill_file_repeated_inside_another_is_ignored(tmp_path):

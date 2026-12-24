@@ -7,7 +7,10 @@ import re
 from html import escape
 from pathlib import Path
 
-from .artwork import outline_shape
+import numpy as np
+import shapely
+
+from .artwork import outline_shape, overlap
 from .notes import ASSUMED, CHANGED, EFFECTS, LOST, PENDING
 from .precheck import PrecheckError
 from .project import project_digest
@@ -28,6 +31,7 @@ NOT_COVERED = [
     "设计本身对不对：证书只说明转换前后一样",
 ]
 MAX_CROPS = 24  # HTML 里最多画这么多处差异的局部图，全部差异都在 JSON 里
+MAX_HOLES = 20_000  # 一层上的小孔多到这个数，图上就不画看不见的
 ISSUES = "https://github.com/Fearmyname/portproof/issues"
 DOWNLOAD = "https://lceda.cn/page/download"
 
@@ -59,12 +63,18 @@ def advice(data: dict) -> list[str]:
     if verdict == "PASS":
         lines = ["可以在嘉立创EDA 里接着用这份工程。"]
         if data["reference"]["kind"] != "fab":
-            lines.append(f"没有原厂制造文件，结论的依据是 PcbDoc 的读取结果。{recheck}，更稳妥。")
+            lines.append(f"没有能对照的原厂制造文件，结论的依据是 PcbDoc 的读取结果，读错了是看不出来的。{recheck}，更稳妥。")
         return lines
     if verdict == "REVIEW" and gaps_of(data)[0]:
-        return ["请看一遍原厂文件与 PcbDoc 不同的那几处。工程里写的是 PcbDoc 的样子：要是导出 Gerber 以后确实改过板子，就可以接着用；没有改过，说明手上的 PcbDoc 不是出 Gerber 的那一版，先找到对的文件。"]
+        return ["请对照原设计，看一遍原厂文件与从 PcbDoc 读出来的不同的那几处。工程里写的是读出来的样子：要是导出 Gerber 以后确实改过板子，就可以接着用。"
+                "没有改过，说明手上的 PcbDoc 不是出 Gerber 的那一版，或者是本工具没有读对，确认之前不要拿去制板。"]
+    doubtful = any(n["effect"] in (LOST, ASSUMED) for n in data["exceptions"])
+    confirm = "请逐个确认没有迁移或按推测处理的对象，确认之前不要拿去制板。列出了名称和坐标的，在嘉立创EDA 里找到它，与 Altium 里的原设计对照。"
+    if verdict == "REVIEW" and unmatched(data):
+        return ["先确认手上的 Gerber 和 PcbDoc 是不是同一个版本，确认之前不要拿去制板。", "是别的版本：找到同一版本的 Gerber 和钻孔文件，再核对一次。",
+                f"是同一个版本：说明本工具没有读对，不要用这份工程，请到 {ISSUES} 反馈。"] + [confirm] * doubtful
     if verdict == "REVIEW":
-        return ["请逐个确认没有迁移或按推测处理的对象，确认之前不要拿去制板。列出了名称和坐标的，在嘉立创EDA 里找到它，与 Altium 里的原设计对照。", f"{recheck}，就能得出明确的结论。"]
+        return [confirm, f"{recheck}，就能得出明确的结论。"]
     if verdict == "INCOMPLETE":
         return ["工程已经转换好，但没有核对过，不能当作没问题。",
                 f"先解决上面“没有做”的原因，再运行一次。电脑上没有嘉立创EDA 专业版的，到 {DOWNLOAD} 下载 4.1.70 及以上版本。"]
@@ -102,7 +112,11 @@ def to_text(data: dict, project: str | None = None, page: str | None = None, out
             lines.append(f"  其余 {len(data['differences']) - len(listed)} 处见 certificate.json" + ("，也都是器件挪了位置造成的" if _moved_only(data, listed) else ""))
     count, places = gaps_of(data)
     if count:
-        lines += ["", f"原厂文件与 PcbDoc 本来就不同的 {count} 处，工程跟的是 PcbDoc（坐标同上，单位 mm）："] + [f"  {line}" for line in places[:10]] + ([f"  其余 {count - 10} 处见 certificate.json"] if count > 10 else [])
+        lines += ["", f"原厂文件与从 PcbDoc 读出来的不同的 {count} 处，工程跟的是读出来的（坐标同上，单位 mm）："] + [f"  {line}" for line in places[:10]] + ([f"  其余 {count - 10} 处见 certificate.json"] if count > 10 else [])
+    if apart := unmatched(data):
+        lines += ["", "原厂文件与从 PcbDoc 读出来的对不上的（坐标是制造文件里的，单位 mm）："]
+        for c in apart:
+            lines += [f"  {c['title']}：{one_line(c['summary'], 500)}"] + [f"      · {one_line(e, 160)}" for e in c["examples"][:3]]
     for effect, title in ((LOST, EFFECTS[LOST]), (ASSUMED, EFFECTS[ASSUMED]), (PENDING, "没有迁移，不影响制造，但继续改板之前要知道")):
         items = [n for n in data["exceptions"] if n["effect"] == effect]
         if items:
@@ -132,8 +146,14 @@ def read(path: Path) -> tuple[dict, Path, bool]:
     return data, source.parent, project.is_dir() and project_digest(project) != data["project"]["digest"]
 
 
+def unmatched(data: dict) -> list[dict]:
+    """有原厂制造文件，却对不上、没有拿来作参照时，预检没有通过的那几项。"""
+    reference = data["reference"]
+    return [] if reference["kind"] == "fab" else [c for c in reference.get("precheck") or [] if c["status"] == "fail"]
+
+
 def gaps_of(data: dict) -> tuple[int, list[str]]:
-    """原厂文件与 PcbDoc 本来就不同的地方：(一共几处, 逐处的说明)。早期的证书没有这一项。"""
+    """原厂文件与从 PcbDoc 读出来的不同的地方：(一共几处, 逐处的说明)。早期的证书没有这一项。"""
     gaps = data["reference"].get("gaps") or {"count": 0, "places": []}
     lines = []
     for g in gaps["places"]:
@@ -174,6 +194,11 @@ def sources_text(d: dict) -> str:
 # ---- 图 ----
 
 
+def _dotted(shape) -> bool:
+    """小孔多到画不清楚，例如网格状的铺铜。"""
+    return shapely.get_num_interior_rings(shapely.get_parts(shape)).sum() > MAX_HOLES
+
+
 class _Canvas:
     """板上的一块区域画成 SVG。坐标取整数，省地方：整层图 1 mm 为 100，局部放大图为 1000。"""
 
@@ -189,17 +214,31 @@ class _Canvas:
     def path(self, shape, css: str) -> str:
         if shape.is_empty:
             return ""
-        shape = shape.simplify(self.detail, preserve_topology=False) if self.detail else shape
+        parts = shapely.get_parts(shape)
+        if _dotted(shape):
+            parts = shapely.get_parts(self._without_dots(parts))
+        if self.detail:  # 一块一块地简化：整个拿去，块多时会算不完
+            parts = shapely.get_parts(shapely.simplify(parts, self.detail, preserve_topology=False))
         out = []
-        for polygon in getattr(shape, "geoms", [shape]):
-            if polygon.geom_type != "Polygon" or polygon.is_empty:
-                continue
+        for polygon in (p for p in parts if p.geom_type == "Polygon" and not p.is_empty):
             for ring in (polygon.exterior, *polygon.interiors):
                 points = [self.xy(x, y) for x, y in ring.coords]
                 steps = [(bx - ax, by - ay) for (ax, ay), (bx, by) in zip(points, points[1:-1]) if (ax, ay) != (bx, by)]
                 if len(steps) >= 2:
                     out.append(f"M{points[0][0]} {points[0][1]}l" + " ".join(f"{dx} {dy}" for dx, dy in steps) + "z")
         return f'<path class="{css}" d="{"".join(out)}"/>' if out else ""
+
+    def _without_dots(self, parts):
+        """网格状的铺铜有几十万个小孔，全画出来，证书有几十 MB，也看不清。放大到两千个像素宽还占不满一格的不画，剩下的只画最大的 MAX_HOLES 个。
+
+        这样的图形是沿格子边挨着的许多块（见 artwork.merge），被格子边切开的小孔成了边上的缺口。去掉小孔以后拼成一整块，
+        缺口又合成小孔，再去掉一次。
+        """
+        area = lambda rings: shapely.area(shapely.polygons(rings))
+        sizes = np.sort(area(np.array([r for p in parts for r in getattr(p, "interiors", ())], dtype=object)))
+        least = max((max(self.width, self.height) / self.scale / 2000) ** 2, sizes[-MAX_HOLES] * 1.001)
+        solid = lambda polygons: [shapely.Polygon(p.exterior, [r for r in p.interiors if area(r) > least]) for p in polygons if p.geom_type == "Polygon" and not p.is_empty]
+        return shapely.multipolygons(solid(shapely.get_parts(shapely.union_all(solid(parts)))))
 
     def svg(self, body: str, label: str) -> str:
         return f'<svg viewBox="0 0 {self.width} {self.height}" role="img" aria-label="{escape(label)}">{body}</svg>'
@@ -222,6 +261,8 @@ def _layer_figure(cert: Certificate, result, board_edge) -> str:
         detail = f"文字的字体不同，笔画出入 {result.text_area:.2f} mm²，不算差异"
     else:
         detail = f"参照 {result.reference.area:.2f} mm²，客户端 {result.client.area:.2f} mm²，边缘出入共 {result.deviation:.3f} mm²"
+    if _dotted(result.client):
+        detail += "。网格状铺铜的小孔太密，图上没有画，比对时都算在内"
     return (f'<figure class="{"bad" if count else "good"}">{canvas.svg(body, info.title)}<figcaption><strong>{escape(info.title)}</strong>'
             f'<span class="tag">{facts}</span><small>{detail}</small></figcaption></figure>')
 
@@ -240,7 +281,7 @@ def _difference_rows(cert: Certificate, data: dict) -> str:
         from shapely.geometry import box
 
         frame = box(*window)
-        body = canvas.path(result.client.intersection(frame), result.info.kind) + canvas.path(d.shape, d.side)
+        body = canvas.path(overlap(result.client, frame), result.info.kind) + canvas.path(d.shape, d.side)
         rows.append(f'<tr><td class="crop">{canvas.svg(body, entry["title"])}<small>{2 * half:.1f} mm 见方</small></td><td><strong>{escape(entry["title"])}</strong><br>'
                     f'({entry["at_mm"][0]}, {entry["at_mm"][1]}) {SIDES[d.side]} {entry["area_mm2"]} mm²'
                     + (f'<br>源图元：{escape(sources_text(entry))}' if entry["source"] else "") + f'<br><span class="muted">{causes_of(data)[d.cause]}</span></td></tr>')
@@ -293,8 +334,11 @@ def to_html(cert: Certificate) -> str:
                      f'<span class="key" style="background:var(--extra)"></span>工程里多出来的</p>{_difference_rows(cert, data)}')
     count, places = gaps_of(data)
     if count:
-        parts.append(f'<h2>原厂文件与 PcbDoc 本来就不同的 {count} 处</h2><p>与转换无关。工程跟的是 PcbDoc，请确认这几处是不是导出制造文件以后改的。坐标单位 mm。</p>'
+        parts.append(f'<h2>原厂文件与从 PcbDoc 读出来的不同的 {count} 处</h2><p>可能是导出制造文件以后又改过板子，也可能是本工具没有读对。工程跟的是读出来的，请对照原设计确认。坐标单位 mm。</p>'
                      f'<ul class="plain">{"".join(f"<li>{escape(line)}</li>" for line in places)}</ul>')
+    if apart := unmatched(data):
+        rows = "".join(f'<li>{escape(c["title"])}：{escape(c["summary"])}<ul>{"".join(f"<li>{escape(e)}</li>" for e in c["examples"][:8])}</ul></li>' for c in apart)
+        parts.append(f'<h2>原厂文件与从 PcbDoc 读出来的对不上的</h2><p>可能是别的版本的文件，也可能是本工具没有读对，要先弄清是哪一种。坐标是制造文件里的，单位 mm，可以直接在 Gerber 查看器里对照。</p><ul class="plain">{rows}</ul>')
     if cert.layers:
         edge = outline_shape(cert.board)
         parts.append('<h2>逐层图</h2><p class="muted">画的是嘉立创EDA 导出的制造文件，有差异的地方用圆圈标出。点一下放大。</p>'

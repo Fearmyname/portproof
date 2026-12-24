@@ -1,17 +1,20 @@
 """原厂制造文件当参照：导出选项造成的差别、位数少的坐标、零星几处改动。用合成的板子和文件。"""
 
+import math
 import random
 from dataclasses import replace
 
 import pytest
 from shapely import affinity
-from shapely.geometry import LineString, Point, box
+from shapely.geometry import LineString, MultiPolygon, Point, box
 from shapely.ops import unary_union
 from synthetic import excellon_text, gerber_text
 from test_writer import MIL, make_board, mils, pad, track
 
-from portproof.artwork import Source, beyond, gerber_files, grow, subtract
-from portproof.ir import Component, Layer, Net, Vertex, Via, from_mm, mm
+from portproof import artwork
+from portproof.artwork import Source, beyond, gerber_files, subtract
+from portproof.connectivity import connect
+from portproof.ir import Arc, Component, Layer, MaskSetting, Net, Vertex, Via, from_mm, mm
 from portproof.precheck import load_sources, precheck
 from portproof.reference import read_fab
 
@@ -62,9 +65,32 @@ def test_far_from_each_other_is_the_same_as_growing_everything():
     for _ in range(12):
         parts = [spot() for _ in range(40)]
         a, b = unary_union(parts), unary_union([affinity.translate(p, rng.gauss(0, .02), rng.gauss(0, .02)) for p in parts[rng.randrange(4):]])
-        fast, slow = beyond(a, b, .025), subtract(a, grow(b, .025))
+        fast, slow = beyond(a, b, .025), subtract(a, b.buffer(.025, quad_segs=8))
         assert fast.symmetric_difference(slow).area < 1e-4 * max(1, slow.area)
     assert beyond(a, Point().buffer(1), .1).equals(a) and beyond(Point().buffer(1), b, .1).is_empty
+
+
+def test_dense_layers_worked_out_in_cells_come_out_the_same(monkeypatch):
+    """网格状的铺铜一层有几十万个小孔，要按格子分块算（盲测 2 号）。结果要与整个拿去算的相同。"""
+    rng = random.Random(3)
+    lines = [LineString([(x, -1), (x, 30)]) for x in range(0, 31)] + [LineString([(-1, y), (30, y)]) for y in range(0, 31)]
+    shapes = [line.buffer(.2) for line in lines] + [Point(rng.uniform(0, 30), rng.uniform(0, 30)).buffer(.7) for _ in range(20)]
+    moved = [affinity.translate(s, .01, .01) for s in shapes[:-3]] + [box(11.5, 11.5, 12.5, 12.5)]  # 多出的一块正好压在格子边上
+    whole, other = unary_union(shapes), unary_union(moved)
+    wanted = [whole, whole.difference(other), whole.intersection(other), whole.difference(other.buffer(.025, quad_segs=8)), other.difference(whole.buffer(.025, quad_segs=8))]
+    monkeypatch.setattr(artwork, "MANY", 10)
+    monkeypatch.setattr(artwork, "BIG", 100)
+    a, b = artwork.merge(shapes), artwork.merge(moved)
+    assert len(a.geoms) > 4 and all(p.is_valid for p in a.geoms)  # 没有拼起来，是沿格子边挨着的一块块
+    for got, expected in zip([a, subtract(a, b), artwork.overlap(a, b), beyond(a, b, .025), beyond(b, a, .025)], wanted):
+        pieces = unary_union(list(got.geoms)) if hasattr(got, "geoms") else got
+        assert pieces.symmetric_difference(expected).area < 1e-6 and got.area == pytest.approx(expected.area, abs=1e-6)
+    # 没有按格子切过的图形也能参加：先切开再算
+    assert unary_union(list(subtract(whole, b).geoms)).symmetric_difference(wanted[1]).area < 1e-6
+    pads = [pad(k, "1", None, 0, x / .0254, y / .0254) for k, (x, y) in enumerate([(1, 1), (29, 28), (12, 12.5)])]
+    alone = box(40, 40, 41, 41)  # 离得远的一块
+    found = connect(make_board(pads=[*pads, pad(3, "1", None, 0, 40.5 / .0254, 40.5 / .0254)]), {1: MultiPolygon([*a.geoms, alone])}, [])
+    assert found.partition() == {frozenset({0, 1, 2})} and found.group[3] is not None
 
 
 def test_a_mechanical_layer_added_to_every_plot_is_ignored(tmp_path):
@@ -114,6 +140,43 @@ def test_differences_too_small_to_matter_do_not_count(tmp_path):
     copper = next(c for c in report.checks if c.key == "copper")
     assert report.verdict == "pass" and copper.details["trifles"] == 1 and "另有 1 处每处不到 0.001 mm²" in copper.summary
     assert art.differences("copper") == [] and art.patched(1, Source(b)).intersection(corner).area < 1e-5
+
+
+def test_arcs_drawn_as_chords_are_not_a_difference(tmp_path):
+    """勾了 Use Software Arcs 时，圆弧画成折线，离真正的圆弧可以差到容差以外（盲测 24 号）。圆弧以外的地方照样要比。"""
+    chords = lambda layer, shape: unary_union([shape.difference(ring), coarse]) if layer == 1 else shape
+    centre, radius = (mm(1000 * MIL), mm(700 * MIL)), mm(150 * MIL)
+    ring = Point(centre).buffer(radius + .06).difference(Point(centre).buffer(radius - .06))
+    corners = [(centre[0] + radius * math.cos(math.radians(a)), centre[1] + radius * math.sin(math.radians(a))) for a in range(0, 361, 15)]
+    coarse = LineString(corners).buffer(mm(4 * MIL))
+    b = board(arcs=[Arc(index=0, net=None, layer=1, component=None, polygon=None, cx=1000 * MIL, cy=700 * MIL, radius=150 * MIL, start_angle=0.0, end_angle=360.0, width=8 * MIL)])
+    art, report = fab(write_fab(tmp_path / "chords", b, chords), b)
+    copper = next(c for c in report.checks if c.key == "copper")
+    assert report.verdict == "pass" and copper.details["chords"] >= 24 and "圆弧画成了折线" in copper.summary
+    assert art.patched(1, Source(b)).symmetric_difference(Source(b).artwork(1)).area < 0.01  # 当参照时换成真正的圆弧
+    with_arcs = write_fab(tmp_path / "arcs", b, chords, lambda t: t.replace("G75*", "G75*\nG03*\nG01*"))  # 文件里有圆弧，就不是这个选项
+    assert fab(with_arcs, b)[1].verdict != "pass"
+    bump = Point(centre).buffer(.2)
+    _, report = fab(write_fab(tmp_path / "bump", b, lambda layer, shape: unary_union([chords(layer, shape), bump]) if layer == 1 else shape), b)
+    assert report.verdict == "close"
+
+
+def test_openings_alone_never_make_it_another_version(tmp_path):
+    """孔和铜层都对得上，只有开窗不同：不管多少处，都是同一块板子，要列出来请人看。
+
+    当成别的版本丢开原厂文件，就会拿我们自己的读取结果作参照，给出“通过”（盲测 22 号）。"""
+    b, open_by = board(), MaskSetting((4 * MIL, 4 * MIL), True)
+    b = replace(b, pads=[replace(p, mask=open_by) for p in b.pads], vias=[replace(v, mask=open_by) for v in b.vias])
+    folder = write_fab(tmp_path / "fab", b)
+    source = Source(b)
+    for layer, name, function in ((37, "mask.gbr", "Soldermask,Top"), (38, "mask2.gbr", "Soldermask,Bot")):
+        parts = [p.shape for p in source.primitives(layer) if p.kind != "vias"]  # 原厂文件里过孔全盖了油，PcbDoc 里没有
+        rings = [([(from_mm(x), from_mm(y)) for x, y in s.exterior.coords[:-1]], True) for s in parts]
+        (folder / name).write_text(gerber_text(regions=rings, file_function=function))
+    art, report = fab(folder, b)
+    openings = next(c for c in report.checks if c.key == "openings")
+    assert openings.status == "fail" and openings.details["differences"] == 2 * len(b.vias) and report.verdict == "close"
+    assert next(c for c in report.checks if c.key == "copper").status == "pass"
 
 
 def test_coarse_coordinates_loosen_the_tolerance(tmp_path):

@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
+from shapely import box
 from shapely.geometry import LineString, Point
-from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 from .ir import MULTI_LAYER, Board, mm
@@ -99,19 +99,24 @@ class Connectivity:
         return {frozenset(m) for m in self.members.values() if len(m) > 1}
 
 
+def _reaching(shapes: np.ndarray, distance: float) -> np.ndarray:
+    """各图形的外接矩形，每边放大 distance。"""
+    return box(*(shapely.bounds(shapes) + [-distance, -distance, distance, distance]).T)
+
+
 def connect(board: Board, layers: dict[int, object], holes: list[Hole], places: dict[int, tuple[float, float]] | None = None, slack: float = 0.0) -> Connectivity:
     """layers：Altium 铜层编号 → 铜皮。places：不在 PcbDoc 所写位置上的焊盘（序号 → 实际坐标，mm）。
     slack：坐标只精确到多少。位数少的文件里，刚好边贴着边的铜会舍入成隔着一点。"""
-    nodes: list = []
     where: dict[int, tuple[np.ndarray, int]] = {}
+    count = 0
     for layer, copper in layers.items():
         # 零尺寸的焊盘会导出成一个点，那不是铜
-        copper = unary_union([p for p in getattr(copper, "geoms", [copper]) if p.area > _DUST]).buffer(_JOIN + slack / 2)
-        parts = [p for p in getattr(copper, "geoms", [copper]) if not p.is_empty]
+        parts = np.array([p for p in shapely.get_parts(copper) if p.geom_type == "Polygon" and p.area > _DUST], dtype=object)
         shapely.prepare(parts)
-        where[layer] = (np.array(parts, dtype=object), len(nodes))
-        nodes += parts
-    parent = list(range(len(nodes) + len(holes)))
+        where[layer] = (parts, count)
+        count += len(parts)
+    parent = list(range(count + len(holes)))
+    reach = _JOIN + slack / 2
 
     def find(k: int) -> int:
         while parent[k] != k:
@@ -125,11 +130,18 @@ def connect(board: Board, layers: dict[int, object], holes: list[Hole], places: 
         if not len(parts) or not shapes:
             return []
         probes = np.array(shapes, dtype=object)
-        near, k = STRtree(parts).query(probes)
-        hit = shapely.intersects(parts[k], probes[near])
+        near, k = STRtree(parts).query(_reaching(probes, reach))
+        hit = shapely.dwithin(parts[k], probes[near], reach)
         return [(int(a), first + int(b)) for a, b in zip(near[hit], k[hit])]
 
-    plated = [(h, hole.shape(-_CONTACT)) for h, hole in enumerate(holes, len(nodes)) if hole.plated]
+    for parts, first in where.values():  # 同一层上挨着的连起来
+        if len(parts):
+            size, (a, b) = shapely.get_num_coordinates(parts), STRtree(parts).query(_reaching(parts, 2 * reach))
+            once = (size[a] > size[b]) | (size[a] == size[b]) & (a < b)  # 每一对只查一次，拿顶点多的那个去比，它是备好索引的
+            a, b = a[once], b[once]
+            for i, j in np.column_stack([a, b])[shapely.dwithin(parts[a], parts[b], 2 * reach)].tolist():
+                parent[find(first + i)] = find(first + j)
+    plated = [(h, hole.shape(-_CONTACT)) for h, hole in enumerate(holes, count) if hole.plated]
     for layer in layers:
         for a, k in touching(layer, [wall for _, wall in plated]):
             parent[find(k)] = find(plated[a][0])

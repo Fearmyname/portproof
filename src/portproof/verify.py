@@ -58,7 +58,7 @@ class Certificate:
     connectivity: ConnectivityReport | None = None
     notes: list[dict] | None = None  # 转换说明；不是由本工具转换的工程没有
     exported: Path | None = None
-    gaps: list[dict] = field(default_factory=list)  # 原厂文件与 PcbDoc 本来就不同的地方，工程跟的是 PcbDoc
+    gaps: list[dict] = field(default_factory=list)  # 原厂文件与从 PcbDoc 读出来的不同的地方，工程跟的是 PcbDoc 的读取结果
     changed: bool | None = None  # 工程在转换以后有没有被改动过；不是本工具转换的，不知道
     created: datetime = field(default_factory=lambda: datetime.now().astimezone())
 
@@ -69,9 +69,14 @@ class Certificate:
         if any(c.status == "skip" and c.key in _REQUIRED for c in self.checks) or not _REQUIRED <= {c.key for c in self.checks}:
             return "INCOMPLETE"
         # 有原厂制造文件时，没迁移的东西如果影响制造，逐层比对就会露出来；没有时只能靠转换说明，要人看一眼
-        if self.gaps or self.reference != "fab" and any(n["effect"] in (LOST, ASSUMED) for n in self.notes or []):
+        if self.gaps or self.unmatched or self.reference != "fab" and any(n["effect"] in (LOST, ASSUMED) for n in self.notes or []):
             return "REVIEW"
         return "PASS"
+
+    @property
+    def unmatched(self) -> list[Check]:
+        """有原厂制造文件，却没有一套对得上时，对不上的那几项。可能是别的版本，也可能是我们没有读对，不能拿自己的读取结果作参照就说通过。"""
+        return [c for c in self.precheck.checks if c.status == "fail"] if self.precheck and self.reference != "fab" else []
 
     @property
     def conclusion(self) -> str:
@@ -85,8 +90,11 @@ class Certificate:
             # 挪动一个器件，每个焊盘、旁边的铺铜都会各算一处，说出是哪个器件，用户就知道看哪里了
             (part, count), = Counter(g["part"] for g in self.gaps if g["part"]).most_common(1) or [("", 0)]
             around = f"，大多在 {part} 附近" if count * 2 >= len(self.gaps) else ""
-            return (f"有 {len(self.gaps)} 处，原厂制造文件与 PcbDoc 本来就不同{around}，多半是导出制造文件以后又改过板子；工程跟的是 PcbDoc，请确认这几处。"
-                    "其余各项都与原厂制造文件一致。")
+            return (f"有 {len(self.gaps)} 处，原厂制造文件与从 PcbDoc 读出来的不同{around}。可能是导出制造文件以后又改过板子，也可能是本工具没有读对；"
+                    "工程跟的是 PcbDoc 的读取结果，请对照原设计确认这几处。其余各项都与原厂制造文件一致。")
+        if self.verdict == "REVIEW" and self.unmatched:
+            return (f"客户端导出的与从 PcbDoc 读出来的一致，但原厂制造文件与读出来的对不上（{'、'.join(c.title for c in self.unmatched)}），没有别的东西可以作证。"
+                    "可能那是别的版本的文件，也可能是本工具没有读对，要先弄清是哪一种。")
         if self.verdict == "REVIEW":
             count = sum(n["count"] for n in self.notes or [] if n["effect"] in (LOST, ASSUMED))
             return f"各项比对都与{against}一致，但有 {count} 个对象没有迁移或按推测处理，又没有原厂制造文件可以对照，需要人工确认。"
@@ -444,19 +452,19 @@ def choose_reference(board: Board, fab: Path | FabSet | None, source: Source | N
         return "pcbdoc", "给出的制造文件是嘉立创EDA 导出的，不是 Altium 的原厂文件，拿它作参照等于自己证明自己，改用 PcbDoc 的读取结果", None, None
     report = fab.report if known else precheck(board, sources, source)
     if report.verdict == "fail":
-        return "pcbdoc", "原厂制造文件与 PcbDoc 不是同一版本，不能作参照，改用 PcbDoc 的读取结果", report, None
+        return "pcbdoc", "原厂制造文件" + (f" {fab.path.name} " if known else "") + "与从 PcbDoc 读出来的对不上，不能作参照，改用 PcbDoc 的读取结果", report, None
     if report.verdict == "skip" or report.gerber_offset is None or sources.top is None or sources.bottom is None:
         return "pcbdoc", "原厂制造文件不齐，不能作参照，改用 PcbDoc 的读取结果", report, None
     made = f"（由 {sources.software} 输出）" if sources.software else ""
     trifles = sum(len(layer.trifles) for layer in report.artwork.layers.values())
     also = f"；另有 {trifles} 处每处不到 0.001 mm² 的差别，小到不影响制造，不算" if trifles else ""
     if report.verdict == "close":
-        return "fab", f"原厂制造文件{made}与 PcbDoc 大体一致，以它为准；有几处本来就不同，那几处以 PcbDoc 为准{also}", report, sources
+        return "fab", f"原厂制造文件{made}与 PcbDoc 是同一块板子，以它为准；有几处与从 PcbDoc 读出来的不同，那几处以 PcbDoc 的读取结果为准，要人确认{also}", report, sources
     return "fab", f"原厂制造文件{made}与 PcbDoc 是同一版本，以它为准{also}", report, sources
 
 
 def _gaps(board: Board, report: PrecheckReport, source: Source) -> list[dict]:
-    """原厂文件与 PcbDoc 本来就不同的地方，坐标与界面上显示的相同。"""
+    """原厂文件与从 PcbDoc 读出来的不同的地方，坐标与界面上显示的相同。"""
     found = []
     for layer, d in sorted(report.artwork.differences("copper", "plane", "solder", "paste", "silk"), key=lambda t: -t[1].area):
         at, near = d.shape.representative_point(), source.locate(layer.info.altium, d.shape, 2)

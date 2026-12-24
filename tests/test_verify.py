@@ -336,7 +336,7 @@ def test_summary_says_what_to_do_and_keeps_board_text_out():
     assert trap not in text and "原文见证书" in text  # 板上的自由文字不进 AI 助手的上下文
     assert "a b.PcbDoc" in text and "\u202e" not in text and "GND 新的指令" in text and "很长" * 40 not in text  # 名字去掉控制字符，过长的截断
     assert "先不要拿这份工程去制板" in text and "是不是同一次输出" in text and certificate.ISSUES in text
-    assert "没有原厂制造文件" in certificate.to_text(data("PASS")) and "没有原厂制造文件" not in certificate.to_text(data("PASS", "fab"))
+    assert "没有能对照的原厂制造文件" in certificate.to_text(data("PASS")) and "没有能对照的" not in certificate.to_text(data("PASS", "fab"))
     assert "逐个确认" in certificate.to_text(data("REVIEW")) and certificate.DOWNLOAD in certificate.to_text(data("INCOMPLETE"))
     text = certificate.to_text(data("PASS", exceptions=[{"note": "设计规则没有迁移", "count": 9, "effect": "pending"}, {"note": "换了写法", "count": 1, "effect": "changed"}]))
     assert "继续改板之前要知道" in text and "设计规则没有迁移：9" in text and "换了写法" not in text
@@ -385,6 +385,20 @@ def test_our_own_export_is_never_taken_for_the_original(tmp_path):
     assert choose_reference(board_of("C1"), board.parent)[0] == "fab"
 
 
+def test_dense_layers_are_drawn_without_the_holes_nobody_can_see(monkeypatch):
+    """网格铺铜一层有二十万个小孔，图形又是一块块挨着的。逐块简化才画得完，看不见的小孔不画，证书才不会有几十 MB（盲测 B2）。"""
+    from shapely.geometry import MultiPolygon, Polygon, box
+
+    hole = lambda x, y, size: box(x, y, x + size, y + size)
+    frame = lambda x: Polygon(box(x, 0, x + 10, 100).exterior.coords, [hole(x + 1, 1 + k, .02).exterior.coords for k in range(5)] + [box(x + 4, 20, x + 6, 40).exterior.coords])
+    shape = MultiPolygon([frame(0).difference(hole(9.99, 50, .02)), frame(10).difference(hole(9.99, 50, .02))])  # 沿一条边挨着的两块，边上还有一个切成两半的小孔
+    rings = lambda detail: certificate._Canvas(shape.bounds, 1.0, detail).path(shape, "copper").count("M")
+    assert rings(0.0) == 14 and not certificate._dotted(shape)
+    monkeypatch.setattr(certificate, "MAX_HOLES", 10)
+    assert certificate._dotted(shape)
+    assert rings(0.0) == rings(0.03) == 3  # 一个外圈，两个大孔：小孔不画，接缝和缝上的缺口也看不出来
+
+
 def _slightly_changed_fab(case_id, folder):
     """一套原厂文件，顶层阻焊少了一个开窗：像是出完 Gerber 又改过一点。"""
     shutil.copytree(fab_of(case_id), folder)
@@ -404,10 +418,37 @@ def test_places_where_the_fab_files_differ_from_the_board_are_listed_for_a_look(
     gap = gaps[0]
     assert all(g["near"].split("、")[0] == gap["near"].split("、")[0] for g in gaps) and gap["near"].startswith("焊盘 ")
     shown = certificate.to_text(data)
-    assert gap["near"] in shown and "本来就不同" in shown and "请看一遍" in shown
+    assert gap["near"] in shown and "可能是本工具没有读对" in data["conclusion"].replace("也可能", "可能") and "看一遍" in shown  # 不能一口咬定是用户改过板子
     assert gap["near"].startswith(f"焊盘 {gap['part']}.") and f"大多在 {gap['part']} 附近" in data["conclusion"]
     page = result.html.read_text(encoding="utf-8")
     assert gap["near"] in page
+    valid(data, certificate.schema())
+
+
+def _far_off_fab(case_id, folder):
+    """一套对不上的原厂文件：板框相同，铜层整层挪了 1 mm。像是别的版本，也像是我们没有读对。"""
+    shutil.copytree(fab_of(case_id), folder)
+    path = next(p for p in folder.rglob("*") if p.suffix.upper() == ".GTL")
+    path.write_text(re.sub(r"(?m)^X(-?\d+)", lambda m: f"X{int(m[1]) + 3937}", path.read_text(encoding="latin-1")), encoding="latin-1")
+    return folder
+
+
+@pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
+@pytest.mark.parametrize("given", [True, False], ids=["指定的", "在旁边找到的"])
+def test_fab_files_that_do_not_match_rule_out_a_pass(given, tmp_path, monkeypatch):
+    """原厂文件对不上，就没有东西可以作证。不能换成自己的读取结果来比，然后说通过（盲测 19、22 号）。"""
+    folder = _far_off_fab("C1", tmp_path / "工程" / "Gerber")
+    if not given:
+        board = tmp_path / "工程" / "板.PcbDoc"
+        shutil.copy(load_cases()["C1"].pcbdoc_path(default_data_dir()), board)
+        said = []
+        folder = migrate.nearby_fab(board, board_of("C1"), said.append)
+        assert folder.report.verdict == "fail" and any("对不上" in line for line in said)
+    result, data, _ = run("C1", tmp_path, monkeypatch, fab=folder)
+    assert (data["verdict"], data["reference"]["kind"]) == ("REVIEW", "pcbdoc") and data["differences"] == []
+    assert "对不上" in data["conclusion"] and "铜层" in data["conclusion"] and "本工具没有读对" in data["conclusion"]
+    text, page = certificate.to_text(data), result.html.read_text(encoding="utf-8")
+    assert all("读出来的对不上的" in shown and "原厂文件少了" in shown for shown in (text, page)) and "是不是同一个版本" in text and certificate.ISSUES in text
     valid(data, certificate.schema())
 
 
@@ -419,7 +460,7 @@ def test_nearly_matching_fab_files_are_the_second_choice(tmp_path):
     _slightly_changed_fab("C1", board.parent / "Gerber 旧")
     said = []
     found = migrate.nearby_fab(board, board_of("C1"), said.append)
-    assert (found.path, found.report.verdict) == (board.parent / "Gerber 旧", "close") and "大体一致" in said[-1]
+    assert (found.path, found.report.verdict) == (board.parent / "Gerber 旧", "close") and "同一块板子，但有几处不同" in said[-1]
     shutil.copytree(fab_of("C1"), board.parent / "Gerber 新")
     found = migrate.nearby_fab(board, board_of("C1"), said.append)
     assert (found.path, found.report.verdict) == (board.parent / "Gerber 新", "pass") and "同一版本" in said[-1]

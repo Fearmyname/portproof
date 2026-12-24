@@ -189,7 +189,7 @@
         },
         "gaps": {
           "type": "object",
-          "description": "原厂制造文件与 PcbDoc 本来就不同的地方，与转换无关；工程跟的是 PcbDoc",
+          "description": "原厂制造文件与从 PcbDoc 读出来的不同的地方：可能是导出以后又改过板子，也可能是没有读对；工程跟的是读出来的",
           "properties": {
             "count": {
               "type": "integer"

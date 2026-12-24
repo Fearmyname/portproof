@@ -108,7 +108,8 @@ def locate(target: str | Path) -> Path:
 def find_fab(pcbdoc: Path, board: Board) -> tuple[FabSet | None, dict[Path, str]]:
     """在 PcbDoc 附近找原厂制造文件：同一目录往里 3 层，再看上一级里名字像制造输出的文件夹。
 
-    返回 (与 PcbDoc 对得上的一套, 看过但没有采用的和原因)。完全对得上的优先；都没有时，只有零星几处不同的也行。
+    返回 (与 PcbDoc 对得上的一套, 看过但没有采用的和原因)。完全对得上的优先，其次是只有几处不同的。
+    都没有时，给出看样子是这块板子的、却对不上的那一套：不能拿来作参照，但证书要因此提醒用户，不能当作没有看见。
     """
     from .artwork import Source
 
@@ -124,7 +125,7 @@ def find_fab(pcbdoc: Path, board: Board) -> tuple[FabSet | None, dict[Path, str]
             continue
         options = [place] if place == pcbdoc.parent or place.suffix.lower() == ".zip" else [place, place.parent]  # 钻孔文件常在旁边的文件夹里
         found += [p for p in options if p not in found and p not in (pcbdoc.parent.parent, *pcbdoc.parent.parents)]
-    best, others = None, {}
+    best, suspect, others = None, None, {}
     def refuse(path: Path, reason: str) -> None:
         if not any(o.is_relative_to(path) for o in others):  # 里层的文件夹已经说过，外层就不再重复
             others[path] = reason
@@ -146,7 +147,9 @@ def find_fab(pcbdoc: Path, board: Board) -> tuple[FabSet | None, dict[Path, str]
             continue
         score = (report.verdict == "pass", bool(sources.drills), len(sources.masks))
         if report.verdict not in ("pass", "close"):
-            refuse(path, "与 PcbDoc 对不上，可能是别的板子或别的版本")
+            refuse(path, "与从 PcbDoc 读出来的对不上")
+            if suspect is None and report.related:
+                suspect = FabSet(path, sources, report, source)
         elif best is None or score > best[0]:
             best = (score, FabSet(path, sources, report, source))
-    return (best[1] if best else None), others
+    return (best[1] if best else suspect), others

@@ -44,6 +44,7 @@ from .ir import (
     natural_key,
     encloses,
     flatten,
+    octagon_cut,
     signed_sweep,
 )
 
@@ -458,6 +459,13 @@ def same_items(a: list[Item], b: list[Item]) -> bool:
 MIDDLE = 2  # 焊盘在各个中间层上的形状都一样，用第一个中间层的编号去查
 
 
+def _top_only(pad: Pad) -> Pad:
+    """各层都有、却没有孔的焊盘，写成顶层的贴片焊盘，其余各层上的见 Converter._undrilled()。别的焊盘原样返回。"""
+    if pad.layer != MULTI_LAYER or pad.hole > 0:
+        return pad
+    return replace(pad, layer=TOP_LAYER, custom=tuple(c for c in pad.custom if c[0] == TOP_LAYER))
+
+
 def _pad_def(pad: Pad, side: int, x: float, y: float, angle: float) -> dict:
     """焊盘在 Altium 某一层（1 顶层 / 32 底层 / 其余为中间层）的形状。(x, y) 和 angle 是焊盘在所写坐标系里的中心和转角。
 
@@ -475,8 +483,7 @@ def _pad_def(pad: Pad, side: int, x: float, y: float, angle: float) -> dict:
         return {"padType": "RECT", "width": num(w), "height": num(h), "radius": num(percent)}
     if shape == "octagon":
         # 多边形焊盘的路径是所在文档的绝对坐标，角度要先转好：客户端不会再按 centerX、centerY、padAngle 变换它
-        c = min(w, h) / 4  # 倒角取短边的 1/4：沿用常见做法，尚未与 Gerber 的八边形光圈核对
-        hw, hh = w / 2, h / 2
+        c, hw, hh = octagon_cut(w, h), w / 2, h / 2
         corners = [(-hw + c, -hh), (hw - c, -hh), (hw, -hh + c), (hw, hh - c), (hw - c, hh), (-hw + c, hh), (-hw, hh - c), (-hw, -hh + c)]
         cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
         placed = [(x + px * cos - py * sin, y + px * sin + py * cos) for px, py in corners]
@@ -657,7 +664,7 @@ def _pad_ring(pad: Pad, frame: Frame) -> list[tuple]:
     w, h = mil(w) / 2, mil(h) / 2
     r = min(w, h) if shape == "round" else min(mil(radius), w, h) if shape == "rounded_rect" else 0.0
     if shape == "octagon":
-        c = min(w, h) / 2
+        c = octagon_cut(2 * w, 2 * h)
         corners = [(-w + c, -h, 0), (w - c, -h, 0), (w, -h + c, 0), (w, h - c, 0), (w - c, h, 0), (-w + c, h, 0), (-w, h - c, 0), (-w, -h + c, 0)]
     elif r:
         # 每个角：直边的终点（从这里起 90° 圆弧）、下一条直边的起点
@@ -718,9 +725,8 @@ class Converter:
             return self._pad_graphic(p, frame)
         if p.buried:
             return self._pad_buried(p, frame)
-        if p.layer == MULTI_LAYER and p.hole <= 0:  # 各层都有、却没有孔：写成顶层的贴片焊盘，其余各层见 pad_extras()
-            return [pad_item(replace(p, layer=TOP_LAYER), frame, self.net(p.net), opening=self.masks.opening(p))]
-        outline, opening = self._outline(p), self.masks.opening(p)
+        opening, p = self.masks.opening(p), _top_only(p)
+        outline = self._outline(p)
         if outline is None and p.layer == MULTI_LAYER and self._odd_layers(p):  # 写成最接近的现成形状，差的部分见 pad_extras()
             p = replace(p, custom=(), **{k: "round" for k in ("shape_top", "shape_mid", "shape_bottom") if getattr(p, k) == "octagon"})
         path = _ring_tokens(_oriented(_outline_ring(outline, frame), clockwise=True)) if outline else None
@@ -772,7 +778,7 @@ class Converter:
     def pad_extras(self, p: Pad) -> list[Item]:
         """写不成一个多边形的异形焊盘，比现成形状多出来的铜皮和开窗，写成板上的填充。"""
         if p.layer == MULTI_LAYER and p.hole <= 0:
-            return self._undrilled(p)
+            return self.pad_extras(_top_only(p)) + self._undrilled(p)
         odd = self._odd_layers(p) if not p.graphic and not p.buried else []
         if not odd or self._outline(p) is not None:
             return []
@@ -951,12 +957,12 @@ class Converter:
             self.note(CHANGED, f"KIND={r.kind} 的区域（铺铜挖空等）未写出：灌好的铜皮已经避开了它")
             return []
         outer = _outline_ring(r.outline, frame) if encloses(r.outline) else []
+        if outer and r.pad is None and (parts := self._untangled(r)):  # 要先拆再看面积：交叉成 8 字的，两半的有向面积正好抵消（盲测 B12）
+            self.note(CHANGED, "轮廓自己碰到自己的铜皮，拆成规整的几块再写")
+            return [item for part in parts for item in self.region_items(part, frame)]
         if len(outer) < 2 or abs(_signed_area(_flat(outer))) < MIN_AREA:
             self.note(CHANGED, "没有面积的铜皮（顶点都在一条线上）未写出")
             return []
-        if r.pad is None and (parts := self._untangled(r)):
-            self.note(CHANGED, "轮廓自己碰到自己的铜皮，拆成规整的几块再写")
-            return [item for part in parts for item in self.region_items(part, frame)]
         holes = [[frame.xy(x, y) for x, y in hole] for hole in r.holes]
         try:
             ring = keyhole(outer, holes) if holes else _oriented(outer, clockwise=True)
@@ -1127,11 +1133,11 @@ class Conversion:
 
 
 def _netted_copper(board: Board, kind: str, p) -> bool:
-    """器件里除焊盘以外、带网络的铜：散热焊盘下的过孔、加大焊盘的铜皮等。"""
+    """器件里除焊盘以外、带网络的铜：散热焊盘下的过孔、加大焊盘的铜皮等。画在内层上的也算：封装里没有内层。"""
     if kind == "vias":
         return p.net is not None
     if kind in ("tracks", "arcs", "fills", "regions") and is_copper(p.layer) and not p.keepout:
-        return (board.region_net(p) if kind == "regions" else p.net) is not None
+        return p.layer not in (TOP_LAYER, BOTTOM_LAYER) or (board.region_net(p) if kind == "regions" else p.net) is not None
     return False
 
 

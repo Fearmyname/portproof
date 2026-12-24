@@ -7,6 +7,7 @@ import json
 import re
 import zipfile
 
+from shapely import STRtree
 from shapely.affinity import translate
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
@@ -18,6 +19,7 @@ from portproof.cases import default_data_dir, load_cases
 from portproof.ir import UNITS_PER_MIL, from_mm, mm
 from portproof.pcbdoc import read_pcbdoc
 from portproof.precheck import _iter_files, align, load_sources
+from portproof.reference import read_fab
 from portproof.verify import project_files
 
 CASES = [c for c in ("C1", "C2", "C3") if load_cases()[c].pcbdoc_path(default_data_dir()).is_file()]
@@ -88,14 +90,30 @@ class FakeClient:
         return {"count": {}, "comps": [shift(c) for c in comps], "pads": [shift(p) for p in pads]}
 
 
-def fab_as_export(case_id):
-    """原厂的 Gerber 和钻孔，加上一份按客户端习惯命名的板框。"""
+def _drawn(area, offset):
+    """把一层的图形写成 Gerber。从外到里一层一层地画：先画外圈，再挖里面的洞，然后画洞里的图形。"""
+    polygons = list(getattr(area, "geoms", [area]))
+    outside = STRtree([Polygon(g.exterior) for g in polygons])
+    depth = [len(outside.query(g.representative_point(), predicate="within")) for g in polygons]
+    rings = [(r, dark) for level in sorted(set(depth)) for dark in (True, False) for g, d in zip(polygons, depth) if d == level for r in ([g.exterior] if dark else g.interiors)]
+    return gerber_text(regions=[([(from_mm(x) - offset[0], from_mm(y) - offset[1]) for x, y in r.coords[:-1]], dark) for r, dark in rings])
+
+
+@functools.cache
+def _exported(case_id):
     board, folder = board_of(case_id), fab_of(case_id)
-    offset = align(board, load_sources(folder))[0]
+    sources, source = load_sources(folder), Source(board)
+    offset, fab = align(board, sources)[0], read_fab(board, sources, align(board, sources)[0], source)
     files = {name: data.decode("latin-1") for name, data in _iter_files(folder) if not name.upper().endswith(".GKO")}
     ring = [(from_mm(x) - offset[0], from_mm(y) - offset[1]) for x, y in board_contours(board)[0][1].exterior.coords]
     files["Gerber_BoardOutlineLayer.GKO"] = gerber_text(path=ring)
-    return files
+    # 原厂文件把丝印上的圆弧画成了折线，客户端画的是真正的圆弧
+    return files | {layer.file: _drawn(fab.patched(number, source), offset) for number, layer in fab.layers.items() if layer.arcs is not None and layer.info.kind == "silk"}
+
+
+def fab_as_export(case_id):
+    """原厂的 Gerber 和钻孔，加上一份按客户端习惯命名的板框。"""
+    return dict(_exported(case_id))
 
 
 def fab_with_a_moved_part(case_id, designator, dx, dy):
@@ -107,11 +125,7 @@ def fab_with_a_moved_part(case_id, designator, dx, dy):
         shapes = [translate(p.shape, dx, dy) if getattr(board, p.kind)[p.index].component == part else p.shape for p in source.primitives(layer)]
         # 它的丝印文字也跟着走，画一小块代替笔画
         shapes += [Point(mm(t.x) + dx, mm(t.y) + dy).buffer(0.2) for t in board.texts if t.component == part and t.layer == layer and board.shown(t)]
-        area = unary_union(shapes)
-        rings = [(r, dark) for g in getattr(area, "geoms", [area]) for r, dark in [(g.exterior, True), *((h, False) for h in g.interiors)]]
-        rings.sort(key=lambda t: -Polygon(t[0]).area)  # 从外到里：先画外圈，再挖里面的洞
-        name = next(n for n in files if n.upper().endswith(ending))
-        files[name] = gerber_text(regions=[([(from_mm(x) - offset[0], from_mm(y) - offset[1]) for x, y in r.coords[:-1]], dark) for r, dark in rings])
+        files[next(n for n in files if n.upper().endswith(ending))] = _drawn(unary_union(shapes), offset)
     return files
 
 

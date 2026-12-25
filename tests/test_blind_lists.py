@@ -1,4 +1,4 @@
-"""两份盲测清单能读，留作验收的板子确实是按文档里写的规则取的，不是人挑的。"""
+"""盲测和加测的清单能读，留作验收的板子确实是按文档里写的规则取的，不是人挑的。"""
 
 import hashlib
 import re
@@ -35,16 +35,36 @@ def test_the_second_list_is_taken_in_order():
     assert order == {2: ["验收"] * 8 + ["先测"] * 24 + ["候补"] * 5, 3: ["验收"] * 8 + ["先测"] * 12 + ["候补"] * 3, 5: ["验收"] * 4 + ["先测"] * 4}
 
 
-@pytest.mark.parametrize("name", ["blind", "blind2"])
+@pytest.mark.parametrize("name", ["blind", "blind2", "blind3"])
 def test_the_list_and_the_document_agree(name):
     cases = load_cases(ROOT / "tests" / f"{name}.toml")
-    page = (ROOT / "docs" / {"blind": "blind-test.md", "blind2": "blind-test-2.md"}[name]).read_text(encoding="utf-8")
+    page = (ROOT / "docs" / {"blind": "blind-test.md", "blind2": "blind-test-2.md", "blind3": "blind-test-3.md"}[name]).read_text(encoding="utf-8")
     listed = set(re.findall(r"https://github\.com/([^/]+/[^/]+)/blob/([0-9a-f]{40})/", page))
     assert listed == {(c.repo, c.commit) for c in cases.values()}
 
 
+def _boards(name, skip=()):
+    return {f.blob for c in load_cases(ROOT / "tests" / f"{name}.toml").values() if c.id not in skip for f in c.files if f.to == c.pcbdoc}
+
+
 def test_no_board_is_used_twice():
     """第一次用过的板子不能再出现在第二份清单里；没有用到、也没有下载过的候补可以。"""
-    boards = lambda name, skip=(): {f.blob for c in load_cases(ROOT / "tests" / f"{name}.toml").values() if c.id not in skip for f in c.files if f.to == c.pcbdoc}
-    second = boards("blind2")
-    assert len(second) == 68 and not second & (boards("cases") | boards("blind", skip=("R4", "R5", "R6", "R7")))
+    second = _boards("blind2")
+    assert len(second) == 68 and not second & (_boards("cases") | _boards("blind", skip=("R4", "R5", "R6", "R7")))
+
+
+def test_the_extra_list_stays_away_from_the_boards_kept_for_acceptance():
+    """加测的板子和留作验收、候补的不能是同一个作者，否则验收的就不算没见过了；也不能和以前的任何一块重复。"""
+    extra = load_cases(ROOT / "tests" / "blind3.toml")
+    kept = [c for c in load_cases(ROOT / "tests" / "blind2.toml").values() if c.focus != "先测"]
+    author = lambda case: case.repo.split("/")[0].lower()
+    assert len(kept) == 28 and not {author(c) for c in extra.values()} & {author(c) for c in kept}
+    boards = _boards("blind3")
+    assert len(extra) == len(boards) == 83 and not boards & (_boards("cases") | _boards("blind") | _boards("blind2"))
+
+
+def test_the_extra_list_is_numbered_in_hash_order():
+    cases = load_cases(ROOT / "tests" / "blind3.toml")
+    keys = {i: hashlib.sha256(f"{c.repo}/{next(f.path for f in c.files if f.to == c.pcbdoc)}@{c.commit}".encode()).hexdigest() for i, c in cases.items()}
+    group = lambda i: next(b for b in (5, 3, 0) if cases[i].layers >= b)
+    assert list(cases) == sorted(cases, key=lambda i: (group(i), keys[i])) == [f"X{k}" for k in range(1, 84)]

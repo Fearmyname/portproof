@@ -168,7 +168,8 @@ class Client:
             raise ClientError(f"客户端的回答看不懂：{' '.join(args[:2])}：{(out + err).strip()[:300]}") from exc
         if not reply.get("ok"):
             error = reply.get("error")
-            kind = WindowGone if isinstance(error, dict) and error.get("code") in ("SESSION_DEAD", "REQUEST_TIMEOUT") else ClientError
+            gone = isinstance(error, dict) and (error.get("code") in ("SESSION_DEAD", "REQUEST_TIMEOUT") or _STUCK in str(error.get("message")))
+            kind = WindowGone if gone else ClientError
             raise kind(f"客户端报错：{' '.join(args[:2])}：{json.dumps(error, ensure_ascii=False)[:400]}")
         return reply["value"]
 
@@ -297,6 +298,7 @@ class Client:
     def run(self, index: Path, source: str) -> dict:
         """在新的隐藏窗口里打开工程，执行一段脚本，然后关掉这个窗口。"""
         budget = _budget(index)
+        source = f"const patience = {_patience(index) * 1000};\n{source}"
         session = self.call("open", "--path", str(index.resolve()), "--headless", "true", timeout=budget)["sessionId"]
         with workspace() as folder:
             def execute(code: str) -> str:
@@ -382,19 +384,25 @@ def open_projects(executable: str | Path | None = None) -> list[Path]:
         return []
 
 
-# 等工程就绪，打开其中的 PCB，读出图元
-_OPEN = """
+# 等工程就绪，打开其中的 PCB，读出图元。patience 是最多等多少毫秒，由 Client.run 给出。
+# 盲测时开过几百次窗口，百来次里有几次工程一直打不开：下面这些接口全都不回答，自己的超时参数也不管用。
+# 所以自己计时，到点就报错，由调用的一方换一个窗口重来
+_STUCK = "窗口没有把工程打开"
+_OPEN = f"""
+const stuck = () => {{ throw new Error({json.dumps(_STUCK, ensure_ascii=False)}); }}, deadline = Date.now() + patience;
+const within = p => Promise.race([p, new Promise((_, no) => setTimeout(no, Math.max(0, deadline - Date.now())))]).catch(e => e ? Promise.reject(e) : stuck());
+""" + """
 let info;
-for (let i = 0; i < 120 && !(info && info.data && info.data.length); i++) {
-  await eda.dmt_Project.waitForReady(undefined, 10000);
-  info = await eda.dmt_Project.getCurrentProjectInfo();
+while (!(info && info.data && info.data.length)) {
+  if (Date.now() > deadline) stuck();
+  await within(eda.dmt_Project.waitForReady(undefined, 10000));
+  info = await within(eda.dmt_Project.getCurrentProjectInfo());
   if (!(info && info.data && info.data.length)) await new Promise(r => setTimeout(r, 250));
 }
-if (!info) throw new Error('工程没有打开');
 const pcb = info.data.map(d => d.pcb || (d.itemType === 'PCB' ? d : null)).filter(Boolean)[0];
 if (!pcb) throw new Error('工程里没有 PCB');
-const tab = await eda.dmt_EditorControl.openDocument(pcb.uuid);
-if (!await eda.dmt_EditorControl.waitForDocumentReady(tab, 60000)) throw new Error('PCB 没有就绪');
+const tab = await within(eda.dmt_EditorControl.openDocument(pcb.uuid));
+if (!await within(eda.dmt_EditorControl.waitForDocumentReady(tab, patience))) stuck();
 const count = {};
 for (const [k, p] of Object.entries({COMPONENT: 'Component', PAD: 'Pad', LINE: 'Line', ARC: 'Arc', VIA: 'Via', FILL: 'Fill', REGION: 'Region', POLY: 'Polyline', STRING: 'String'}))
   count[k] = (await eda['pcb_Primitive' + p].getAllPrimitiveId()).length;
@@ -429,14 +437,17 @@ for (let k = 0; k < 3; k++) {  // 电脑很忙时，个别器件的属性会晚�
   if (descriptions.every(d => d[1])) break;
   await new Promise(r => setTimeout(r, 400));
 }
+const groups = {};  // 网络类、差分对、约束区域
+for (const [name, read] of [['classes', 'getAllNetClasses'], ['pairs', 'getAllDifferentialPairs']]) groups[name] = eda.pcb_Drc[read] ? await eda.pcb_Drc[read]() : null;
+groups.areas = eda.pcb_Drc.getRegionRules ? (await eda.pcb_Drc.getRegionRules()).map(r => [r.name, r['Safe Spacing'], r['Track'], r['Via Size']]) : null;  // name 是区域的编号
 let rebuilt = null;
-if (hasPlanes) {
+if (rebuild) {
   try {
     await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
     rebuilt = { drc: await runDrc(), gerber: await exportGerber() };
   } catch (e) { rebuilt = { error: String(e && e.message || e) }; }  // 有的工程客户端不肯重建，其余的照样要核对
 }
-return { count, comps, pads, drc, strings, descriptions, gerber, rebuilt };
+return { count, comps, pads, drc, strings, descriptions, groups, gerber, rebuilt };
 """
 _MOVE_AND_SAVE = _OPEN + f"""
 const c = comps[0];
@@ -463,18 +474,27 @@ _TAKE = "return globalThis.portproofResult.slice(%d, %d);"
 _PART = 4_000_000
 
 
+def _size(index: Path) -> float:
+    """工程里 PCB 文件的大小，MB。"""
+    return sum(p.stat().st_size for p in index.parent.glob("pcb/*") if p.is_file()) / 1e6
+
+
 def _budget(index: Path) -> int:
     """在客户端里做一件事最多等多少秒。大板子打开、导出都慢：盲测里 60 MB 的 PcbDoc，两分钟还没有做完。"""
-    size = sum(p.stat().st_size for p in index.parent.glob("pcb/*") if p.is_file())
-    return 150 + round(size / 1e6 * 30)
+    return 150 + round(_size(index) * 30)
 
 
-def read_and_export(client: Client, index: Path, has_planes: bool, system_fonts: bool = False) -> dict:
-    """打开工程，读回图元和文字，跑 DRC，导出制造文件；有内电层时再重建一次，另导出一份。不保存。
+def _patience(index: Path) -> int:
+    """打开工程最多等多少秒，到时候还没有打开就换一个窗口。平常 5 到 20 秒。"""
+    return 60 + round(_size(index) * 10)
+
+
+def read_and_export(client: Client, index: Path, rebuild: bool, system_fonts: bool = False) -> dict:
+    """打开工程，读回图元和文字，跑 DRC，导出制造文件；rebuild 为真时把内电层和铺铜全部重灌一遍，另导出一份。不保存。
 
     system_fonts：工程里有用系统字体写的文字，要等字体加载好再导出。迁证写的工程只用客户端内置的字体，不用等。
     """
-    return client.run(index, f"const hasPlanes = {json.dumps(has_planes)}, systemFonts = {json.dumps(system_fonts)};" + _READ_AND_EXPORT)
+    return client.run(index, f"const rebuild = {json.dumps(rebuild)}, systemFonts = {json.dumps(system_fonts)};" + _READ_AND_EXPORT)
 
 
 def move_save_reopen(client: Client, index: Path) -> tuple[dict, dict]:

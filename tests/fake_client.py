@@ -75,11 +75,15 @@ class FakeClient:
         owner = lambda p: ids[self.board.components[p.component].designator].id if p.component is not None else ""
         pads = [[f"{owner(p)}p{p.index}", p.name, mil(p.x), mil(p.y), self.board.net_name(p.net) or "", owner(p)] for p in self.board.pads]
         if "exportGerber" in source:
-            from portproof.verify import _expected_counts
+            from portproof.verify import _areas, _expected_counts
 
             read = {"count": _expected_counts(docs), "comps": comps, "pads": pads, "drc": [], "strings": [r.body["text"] for r in board_doc.records if r.type == "STRING"],
                     "descriptions": [[c.designator, c.description] for c in self.board.components], "gerber": pack(self.files), "rebuilt": None}
-            if "hasPlanes = true" in source:
+            names = {n.index: n.name for n in self.board.nets}
+            read["groups"] = {"classes": [{"name": c.name, "nets": list(c.members)} for c in self.board.classes_of("net")],
+                              "pairs": [{"name": d.name, "positiveNet": names.get(d.positive), "negativeNet": names.get(d.negative)} for d in self.board.diff_pairs],
+                              "areas": [list(k) for k in _areas(docs)]}
+            if "rebuild = true" in source:
                 read["rebuilt"] = {"drc": [], "gerber": read["gerber"]}
             self.change(read)
             return read

@@ -17,12 +17,12 @@ from portproof import certificate, client as eda, eprj3, migrate
 from portproof.artwork import compare_contours
 from portproof.cases import default_data_dir, load_cases
 from portproof.cli import main
-from portproof.connectivity import Hole, connect
-from portproof.ir import UNITS_PER_MIL, from_mm
+from portproof.connectivity import ConnectivityReport, Hole, connect
+from portproof.ir import UNITS_PER_MIL, DiffPair, Net, ObjectClass, from_mm
 from portproof.pcbdoc import read_pcbdoc
 from portproof.precheck import align, load_sources
 from portproof.project import VerifyError, project_digest, record_path, write_record
-from portproof.verify import _check_drc, _check_drills, _check_pins, _expected_counts, _system_fonts, choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify, _place
+from portproof.verify import Certificate, _check_drc, _check_drills, _check_groups, _check_pins, _check_repour, _expected_counts, _system_fonts, choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify, _place
 from portproof.writer import convert
 
 
@@ -107,6 +107,7 @@ def test_a_moved_part_is_named_as_the_cause(tmp_path, monkeypatch, name, dx, kin
     links = next(c for c in data["checks"] if c["key"] == "connectivity")
     assert links["status"] == "fail" and links["details"]["broken"] >= 1  # 走线没有跟过去：要按焊盘现在的位置看连没连上
     assert any(re.fullmatch(r"\S+ 的 \S+ 与 \S+ 断开了", e) and f"{name}." in e for e in links["examples"])
+    assert "连通关系不变" in next(c for c in data["checks"] if c["key"] == "repour")["summary"]  # 重灌之前就断开的，不能算到重灌头上
     text = certificate.to_text(data)
     assert text.count(f"{name}.") >= 4 and f"其余 {len(data['differences']) - 4} 处见 certificate.json，也都是器件挪了位置造成的" in text
 
@@ -204,9 +205,9 @@ def test_what_needs_a_look_says_where(tmp_path):
 
 
 @pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
-@pytest.mark.parametrize("crashes, verdict", [(1, "PASS"), (2, "INCOMPLETE")])
-def test_a_crashed_window_is_tried_once_more(tmp_path, monkeypatch, crashes, verdict):
-    """嘉立创EDA 的隐藏窗口在电脑很忙时会自己崩溃：换一份新的副本再试一次，还不行才说没有验完。"""
+@pytest.mark.parametrize("crashes, verdict", [(1, "PASS"), (2, "PASS"), (3, "INCOMPLETE")])
+def test_a_crashed_window_is_tried_again(tmp_path, monkeypatch, crashes, verdict):
+    """嘉立创EDA 的隐藏窗口有时会自己崩溃或者卡住：换一份新的副本再试，一共三次，还不行才说没有验完。"""
     opened, normal = [], FakeClient.run
 
     def flaky(self, index, source):
@@ -220,7 +221,7 @@ def test_a_crashed_window_is_tried_once_more(tmp_path, monkeypatch, crashes, ver
 
     monkeypatch.setattr(FakeClient, "run", flaky)
     _, data, _ = run("C1", tmp_path, monkeypatch)
-    assert data["verdict"] == verdict and len(opened) == 2 and opened[0] != opened[1]
+    assert data["verdict"] == verdict and len(opened) == len(set(opened)) == min(crashes + 1, 3)
 
 
 @pytest.mark.skipif("C2" not in CASES, reason="C2 未下载")
@@ -302,7 +303,7 @@ def test_a_project_another_tool_made_is_checked_without_false_alarms(tmp_path, m
     again = migrate.check(result.project, source, fab=fab_of("C1")).data
     checks = {c["key"]: c for c in again["checks"]}
     assert again["verdict"] == "PASS", [(c["title"], c["summary"]) for c in again["checks"] if c["status"] != "pass"]
-    assert checks["format"]["details"]["errors"] == 3 and "只作说明" in checks["format"]["summary"] and "没有迁移" not in checks["drc"]["summary"]
+    assert checks["format"]["details"]["errors"] == 3 and "只作说明" in checks["format"]["summary"]
     assert checks["counts"]["details"] == next(c for c in data["checks"] if c["key"] == "counts")["details"] and checks["counts"]["details"]["PAD"]["written"] == len(board_of("C1").pads)
     page = (result.folder / "certificate.html").read_text(encoding="utf-8")
     assert again["project"]["changed"] is None and "原理图：没有核对" in page and "目前只迁移 PCB" not in page
@@ -325,6 +326,10 @@ def test_shorts_through_poured_copper_are_named():
     check = _check_drc([board], found)
     assert check.status == "fail" and check.examples == ["铺铜（VNEG）与 C2.1（VPOS）相碰"]
     assert _check_drc([board], found, {frozenset(("VNEG", "VPOS"))}).status == "pass"
+    spacing = [["Other Spacing", "ie1", "Device", "ie9", "Device", 3], ["Other Spacing", "x", "Hole", "y", "Hole", 2], ["Track Error", "z", "Track", "", "", None]]
+    check = _check_drc([board], spacing)
+    assert check.status == "pass" and check.details["violations"] == {"器件间距": 1, "孔间距": 1, "线宽": 1} and "所以会多报" in check.summary
+    assert "没有报别的违规" in _check_drc([board], []).summary
 
 
 def test_what_the_client_leaves_out_is_not_missed():
@@ -367,6 +372,47 @@ def test_a_refused_rebuild_is_reported_and_the_rest_is_still_checked(tmp_path, m
     _, data, _ = run("C2", tmp_path, monkeypatch, change=lambda read: read.__setitem__("rebuilt", {"error": "内电层重建结果不完整"}))
     checks = {c["key"]: c for c in data["checks"]}
     assert checks["planes"]["status"] == "fail" and checks["planes"]["examples"] == ["内电层重建结果不完整"] and checks["copper"]["status"] == checks["connectivity"]["status"] == "pass"
+
+
+def test_net_classes_and_pairs_are_compared_by_name():
+    board = replace(read_pcbdoc_of_sample(), nets=[Net(k, n) for k, n in enumerate(("Usb_P", "Usb_N", "GND", "VCC"))], diff_pairs=[DiffPair("USB", 0, 1), DiffPair("半对", 2, None)],
+                    classes=[ObjectClass("Power", "net", ("GND", "VCC", "没有这个网络"), False), ObjectClass("Ground", "net", ("GND",), False), ObjectClass("All Nets", "net", ("GND",), True)])
+    read = {"classes": [{"name": "Power", "nets": ["GND", "VCC"]}, {"name": "Ground", "nets": []}], "pairs": [{"name": "USB", "positiveNet": "USB_P", "negativeNet": "USB_N"}]}
+    assert _check_groups(board, read).status == "pass"  # 客户端把网络名变成大写；同时属于两个类的，写在哪个里都行；只有一半的差分对不算
+    read["classes"][0]["nets"].remove("VCC")
+    read["classes"].append({"name": "别的", "nets": ["USB_P"]})
+    read["pairs"][0]["positiveNet"], read["pairs"][0]["negativeNet"] = "USB_N", "USB_P"  # 正负接反
+    check = _check_groups(board, read)
+    assert check.status == "fail" and check.examples == ["网络类 Power 少了 VCC", "网络类 别的 多了 USB_P", "差分对 USB（USB_P / USB_N）没有", "差分对 USB（USB_N / USB_P）是多出来的"]
+    assert _check_groups(board, {"classes": None, "pairs": None}).status == "skip"
+
+
+def test_rules_of_constraint_regions_are_read_back():
+    region = eprj3.Record("REGION", "aa", {"name": "BGA", "regionType": "CONSTRAINT"})
+    chosen = eprj3.Record("RULE_SELECTOR", '["RULE_SELECTOR",["REGION","aa"]]', {"ruleKeyValue": {"SAFE": "Close"}})
+    documents = [eprj3.Document({"docType": "PCB"}, [region, chosen])]
+    board, read = replace(read_pcbdoc_of_sample(), nets=[], classes=[], diff_pairs=[]), {"classes": [], "pairs": [], "areas": [["aa", "Close", None, None]]}
+    assert _check_groups(board, read, documents).status == "pass" and "1 个约束区域" in _check_groups(board, read, documents).summary
+    read["areas"] = [["aa", None, None, None]]  # 区域在，规则没有连上
+    check = _check_groups(board, read, documents)
+    assert check.status == "fail" and check.examples == ["约束区域 BGA 的规则没有读到"]
+
+
+def test_a_rebuild_that_cuts_a_connection_is_noted_and_a_short_is_an_error():
+    board = read_pcbdoc_of_sample()
+    pads = [p.index for p in board.pads if p.net is not None]
+    first, other = pads[0], next(k for k in pads if board.pads[k].net != board.pads[pads[0]].net)
+    cert = Certificate(board, Path("a.PcbDoc"), Path("a"), "fab", "", None, None, "", notes=[])
+    report = lambda broken=(), merged=(): ConnectivityReport(2, not (broken or merged), list(broken), list(merged), [], [], [], [])
+    copper = {1: box(0, 0, 10, 10)}
+    check = _check_repour(cert, report(), copper, {1: box(0, 0, 10, 9.9)})
+    assert check.status == "pass" and "连通关系不变" in check.summary and "1.0%" in check.summary and cert.notes == []
+    check = _check_repour(cert, report(broken=[(first, pads[1])]), copper, copper)
+    assert check.status == "pass" and "有 1 处会断开" in check.summary
+    assert cert.notes == [{"note": "重新灌铜以后会断开的连接，灌完要在客户端里补上", "count": 1, "effect": "pending", "objects": [["pads", first], ["pads", pads[1]]]}]
+    check = _check_repour(cert, report(merged=[(first, other)]), copper, copper)
+    assert check.status == "fail" and "连在一起了" in check.examples[0]
+    assert _check_repour(cert, report(merged=[(first, first)]), copper, copper).status == "pass"  # 同一个网络，本来断开的现在连上了
 
 
 def read_pcbdoc_of_sample():
@@ -498,6 +544,7 @@ def test_summary_says_what_to_do_and_keeps_board_text_out():
     assert "逐个确认" in certificate.to_text(data("REVIEW")) and certificate.DOWNLOAD in certificate.to_text(data("INCOMPLETE"))
     text = certificate.to_text(data("PASS", exceptions=[{"note": "设计规则没有迁移", "count": 9, "effect": "pending"}, {"note": "换了写法", "count": 1, "effect": "changed"}]))
     assert "继续改板之前要知道" in text and "设计规则没有迁移：9" in text and "换了写法" not in text
+    assert "要接着改板，先看一遍“没有迁移”的那几条" in text and "要接着改板" not in certificate.to_text(data("PASS"))  # 网页上那几条在最后，要在最上面提一句
 
 
 @pytest.mark.skipif(not {"C1", "C2"} <= set(CASES), reason="C1、C2 未下载")

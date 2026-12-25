@@ -25,12 +25,12 @@ CAUSES = {
 SIDES = {"missing": "少了", "extra": "多了"}
 NOT_COVERED = [
     "丝印文字的字形：两边字体不同，只核对了文字内容和图形",
-    "设计规则、网络类和差分对：还没有迁移，客户端用的是自己的默认规则",
+    "设计规则：迁移了嘉立创EDA 能表示的，没有逐条核对客户端 DRC 报的间距、线宽违规与 Altium 是否相同",
     "机械层、装配层和三维模型",
     "原理图：目前只迁移 PCB",
     "设计本身对不对：证书只说明转换前后一样",
 ]
-NOT_COVERED_ELSEWHERE = {"设计规则": "设计规则、网络类和差分对：没有核对", "原理图": "原理图：没有核对"}  # 工程不是迁证转换的，换成这样说
+NOT_COVERED_ELSEWHERE = {"设计规则": "设计规则：没有核对", "原理图": "原理图：没有核对"}  # 工程不是迁证转换的，换成这样说
 MAX_CROPS = 24  # HTML 里最多画这么多处差异的局部图，全部差异都在 JSON 里
 MAX_HOLES = 20_000  # 一层上的小孔多到这个数，图上就不画看不见的
 ISSUES = "https://github.com/Fearmyname/portproof/issues"
@@ -73,7 +73,8 @@ def advice(data: dict) -> list[str]:
     """接下来该做什么。命令行里给人看，AI 助手也照这个转告用户。"""
     verdict, recheck = data["verdict"], "手上有这块板的 Gerber 和钻孔文件时，拿来再核对一次"
     if verdict == "PASS":
-        lines = ["可以在嘉立创EDA 里接着用这份工程。"]
+        pending = any(n["effect"] == PENDING for n in data["exceptions"])
+        lines = ["可以在嘉立创EDA 里接着用这份工程。" + "要接着改板，先看一遍“没有迁移”的那几条。" * pending]
         if data["reference"]["kind"] != "fab":
             lines.append(f"没有能对照的原厂制造文件，结论的依据是 PcbDoc 的读取结果，读错了是看不出来的。{recheck}，更稳妥。")
         return lines

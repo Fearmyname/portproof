@@ -88,7 +88,7 @@ def make_board(**kw):
         vias=[Via(index=0, net=0, x=900 * MIL, y=900 * MIL, diameter=24 * MIL, hole=12 * MIL, layer_start=1, layer_end=32)],
         tracks=r1_silk + r2_silk + r3_silk + [
             track(0, 1, 1, (520, 500), (800, 480), 10),
-            track(1, 0, 1, (900, 900), (900, 900), 12),  # 零长度
+            track(1, 0, 1, (960, 900), (960, 900), 12),  # 零长度
             track(2, None, 56, (0, 950), (2000, 950), 10),  # Keep-Out 层上的线
             track(3, None, 39, (20, 20), (1980, 20), 20, plane_border=True),
         ],
@@ -190,10 +190,9 @@ def test_degenerate_primitives_are_rewritten():
     _, conv, docs = converted()
     arcs = records(docs, "PCB", "ARC")
     assert [a.body["angle"] for a in arcs] == [180, 180]  # 整圆拆成两段
-    fills = [r.body for r in records(docs, "PCB", "FILL")]
-    dots = [f for f in fills if f["path"][0] == [894, 900, "ARC", -180, 906, 900, "ARC", -180, 894, 900]]
-    assert [f["netName"] for f in dots] == ["GND"]  # 零长度走线 → 两段半圆围成的圆
     lines = [r.body for r in records(docs, "PCB", "LINE")]
+    dots = [r.body for r in records(docs, "PCB", "FILL") if r.body["path"][0] == [954, 900, "ARC", -180, 966, 900, "ARC", -180, 954, 900]]
+    assert [f["netName"] for f in dots] == ["GND"]  # 零长度走线 → 两段半圆围成的圆
     assert any(l["netName"] == "SIG" and l["layerId"] == 1 for l in lines)  # 扫过角 0.05° 的圆弧 → 直线
     keepouts = records(docs, "PCB", "REGION")
     assert len(keepouts) == 1 and keepouts[0].body["regionType"] == "PROHIBIT" and keepouts[0].body["layerId"] == 12
@@ -895,3 +894,71 @@ def test_via_with_a_size_of_its_own_on_each_side():
         xs = [x for x, _ in eprj3.path_points(f["path"][0])]
         sizes[f["layerId"], f["netName"]] = round(max(xs) - min(xs), 3)
     assert sizes == {(1, "VCC"): 60, (2, "VCC"): 40, (5, ""): 68, (6, ""): 48}
+
+
+def _square(x, y, half):
+    return tuple(Vertex(*mils(x + dx, y + dy)) for dx, dy in ((-half, -half), (half, -half), (half, half), (-half, half)))
+
+
+def test_a_pour_keeps_its_outline_and_its_copper():
+    """铺铜写成 POUR（外框、网络、次序）加 POURED（灌好的铜皮，坐标单位是 10 mil），客户端导出时原样用后者，用户重灌时按前者重新算。"""
+    round_corner = (Vertex(*mils(100, 100)), Vertex(*mils(900, 100), True, *mils(900, 200), 100 * MIL, 270.0, 0.0), Vertex(*mils(1000, 200)), Vertex(*mils(1000, 900)), Vertex(*mils(100, 900)))
+    settings = lambda dead: {"REMOVEDEAD": dead, "REMOVENECKS": "TRUE", "NECKWIDTHTHRESHOLD": "7.5mil"}
+    polygons = [Polygon(0, "GND top", 1, 0, "Solid", 7, round_corner, settings("TRUE")), Polygon(1, "GND top", 32, 1, "Solid", 3, _square(500, 500, 300), settings("FALSE")),
+                Polygon(2, "空的", 1, 0, "Solid", 1, _square(500, 500, 100)), Polygon(3, "网格", 1, 0, "45Degree", 2, _square(500, 500, 100)), Polygon(4, "开窗", 37, None, "Solid", 4, _square(500, 500, 100))]
+    hole = tuple(mils(x, y) for x, y in ((400, 400), (400, 600), (600, 600), (600, 400)))
+    regions = [Region(0, 1, None, 0, None, False, 0, _square(500, 500, 350), (hole,)), Region(1, 1, None, 0, None, False, 0, _square(950, 500, 20)), Region(2, 32, None, 1, None, False, 0, _square(500, 500, 290)),
+               Region(3, 1, 0, None, None, False, 0, _square(1500, 500, 50)), Region(4, 1, None, None, None, False, 1, _square(300, 300, 30)), Region(5, 37, None, 4, None, False, 0, _square(1500, 700, 50))]
+    board, conv, docs = converted(one_part([pad(0, "1", 0, 0, 1700, 300, size=(40, 40))], polygons=polygons, regions=regions))
+    pours, poured = {r.body["name"]: r for r in records(docs, "PCB", "POUR")}, {json.loads(r.id)[1]: r.body["pourFill"] for r in records(docs, "PCB", "POURED")}
+    assert set(pours) == {"GND top", "GND top_1"} and set(poured) == {r.id for r in pours.values()}  # 重名的加编号；没有铜的、网格状的不写
+    first, second = pours["GND top"].body, pours["GND top_1"].body
+    assert (first["order"], first["keepIsland"], first["layerId"], first["netName"]) == (7, False, 1, "GND") and (second["order"], second["keepIsland"], second["layerId"]) == (3, True, 2)
+    assert first["pourType"] == second["pourType"] == {"pourType": "SOLID", "fineness": 0}  # 不是 0 时，客户端导出会给灌好的铜皮描一圈边
+    assert "ARC" in first["path"][0] and len(first["path"]) == 1
+    pieces = poured[pours["GND top"].id]
+    assert [len(p["path"]) for p in pieces] == [2, 1] and all(p["fill"] and p["strokeWidth"] == 0 for p in pieces) and len({p["id"] for p in pieces}) == 2  # 第一块带一个孔
+    outer = [v for v in pieces[0]["path"][0] if isinstance(v, (int, float))]
+    assert (min(outer), max(outer)) == (15, 85)
+    assert sorted(r.body["layerId"] for r in records(docs, "PCB", "FILL")) == [1, 5]  # 不属于铺铜的区域，还有画在阻焊层上的铺铜（客户端不输出那里的），照旧写成填充
+    cutout = next(r.body for r in records(docs, "PCB", "REGION"))
+    assert cutout["prohibitType"] == ["COPPER"] and cutout["regionType"] == "PROHIBIT"
+    assert conv.notes["没有灌出铜皮的铺铜没有写出"] == 1 and conv.notes["网格状的铺铜，以及画在阻焊、丝印等层上的铺铜，照灌好的样子写，不能重新灌"] == 2
+
+
+@pytest.mark.parametrize("forbids, types", [(31, ["TRACK", "VIA", "FILL", "COPPER"]), (4, ["FILL", "COPPER"]), (3, ["TRACK", "VIA"]), (24, None)], ids=["全都禁", "只禁铺铜", "只禁走线和过孔", "只禁焊盘"])
+def test_a_keepout_forbids_what_it_did(forbids, types):
+    """C3 的 120 块禁止区都是只禁铺铜，走线照样从上面过。写成全都禁，用户就没法改线，客户端也会报一堆违规。"""
+    kept = dict(keepout=True, forbids=forbids)
+    corners = tuple(Vertex(*mils(x, y)) for x, y in ((0, 0), (90, 0), (90, 90), (0, 90)))
+    board = one_part([pad(0, "1", 0, 0, 600, 500)], tracks=[track(0, None, 1, (100, 100), (200, 100), **kept)], arcs=[replace(arc(0, None, 1, (300, 300), 50, (0, 90)), **kept)],
+                     fills=[Fill(0, 1, None, None, *mils(400, 400), *mils(450, 450), 0.0, **kept)], regions=[Region(0, 1, None, None, None, True, 0, corners, forbids=forbids)])
+    _, conv, docs = converted(board)
+    assert [r.body["prohibitType"] for r in records(docs, "PCB", "REGION")] == ([types] * 4 if types else [])
+    assert dict(conv.notes).get("只禁止放焊盘的禁止布线区没有写出，嘉立创EDA 没有对应的") == (None if types else 4)
+
+
+def test_a_dot_under_other_copper_is_not_written():
+    """布线时留在拐角上的零长度走线，已经在同一网络的走线、圆弧或过孔里面，不用再写一遍（C3、B10）。露出来一点的、压在别的网络上的照写。"""
+    dot = lambda k, x, y, w=8, net=0: track(k, net, 1, (x, y), (x, y), w)
+    drawn = [track(0, 0, 1, (100, 100), (300, 100), 8), dot(1, 300, 100), dot(2, 200, 100, 10), dot(3, 200, 101), dot(4, 200, 100, net=1), dot(5, 450, 300), dot(6, 350, 300), dot(7, 700, 700), dot(8, 712, 700)]
+    curve = [arc(0, 0, 1, (400, 300), 50, (-90, 90), 8)]
+    via = Via(0, 0, *mils(700, 700), 30 * MIL, 12 * MIL, 1, 32)
+    _, conv, docs = converted(one_part([pad(0, "1", 0, 0, 600, 500)], tracks=drawn, arcs=curve, vias=[via]))
+    centres = sorted((round((p[0] + p[4]) / 2), round(p[1]), r.body["netName"]) for r in records(docs, "PCB", "FILL") for p in [r.body["path"][0]])
+    assert centres == [(200, 100, "GND"), (200, 100, "VCC"), (200, 101, "GND"), (350, 300, "GND"), (712, 700, "GND")]  # 2、4、3、6、8 号
+    assert dict(conv.notes)["零长度走线没有写出：同一网络的走线或过孔把它整个盖住了，铜皮不变"] == 3
+
+
+def test_keepouts_are_a_hair_smaller():
+    """铜常常正好贴着禁止区的边，客户端把这也当成间距为 0 的违规（C3 有 91 条）。往里收 0.02 mil 就不报了；带圆弧的保持原样。"""
+    kept = dict(keepout=True, forbids=4)
+    corners = tuple(Vertex(*mils(x, y)) for x, y in ((0, 0), (90, 0), (90, 90), (0, 90)))
+    board = one_part([pad(0, "1", 0, 0, 600, 500)], tracks=[track(0, None, 1, (100, 200), (200, 200), 10, **kept)], fills=[Fill(0, 1, None, None, *mils(400, 400), *mils(450, 420), 0.0, **kept)],
+                     regions=[Region(0, 1, None, None, None, False, 1, corners)])
+    paths = [r.body["path"][0] for r in records(converted(board)[2], "PCB", "REGION")]
+    numbers = [[v for v in p if not isinstance(v, str)] for p in paths]
+    boxes = sorted((min(n[::2]), max(n[::2])) for n in numbers if len(n) == 10)
+    assert boxes == [(0.02, 89.98), (400.02, 449.98)]  # 铺铜挖空、填充
+    line = next(p for p in paths if "ARC" in p)
+    assert sorted({v for v in line if not isinstance(v, str) and 190 < v < 210}) == [195.02, 200, 204.98]  # 线条

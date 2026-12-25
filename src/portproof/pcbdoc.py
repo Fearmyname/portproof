@@ -22,6 +22,7 @@ from .cfb import CompoundFile
 from .fonts import FontSet
 from .ir import (
     BOTTOM_LAYER,
+    FORBID_ALL,
     MULTI_LAYER,
     TOP_LAYER,
     UNITS_PER_MIL,
@@ -622,7 +623,13 @@ def _region(index: int, s: bytes, cp: str, n_nets: int, n_comps: int, n_polys: i
         name=props.text("NAME", cp).strip(),
         cutout=props.bool("ISBOARDCUTOUT", False),
         pad=pad if 0 <= pad < n_pads else None,
+        forbids=props.int("KEEPOUTRESTRICTIONS", 0) & FORBID_ALL or FORBID_ALL,
     )
+
+
+def _forbids(s: bytes, at: int) -> int:
+    """走线、圆弧、填充的记录里，禁止布线的具体禁什么。旧版本的记录短，没有这个字节；为 0 的也当作全都禁。"""
+    return (s[at] & FORBID_ALL if len(s) > at and s[2] & 0x02 else 0) or FORBID_ALL
 
 
 def _outline(board: Props) -> list[Vertex]:
@@ -945,6 +952,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                 border,
                 bool(s[2] & 0x02),
                 (struct.unpack_from("<I", s, 36)[0] or None) if len(s) >= 40 else None,
+                forbids=_forbids(s, 45),
             )
         )
 
@@ -972,6 +980,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                 border,
                 bool(s[2] & 0x02),
                 (struct.unpack_from("<I", s, 48)[0] or None) if len(s) >= 52 else None,
+                _forbids(s, 56),
             )
         )
 
@@ -1000,7 +1009,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                  _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where), x1, y1, x2, y2,
                  struct.unpack_from("<d", s, 29)[0],
                  # 与走线、区域同一位。C3 铜层上的 120 个填充都带这个标志，原厂 Gerber 里都不是铜
-                 keepout=bool(s[2] & 0x02))
+                 keepout=bool(s[2] & 0x02), forbids=_forbids(s, 46))
         )
     if "Regions6" in records and len(records["Regions6"]) != len(regions):
         warnings.append(f"Regions6 有 {len(records['Regions6'])} 条，ShapeBasedRegions6 有 {len(regions)} 条，两者应当一一对应")

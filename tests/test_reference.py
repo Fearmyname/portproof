@@ -5,7 +5,9 @@ import random
 import re
 from dataclasses import replace
 
+import numpy as np
 import pytest
+import shapely
 from shapely import affinity
 from shapely.geometry import LineString, MultiPolygon, Point, box
 from shapely.ops import unary_union
@@ -93,6 +95,35 @@ def test_dense_layers_worked_out_in_cells_come_out_the_same(monkeypatch):
     alone = box(40, 40, 41, 41)  # 离得远的一块
     found = connect(make_board(pads=[*pads, pad(3, "1", None, 0, 40.5 / .0254, 40.5 / .0254)]), {1: MultiPolygon([*a.geoms, alone])}, [])
     assert found.partition() == {frozenset({0, 1, 2})} and found.group[3] is not None
+
+
+def cut_trace(seed):
+    """一段弯折的走线，沿一条竖线切成挨在一起的两块。"""
+    r = random.Random(seed)
+    x, y = r.uniform(100, 250), r.uniform(100, 250)
+    points = [(x, y)]
+    for _ in range(r.randint(2, 5)):
+        turn, length = math.radians(r.choice((0, 45, 90, 135, 180, 225, 270, 315))), r.uniform(0.2, 4)
+        x, y = x + length * math.cos(turn), y + length * math.sin(turn)
+        points.append((x, y))
+    trace = LineString(points).buffer(r.choice((0.0762, 0.1, 0.127, 0.2)), quad_segs=r.choice((8, 12, 16)))
+    x0, y0, x1, y1 = trace.bounds
+    cut = r.uniform(x0, x1)
+    return trace, shapely.multipolygons(artwork._polygons(np.array([shapely.clip_by_rect(trace, x0, y0, cut, y1), shapely.clip_by_rect(trace, cut, y0, x1, y1)], dtype=object)))
+
+
+@pytest.mark.parametrize("seed", [11, 479, 5223])
+def test_pieces_side_by_side_are_not_lost(seed, monkeypatch):
+    """盲测 12 号：分格计算时，边挨着边的两块铜整个拿去放大，GEOS 会悄悄丢掉一块，于是报出并不存在的差异。六千个随机的里面有三个会这样，就是这三个。"""
+    trace, halves = cut_trace(seed)
+    assert artwork._grown(halves, .025).symmetric_difference(trace.buffer(.025, quad_segs=8)).area < 1e-4
+    monkeypatch.setattr(artwork, "BIG", 10)
+    assert all(cell.is_valid for cell in artwork._cells(halves).values())
+    thin = trace.buffer(.0002)  # 两边差 0.2 µm，远在容差以内
+    assert beyond(thin, halves, .025).area < 1e-9 and beyond(halves, trace.buffer(-.0002), .025).area < 1e-9
+    gap = box(*trace.centroid.buffer(.3).bounds)
+    missing = trace.difference(trace.difference(gap).buffer(.025, quad_segs=8)).area
+    assert missing > .01 and beyond(halves, subtract(halves, gap), .025).area == pytest.approx(missing, abs=1e-4)  # 真的缺一段照样查得出来
 
 
 def test_a_mechanical_layer_added_to_every_plot_is_ignored(tmp_path):

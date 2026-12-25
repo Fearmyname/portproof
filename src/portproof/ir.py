@@ -18,6 +18,7 @@ MM_PER_UNIT = 0.0254 / UNITS_PER_MIL
 TOP_LAYER = 1
 BOTTOM_LAYER = 32
 MULTI_LAYER = 74
+FORBID_VIAS, FORBID_TRACKS, FORBID_COPPER, FORBID_ALL = 1, 2, 4, 31  # 禁止布线的图元具体禁什么，一位一种；8 是贴片焊盘，16 是通孔焊盘
 
 _LAYER_NAMES = {
     1: "Top Layer",
@@ -381,6 +382,7 @@ class Track:
     keepout: bool = False  # 禁止布线用的线，不输出到制造文件；标志位与区域相同（第 2 字节的 0x02）
     union: int | None = None  # 所属联合体（SmartUnions 的 UNIONINDEX），例如等长调节图案
     dimension: bool = False  # 尺寸标注上的线。文件里只存标注的参数，线是按参数画出来的，排在文件里的走线后面
+    forbids: int = FORBID_ALL  # 禁止布线的图元具体禁什么（Altium 的 Keepout Restrictions），见 FORBID_ALL
 
 
 @dataclass(frozen=True)
@@ -399,6 +401,7 @@ class Arc:
     plane_border: bool = False  # 同 Track.plane_border
     keepout: bool = False  # 同 Track.keepout
     union: int | None = None  # 同 Track.union
+    forbids: int = FORBID_ALL  # 同 Track.forbids
 
 
 @dataclass(frozen=True)
@@ -457,6 +460,7 @@ class Fill:
     y2: int
     rotation: float
     keepout: bool = False  # 同 Track.keepout：禁止布线区，不是铜
+    forbids: int = FORBID_ALL  # 同 Track.forbids
 
 
 @dataclass(frozen=True)
@@ -475,6 +479,7 @@ class Region:
     name: str = ""
     cutout: bool = False  # 板内开槽（ISBOARDCUTOUT）：把这一块板子挖掉，例如连接器的定位孔
     pad: int | None = None  # 属于哪个自定义形状的焊盘（焊盘序号），见 Pad.custom
+    forbids: int = FORBID_ALL  # 同 Track.forbids
 
 
 @dataclass(frozen=True)

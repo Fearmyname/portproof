@@ -221,7 +221,7 @@ def test_one_sentence_one_call(talk, fake, c1, modern):
     assert (data["verdict"], data["reference"], data["opened"], data["outdated"]) == ("PASS", "fab", True, False) and not result["isError"]
     assert text_of(result).startswith("结论：通过（PASS）") and data["certificate"] in text_of(result) and Path(data["certificate"]).is_file()
     assert Path(data["project"]).parent == c1.resolve() / "Debugger-portproof" and fake.shown[0].parent == Path(data["project"])
-    assert {n["what"] for n in data["not_migrated"]} >= {"设计规则没有迁移，客户端用自己的默认规则"} and data["next_steps"]
+    assert {n["what"] for n in data["not_migrated"]} >= {"嘉立创EDA 没有对应的设计规则（布线拓扑、扇出、测试点等），没有迁移"} and data["next_steps"]
     steps = [m["params"] for m in c.progress]
     assert [s["progress"] for s in steps] == list(range(1, len(steps) + 1)) and {s["progressToken"] for s in steps} == {"p"} and any("找到原厂制造文件" in s["message"] for s in steps)
     assert ("resultType" in result) == modern
@@ -287,6 +287,28 @@ def slow(monkeypatch):
     tool = mcp.TOOLS["migrate"]
     monkeypatch.setitem(mcp.TOOLS, "migrate", mcp.Tool(tool.name, tool.title, tool.description, slow.run, tool.properties, tool.required, tool.output, uses_client=True))
     return slow
+
+
+def test_the_first_steps_are_told_even_when_they_go_fast(talk, sample, monkeypatch):
+    """机器忙的时候，等结果的线程会比干活的线程晚起步，前几步的进度照样要说。"""
+    wait = mcp.Server._wait_for
+
+    def late(self, call, tool, key, task, *more):
+        task.thread.join(10)
+        wait(self, call, tool, key, task, *more)
+
+    def quick(arguments, task, client):
+        for step in ("一", "二", "三"):
+            task.progress(step)
+        return mcp.Reply("做完了", {"status": "done"})
+
+    tool = mcp.TOOLS["migrate"]
+    monkeypatch.setitem(mcp.TOOLS, "migrate", mcp.Tool(tool.name, tool.title, tool.description, quick, tool.properties, tool.required, tool.output, uses_client=True))
+    monkeypatch.setattr(mcp.Server, "_wait_for", late)
+    c = talk()
+    c.count += 1
+    c.send({"id": c.count, "method": "tools/call", "params": {"name": "migrate", "arguments": {"source": str(sample)}, "_meta": {"progressToken": "p"}}})
+    assert text_of(c.answer(c.count)["result"]) == "做完了" and [(m["params"]["progress"], m["params"]["message"]) for m in c.progress] == [(1, "一"), (2, "二"), (3, "三")]
 
 
 def test_a_long_job_is_waited_for_not_started_again(talk, slow, sample):

@@ -269,9 +269,27 @@ def _in_cells(shapes: np.ndarray) -> dict[tuple[int, int], np.ndarray]:
     return {cell: _polygons(np.array(parts, dtype=object)) for cell, parts in found.items()}
 
 
+def _whole(parts: np.ndarray):
+    """一格里的几块合成一个图形。边挨着边的几块只是放在一起，在 GEOS 看来不合法，整个拿去放大或者相减，偶尔会悄悄丢掉其中一块：
+    比对时就会报出并不存在的差异（盲测 12 号），也可能漏掉真的差异。"""
+    together = shapely.multipolygons(parts)
+    return together if shapely.is_valid(together) else _solve(shapely.union_all, parts)
+
+
 def _cells(shape) -> dict[tuple[int, int], object]:
     """一个图形按格子切开。"""
-    return {cell: shapely.multipolygons(parts) for cell, parts in _in_cells(_polygons(shape)).items() if len(parts)}
+    return {cell: _whole(parts) for cell, parts in _in_cells(_polygons(shape)).items() if len(parts)}
+
+
+def _sound(parts: np.ndarray) -> np.ndarray:
+    """沿直线切开的多边形，切口处有时自己碰到自己，整理成合法的。"""
+    broken = ~shapely.is_valid(parts)
+    return _polygons(np.array([*parts[~broken], *map(_solid, parts[broken])], dtype=object)) if broken.any() else parts
+
+
+def _grown(shape, distance: float):
+    """每边放大 distance。一块一块地放大再合起来，原因见 _whole()。"""
+    return shapely.union_all(shapely.buffer(_sound(_polygons(shape)), distance, quad_segs=8))
 
 
 def _each(operation, items) -> list:
@@ -338,7 +356,7 @@ def _beyond(a, b, distance: float) -> tuple[object, float]:
     if rest.is_empty or b.is_empty:
         return rest, rest.area
     parts = np.array([p for p in shapely.get_parts(rest) if p.geom_type == "Polygon" and p.area > 0], dtype=object)
-    tiles = np.array(_tiles(b), dtype=object)
+    tiles = _sound(_polygons(np.array(_tiles(b), dtype=object)))
     if not len(parts) or not len(tiles):
         return unary_union(list(parts)), rest.area
     near = STRtree(tiles).query(parts, predicate="dwithin", distance=distance)
@@ -359,7 +377,7 @@ def _beyond_in_cells(a: dict, b: dict, distance: float) -> tuple[object, float]:
             return rest, 0.0
         window = i * CELL - distance, j * CELL - distance, (i + 1) * CELL + distance, (j + 1) * CELL + distance  # 旁边几格挨着的部分也算
         near = [_clip(b[c], *window) for c in ((x, y) for x in (i - 1, i, i + 1) for y in (j - 1, j, j + 1)) if c in b]
-        near = [shapely.buffer(shape, distance, quad_segs=8) for shape in near if not shape.is_empty]
+        near = [_grown(shape, distance) for shape in near if not shape.is_empty]
         return _solve(shapely.difference, rest, shapely.union_all(near)) if near else rest, rest.area
 
     found = _each(one, a)

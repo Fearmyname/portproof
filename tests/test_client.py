@@ -52,7 +52,7 @@ elif command == "format":
 elif command == "invoke" and now.get("crashes"):
     now["crashes"] -= 1
     state.write_text(json.dumps(now))
-    print(json.dumps({{"ok": False, "error": {{"code": now.get("crash_code", "SESSION_DEAD"), "message": "session render is gone: render-process-gone: crashed"}}}}))
+    print(json.dumps({{"ok": False, "error": {{"code": now.get("crash_code", "SESSION_DEAD"), "message": now.get("crash_text", "session render is gone")}}}}))
     raise SystemExit
 elif command == "invoke" and now.get("reply") is not None:
     code, text = Path(args[args.index("--code-file") + 1]).read_text(encoding="utf-8"), json.dumps(now["reply"])
@@ -319,12 +319,13 @@ def test_a_service_killed_while_starting_the_client_is_cleaned_up(tmp_path):
     assert not program.state["running"]
 
 
-@pytest.mark.parametrize("code, kind", [("SESSION_DEAD", eda.WindowGone), ("REQUEST_TIMEOUT", eda.WindowGone), ("EXECUTION_ERROR", eda.ClientError)], ids=["崩溃", "卡住", "别的错误"])
-def test_a_crashed_or_stuck_window_is_told_apart_from_other_errors(tmp_path, code, kind):
+@pytest.mark.parametrize("code, message, kind", [("SESSION_DEAD", "session render is gone", eda.WindowGone), ("REQUEST_TIMEOUT", "timed out", eda.WindowGone),
+                                                 ("EXECUTION_ERROR", f"Error: {eda._STUCK}", eda.WindowGone), ("EXECUTION_ERROR", "TypeError", eda.ClientError)], ids=["崩溃", "没有回答", "打不开工程", "别的错误"])
+def test_a_crashed_or_stuck_window_is_told_apart_from_other_errors(tmp_path, code, message, kind):
     """崩溃和卡住的，换一个窗口再试一次就好；脚本自己出的错，再试也没有用。"""
     program = Program(tmp_path)
     with eda.Client(program.path) as client:
-        (tmp_path / "state.json").write_text(json.dumps(json.loads((tmp_path / "state.json").read_text()) | {"crashes": 1, "crash_code": code}))
+        (tmp_path / "state.json").write_text(json.dumps(json.loads((tmp_path / "state.json").read_text()) | {"crashes": 1, "crash_code": code, "crash_text": message}))
         with pytest.raises(eda.ClientError, match=code) as caught:
             client.run(tmp_path / "工程.eprj3", "return 1")
     assert type(caught.value) is kind and not program.state["running"]

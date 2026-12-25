@@ -220,6 +220,13 @@ def _clip(shape, *bounds: float):
         return shape.intersection(box(*bounds))
 
 
+def around(shape, *bounds: float):
+    """图形落在一个框里的部分，拼成一块。整个图形可能由许多紧挨着的小块组成（见 _in_cells），不能直接拿去相交、放大。"""
+    parts = _polygons(shape)
+    x0, y0, x1, y1 = shapely.bounds(parts).T
+    return unary_union([_solid(_clip(p, *bounds)) for p in parts[(x0 <= bounds[2]) & (x1 >= bounds[0]) & (y0 <= bounds[3]) & (y1 >= bounds[1])]])
+
+
 def _tiles(shape, limit: int = 150) -> list:
     """把图形切成一块块，每块最多 limit 个顶点。"""
     out, todo = [], [shape]
@@ -711,6 +718,14 @@ class Source:
                 area = affinity.scale(area, -1, 1, origin=(0, 0)) if t.mirrored else area
                 yield Primitive("texts", t.index, self._owner("texts", t), None, affinity.translate(affinity.rotate(area, t.rotation, origin=(0, 0)), mm(t.x), mm(t.y)))
 
+    def letters(self, layer: int) -> list[tuple[object, float]]:
+        """照字形画的字：图形，和笔画的边允许差多少 mm。
+
+        原厂文件把大号字的曲线拆得较粗，或者用了另一版的同名字体，个别符号差几十微米（验收 V7、V12、V18）。允许差字高的 3%，最多 0.15 mm。
+        """
+        drawn = ((t, drawn_shape(self.board, t)) for t in self.board.texts if t.layer == layer and self.board.shown(t))
+        return [(affinity.scale(shape, mm(1), mm(1), origin=(0, 0)), min(0.15, 0.03 * mm(t.height))) for t, shape in drawn if shape is not None and not shape.is_empty]
+
     def silk_clip(self, layer: int, openings):
         """客户端导出丝印时会剪掉压在同一面焊盘、过孔和阻焊开窗上的部分，盖了油的过孔也剪。"""
         side = TOP_LAYER if layer == 33 else BOTTOM_LAYER
@@ -758,12 +773,26 @@ class LayerResult:
     text_area: float = 0.0  # 文字范围里对不上的面积，mm²。两边字体不同，不算差异
     clipped: float = 0.0  # 丝印压在焊盘、过孔和开窗上、被客户端剪掉的面积，mm²。实际做板时那里也不印丝印
     deviation: float = 0.0  # 两边不重合的总面积，mm²
+    drilled: int = 0  # 整个在孔里、会被钻掉的铜有几处，不在 differences 里
+
+
+THREAD = 0.002  # mm：单独一条铜比它还细，哪种工艺都做不出来
+
+
+def _without_threads(shape):
+    """去掉单独的细丝：宽度写成 0 的焊盘，客户端会画出 1 µm 宽的一条，原厂文件里没有（验收 V20）。"""
+    parts = _polygons(shape)
+    if not len(parts):
+        return shape
+    thin = 2 * shapely.area(parts) < THREAD * shapely.length(parts)  # 细长条的面积除以半个周长，就是宽度
+    return assemble(parts[~thin]) if thin.any() else shape
 
 
 def compare_layer(info: LayerInfo, reference, client, text_area=None, clip=None, slack: float = 0.0, corners=None) -> LayerResult:
     """text_area：文字占的地方，单独统计。clip：客户端导出丝印时会剪掉的地方（焊盘、过孔、阻焊开窗），不比。slack：参照的坐标位数少，容差要多放宽多少。
     corners：直角开窗做成圆角可以少掉的部分，见 Source.square_corners()。"""
     clipped, tolerance = 0.0, info.tolerance + slack
+    reference, client = _without_threads(reference), _without_threads(client)
     if clip is not None:
         clipped = subtract(overlap(reference, clip), client).area
         reference, client = subtract(reference, clip), subtract(client, clip)

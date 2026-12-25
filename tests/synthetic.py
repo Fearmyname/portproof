@@ -195,13 +195,18 @@ def pad_sub6(*, hole_shape: int = 0, slot_length: int = 0, slot_rotation: float 
 def pad_record(
     name: str, *, net: int, component: int, x: int, y: int, hole: int = 0, layer: int = 1,
     shape: int = 2, size: tuple[int, int] = (20 * MIL, 24 * MIL), rotation: float = 90.0, sub6: bytes = b"",
-    solder: int | None = None, solder_bottom: int | None = None, paste: int | None = None, tent: int = 0, from_hole: bool = False,
+    solder: int | None = None, solder_bottom: int | None = None, paste: int | None = None, tent: int = 0, from_hole: bool = False, planes: int = 0xFFFF,
+    stored: tuple[int, int] | None = None,
 ) -> bytes:
-    """solder、paste 给出手动的阻焊、锡膏扩展，不给时按规则；solder_bottom 让底面与顶面分开；tent 0x20 为顶面盖油，0x40 为底面；from_hole：阻焊扩展从孔边算起。"""
+    """solder、paste 给出手动的阻焊、锡膏扩展，不给时按规则；stored 是按规则、Altium 已经算好存下的（阻焊, 锡膏）扩展；solder_bottom 让底面与顶面分开；tent 0x20 为顶面盖油，0x40 为底面；from_hole：阻焊扩展从孔边算起。planes：连着哪几个内电层，一位一层。"""
     s5 = bytearray(185)
+    struct.pack_into("<H", s5, 94, planes)
     s5[0], s5[1] = layer, 0x0C | tent
     struct.pack_into("<2i", s5, 86, paste or 0, solder or 0)
-    s5[101], s5[102] = (1 if paste is None else 2), (1 if solder is None else 2)
+    s5[101], s5[102] = (0 if paste is None else 2), (0 if solder is None else 2)
+    if stored is not None:
+        struct.pack_into("<2i", s5, 86, stored[1], stored[0])
+        s5[101], s5[102] = 1, 1
     s5[120] = int(solder_bottom is not None)
     struct.pack_into("<i", s5, 121, (solder or 0) if solder_bottom is None else solder_bottom)
     s5[125] = int(from_hole)
@@ -220,15 +225,19 @@ def pad_record(
 
 def via_record(*, net: int, x: int, y: int, diameter: int, hole: int, component: int = 0xFFFF,
                solder: tuple[int, int] | None = None, tent: int = 0, hidden: tuple[int, ...] = (), stack: tuple[int, ...] = (), span: tuple[int, int] = (1, 32),
-               from_hole: bool = False, table: int = 0) -> bytes:
+               from_hole: bool = False, table: int = 0, planes: int = 0xFFFF, stored: int | None = None) -> bytes:
     """from_hole：阻焊扩展从孔边算起。table：第 246 字节起那段各层的直径有几条，每条 9 个字节，后面的内容跟着往后挪。"""
     s = bytearray(321)
+    struct.pack_into("<H", s, 58, planes)
     s[74] = 2 if stack else 0  # 各层的直径可以不同
     struct.pack_into("<32i", s, 75, *(stack or [diameter] * 32))
     for layer in hidden:  # 去掉了焊环的层
         s[208 + layer] = 1
     s[1] = 0x0C | tent
-    s[66] = 1 if solder is None else 2
+    s[66] = 0 if solder is None else 2
+    if stored is not None:  # 按规则，Altium 已经算好存下的
+        struct.pack_into("<i", s, 54, stored)
+        s[66] = 1
     if solder is not None:
         struct.pack_into("<i", s, 54, solder[0])
         s[241] = int(solder[0] != solder[1])

@@ -590,8 +590,8 @@ def _check_artwork(art, source, offset: tuple[int, int], key: str, title: str, k
         return Check(key, title, "skip", f"没有{title}的 Gerber")
     found = sorted(art.differences(*kinds), key=lambda t: -t[1].area)
     rings, tolerance = sum(layer.rings for layer in layers), (layers[0].info.tolerance + art.slack) * 1000
-    trifles, chords, drilled = (sum(len(getattr(layer, k)) for layer in layers) for k in ("trifles", "chords", "drilled"))
-    details = {"layers": len(layers), "differences": len(found), "area_mm2": round(sum(d.area for _, d in found), 4), "trifles": trifles, "chords": chords, "drilled": drilled, "rings": rings, "absent": absent}
+    trifles, chords, drilled, letters = (sum(len(getattr(layer, k)) for layer in layers) for k in ("trifles", "chords", "drilled", "letters"))
+    details = {"layers": len(layers), "differences": len(found), "area_mm2": round(sum(d.area for _, d in found), 4), "trifles": trifles, "chords": chords, "drilled": drilled, "letters": letters, "rings": rings, "absent": absent}
     notes = []
     if chords:
         notes.append(f"原厂文件把圆弧画成了折线，有 {chords} 处因此超出容差，不算")
@@ -599,6 +599,8 @@ def _check_artwork(art, source, offset: tuple[int, int], key: str, title: str, k
         notes.append(f"另有 {trifles} 处每处不到 0.001 mm²，小到不影响制造，不算")
     if drilled:
         notes.append(f"有 {drilled} 处整个在孔里，会被钻掉，不算")
+    if letters:
+        notes.append(f"有 {letters} 处只是字的笔画差一点，不到字高的 3%，不算")
     if rings:
         notes.append(f"中间层上 {rings} 个没有连接的焊环，原厂文件没有输出，不影响连接")
     if art.overlays:

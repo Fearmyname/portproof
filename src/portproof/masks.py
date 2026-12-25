@@ -8,6 +8,7 @@ Altium 里焊盘和过孔要么按规则（SolderMaskExpansion、PasteMaskExpans
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 
 from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Arc, Board, Fill, Pad, Rule, Track, Vertex, Via, octagon_cut
@@ -48,6 +49,14 @@ class Window:
     custom: int | None = None  # 自定义形状的焊盘：对应的铜层。形状要由那一层的铜皮放大得到，宽、高只是基本形状的
 
 
+def _share(rule: Rule) -> float:
+    """锡膏规则可以写成面积放大、缩小百分之几（PERCENT），不写每边多少：−0.12 是缩小 12%。没有这样写的为 0。"""
+    try:
+        return max(-1.0, float(rule.params.get("PERCENT") or 0) / 100)
+    except ValueError:
+        return 0.0
+
+
 class Masks:
     """一块板的开窗。default 是对全部对象生效的规则；没有这样的规则时为 None，每个开窗都要单独写。"""
 
@@ -56,7 +65,7 @@ class Masks:
         self.notes = Notes() if notes is None else notes
         self._solder_rules, self._paste_rules = self._usable("SolderMaskExpansion"), self._usable("PasteMaskExpansion")
         solder, paste = (next((r for r in rules if r.scope1.strip().lower() in ("", "all")), None) for rules in (self._solder_rules, self._paste_rules))
-        self.default = Opening(self._solder_of(solder), rule_length(paste, "EXPANSION")) if solder and paste else None
+        self.default = Opening(self._solder_of(solder), rule_length(paste, "EXPANSION")) if solder and paste and not _share(paste) else None
         self._copper = {(o.kind, o.index): o for o in board.copper_openings}
 
     def _usable(self, kind: str) -> list[Rule]:
@@ -83,6 +92,20 @@ class Masks:
         if obj is not None and rule.params.get("SOLDERMASKFROMHOLE", "").upper() == "TRUE":
             expansions = self._from_hole(obj, expansions)
         return tuple(None if rule.params.get(f"ISTENTING{side}", "").upper() == "TRUE" else e for side, e in zip(("TOP", "BOTTOM"), expansions))
+
+    def _agreed(self, by_rule: tuple, stored: tuple, which: list[int], obj: Pad | Via) -> tuple:
+        """照规则算的与 Altium 存在记录里的不同时，以存的为准，并且说一声：多半是规则里有我们不认识的写法。187 块板子里只有按面积缩放的锡膏规则这样，已经认得了。"""
+        apart = [k for k in which if abs(by_rule[k] - stored[k]) > 1]
+        if apart:
+            self.notes.add(ASSUMED, "照规则算出来的开窗与文件里存的不同，按存的处理", at=[("pads" if isinstance(obj, Pad) else "vias", obj.index)])
+        return tuple(stored[k] if k in apart else e for k, e in enumerate(by_rule))
+
+    def _paste_of(self, rule: Rule, pad: Pad) -> int:
+        """规则给焊盘的锡膏扩展。按面积缩放的，每个焊盘算出来的不同：四边各挪同样多，使长乘宽正好变成那么多（V20 的 U9，20 个焊盘与文件里存的、原厂画的都相同）。"""
+        if not (share := _share(rule)):
+            return rule_length(rule, "EXPANSION")
+        w, h = self._size(pad, BOTTOM_LAYER if pad.layer == BOTTOM_LAYER else TOP_LAYER)
+        return round((math.sqrt((w + h) ** 2 + 4 * w * h * share) - w - h) / 4)
 
     def _from_hole(self, obj: Pad | Via, expansions: tuple[int, int]) -> tuple[int, int]:
         """从孔边算起的扩展量，换算成从铜皮边上算起的。开窗的形状就是放大了的孔，孔在正中、四周焊环一样宽时才换算得了；没有孔的照原样。"""
@@ -148,9 +171,13 @@ class Masks:
         else:
             rule = first_match(self._solder_rules, item, self.notes)
             solder = self._solder_of(rule, obj) if rule else solder  # 没有适用的规则时用记录里存的值
-        if not setting.paste_manual:
-            rule = first_match(self._paste_rules, item, self.notes) if pad else None
-            paste = rule_length(rule, "EXPANSION") if rule else paste
+            if setting.settled[0] and rule and rule.params.get("SOLDERMASKFROMHOLE", "").upper() != "TRUE":  # 从孔边算起的，存的是规则里的数，不能直接比
+                open_sides = [k for k, side in enumerate(_SIDES) if solder[k] is not None and not setting.tented[k] and (not pad or obj.layer in (side, MULTI_LAYER))]
+                solder = self._agreed(solder, setting.solder, open_sides, obj)
+        if pad and not setting.paste_manual and (rule := first_match(self._paste_rules, item, self.notes)):
+            paste = self._paste_of(rule, obj)
+            if setting.settled[1] and obj.layer in _SIDES:
+                paste = setting.paste if _share(rule) else self._agreed((paste,), (setting.paste,), [0], obj)[0]
         solder = tuple(None if tent else e for e, tent in zip(solder, setting.tented))
         undrilled = pad and obj.hole == 0 and obj.layer == MULTI_LAYER
         if self.default and not setting.solder_manual and not setting.paste_manual and solder == self.default.solder and (not pad or paste == self.default.paste) and not undrilled:
@@ -174,6 +201,8 @@ class Masks:
         for layers, value, rules in ((_SOLDER, setting.solder, self._solder_rules), (_PASTE, setting.paste, self._paste_rules)):
             if value == "rule":
                 rule = first_match(rules, item, self.notes)
+                if rule and _share(rule):
+                    self.notes.add(ASSUMED, "按面积百分比缩放的锡膏规则，用在铜皮上的按不缩放处理（没有样本核对过）", at=[(kind, obj.index)])
                 value = self._expansions(rule)[_SIDES.index(obj.layer)] if rule else 0
             if value is not None:
                 out.append((layers[obj.layer], value))

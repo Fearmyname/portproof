@@ -57,7 +57,7 @@ def test_consistent_files_pass(tmp_path):
     report = precheck(BOARD, load_sources(write_set(tmp_path / "gerber")))
     assert report.verdict == "pass"
     assert statuses(report) == {"drills": "pass", "copper": "pass", "openings": "skip", "silk": "skip", "outline": "pass"}
-    assert check(report, "copper").details == {"layers": 2, "differences": 0, "area_mm2": 0, "trifles": 0, "chords": 0, "drilled": 0, "rings": 0, "absent": []}
+    assert check(report, "copper").details == {"layers": 2, "differences": 0, "area_mm2": 0, "trifles": 0, "chords": 0, "drilled": 0, "letters": 0, "rings": 0, "absent": []}
     assert report.drill_offset == report.gerber_offset == OFFSET
     drills = report.checks[0].details
     assert (drills["expected"], drills["matched"], drills["missing"], drills["extra"]) == (2, 2, 0, 0)

@@ -692,7 +692,7 @@ def test_blind_and_buried_vias_name_the_layers_they_pass():
     (rule,) = [r for r in records(docs, "PCB", "RULE") if json.loads(r.id)[1] == "BLIND"]
     assert [(c["name"], c["staLayerId"], c["endLayerId"]) for c in rule.body["ruleContext"]["blinds"]["content"]] == [("L1-L2", 1, 15), ("L2-L4", 15, 17)]
     assert not any("写成了通孔" in n for n in conv.notes) and readback.compare(board, docs).ok
-    assert conv.notes.effect("盲孔、埋孔经过的内电层，照通孔的规则避让或连接（没有原厂样本核对过）") == "assumed"
+    assert not any("盲孔" in n for n in conv.notes)  # 经过内电层的，照通孔的规则避让或连接，用验收 V20 的 1057 处核对过，不再算推测
     _, _, docs = converted()
     assert not [r for r in records(docs, "PCB", "RULE") if json.loads(r.id)[1] == "BLIND"]
 
@@ -1032,6 +1032,47 @@ def test_a_round_keepout_line_stays_a_ring():
     ring, disc = union_all([s for s in shapes if s.bounds[2] < 600]), next(s for s in shapes if s.bounds[0] > 800 and s.bounds[3] < 600)
     assert ring.area == pytest.approx(math.pi * (155**2 - 145**2), rel=0.02) and len(ring.interiors) == 1 and not ring.contains(Point(300, 300))
     assert disc.area == pytest.approx(math.pi * 25**2, rel=0.02) and disc.contains(Point(900, 300))
+
+
+def test_a_hole_outside_its_outline_is_a_piece_of_its_own():
+    """验收 V14：丝印上的图案，有两个“孔”画在外轮廓的外面。Altium 把它们画成实心的，我们当成孔去挖，什么也没留下。"""
+    from portproof.shapes import copper_shape, islands
+
+    ring = lambda x, y, half: tuple((v.x, v.y) for v in _square(x, y, half))
+    line = (mils(450, 200), mils(450, 400), mils(450, 300))  # 贴在外面、没有面积的，不是小块
+    region = Region(0, 33, None, None, None, False, 0, _square(300, 300, 100), (ring(300, 300, 40), line, ring(700, 300, 30)))
+    assert islands(replace(region, holes=(region.holes[0], line))) == [] and [len(part.holes) for part in islands(region)] == [2, 0]
+    assert copper_shape("regions", region).area / MIL**2 == pytest.approx(200**2 - 80**2 + 60**2)
+    _, conv, docs = converted(one_part([pad(0, "1", 0, 0, 1700, 300, size=(40, 40))], regions=[region]))
+    drawn = [r.body for r in records(docs, "PCB", "FILL") if r.body["layerId"] == 3]
+    assert sorted(round(enclosed(b).buffer(0).area) for b in drawn) == [60**2, 200**2 - 80**2] and not any("未写出" in n for n in conv.notes)
+
+
+@pytest.mark.parametrize("hole, area, pieces", [
+    (((150, 290), (450, 290), (450, 310), (150, 310)), 200 * 180, 2),  # 横着穿过去的一条，顶点全在外面：是孔，把铜皮断成两半
+    (((400, 400), (450, 400), (450, 450), (400, 450)), 200 * 200 + 50 * 50, 2),  # 只有一个角碰到，在外面：是实心的一块
+    (((400, 250), (450, 250), (450, 350), (400, 350)), 200 * 200 + 50 * 100, 2),  # 贴着一条边，在外面
+    (((420, 250), (420.005, 250), (420.005, 350), (420, 350)), 200 * 200, 1),  # 在外面，细得看不见：不管它，铜皮照样要写
+    (((350, 250), (450, 250), (450, 350), (350, 350)), 200 * 200 - 50 * 100, 1),  # 一半在里面：挖掉里面的部分
+    (((100, 100), (500, 100), (500, 500), (100, 500)), 0, 0),  # 把轮廓整个围住：什么都不剩
+], ids=["穿过去", "碰到角", "贴着边", "细丝", "伸出去", "围住"])
+def test_holes_that_reach_out_of_the_outline(hole, area, pieces):
+    """审查时想到的，187 块板子里没有。不论哪一种，读出来的和写出去的要一样，不能整块铜皮都不写。"""
+    from portproof.shapes import copper_shape
+
+    region = Region(0, 1, None, None, None, False, 0, _square(300, 300, 100), (tuple(mils(x, y) for x, y in hole),))
+    assert copper_shape("regions", region).area / MIL**2 == pytest.approx(area, abs=1)
+    _, conv, docs = converted(one_part([pad(0, "1", 0, 0, 1700, 300, size=(40, 40))], regions=[region]))
+    drawn = [round(enclosed(r.body).buffer(0).area) for r in records(docs, "PCB", "FILL") if r.body["layerId"] == 1]
+    assert (sum(drawn), len(drawn)) == (pytest.approx(area, abs=1), pieces) and not any(conv.notes.effect(n) == "lost" for n in conv.notes)
+
+
+def test_a_mounting_hole_without_copper_keeps_its_hole():
+    """验收 W2：30 个安装孔的焊盘没有铜，大小写着 0，形状写着八边形。照八边形写出的多边形没有面积，客户端把孔也一起丢掉。"""
+    free = [pad(k, "MNT", None, None, 700 + 100 * k, 500, layer=74, size=size, shape="octagon", hole=90, plated=False) for k, size in enumerate(((0, 0), (0, 60), (60, 60)), 1)]
+    _, conv, docs = converted(replace(one_part([]), pads=[pad(0, "1", 0, 0, 600, 500), *free]))
+    pads = [r.body for r in records(docs, "PCB", "PAD")]
+    assert [(p["defaultPad"]["padType"], p["defaultPad"].get("width"), p["hole"]["width"], p["plated"]) for p in pads] == [("ELLIPSE", 0, 90, False), ("OVAL", 0, 90, False), ("POLYGON", None, 90, False)]
 
 
 def test_a_cutout_inside_a_part_goes_with_the_part():

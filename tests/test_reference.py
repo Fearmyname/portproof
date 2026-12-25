@@ -9,13 +9,13 @@ import numpy as np
 import pytest
 import shapely
 from shapely import affinity
-from shapely.geometry import LineString, MultiPolygon, Point, box
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 from synthetic import excellon_text, gerber_text
 from test_writer import MIL, make_board, mils, pad, track
 
 from portproof import artwork
-from portproof.artwork import Source, beyond, gerber_files, subtract
+from portproof.artwork import Source, beyond, compare_layer, gerber_files, layer_list, subtract
 from portproof.connectivity import connect
 from portproof.ir import Arc, Component, Layer, MaskSetting, Net, Region, Vertex, Via, from_mm, mm
 from portproof.precheck import load_sources, precheck
@@ -60,6 +60,13 @@ def write_fab(folder, b, change=lambda layer, shape: shape, text=lambda t: t):
 def fab(folder, b):
     sources = load_sources(folder)
     return read_fab(b, sources, (0, 0), Source(b)), precheck(b, sources)
+
+
+def test_a_thread_of_copper_is_nothing():
+    """验收 V20：宽度写成 0 的焊盘，客户端画出 1 µm 宽的一条，原厂文件里没有。单独一条这么细的铜，哪种工艺都做不出来；宽一点的照样算。"""
+    info = next(i for i in layer_list(board()) if i.altium == 1)
+    count = lambda width: len(compare_layer(info, box(0, 0, 1, 1), unary_union([box(0, 0, 1, 1), box(3, 0, 3 + width, 1.27)])).differences)
+    assert (count(0.001), count(0.01)) == (0, 1) and len(compare_layer(info, unary_union([box(0, 0, 1, 1), box(3, 0, 3.001, 1.27)]), box(0, 0, 1, 1)).differences) == 0
 
 
 def test_far_from_each_other_is_the_same_as_growing_everything():
@@ -247,6 +254,29 @@ def test_differences_too_small_to_matter_do_not_count(tmp_path):
     assert art.differences("copper") == [] and art.patched(1, Source(b)).intersection(corner).area < 1e-5
 
 
+def test_letters_may_differ_by_a_hair(tmp_path):
+    """验收 V7、V12、V18：照字形画的字，原厂文件把曲线拆得粗一些，或者个别符号差几十微米。笔画的边挪了不到字高 3% 的不算。
+
+    写错了字要照样报出来，哪怕笔画很细：反白的字里，细笔画填掉以后，整个都离底很近。
+    """
+    from test_fonts import board as with_fonts, label
+
+    word = lambda value, height, **kw: replace(label(value, layer=33, **kw), x=200 * MIL, y=600 * MIL, height=height * MIL)
+    plate = replace(board(), fonts=with_fonts().fonts, tracks=[], texts=[word("IO", 170, inverted=True, margin=20 * MIL)])
+    inside = box(*Source(plate).artwork(33).bounds).buffer(-0.2)
+    slid = lambda by: lambda layer, shape: unary_union([shape.difference(inside), affinity.translate(shape, by, 0).intersection(inside)]) if layer == 33 else shape
+    art, report = fab(write_fab(tmp_path / "hair", plate, slid(0.09)), plate)  # 字高的 2%
+    silk = next(c for c in report.checks if c.key == "silk")
+    assert report.verdict == "pass" and silk.details["letters"] > 0 and "不到字高的 3%" in silk.summary
+    assert art.patched(33, Source(plate)).symmetric_difference(Source(plate).artwork(33)).area < 1e-3  # 当参照时换成 PcbDoc 里的字
+    assert fab(write_fab(tmp_path / "wide", plate, slid(0.4)), plate)[1].verdict == "close"  # 差了一整个笔画
+    stroke, ring = sorted((h.bounds for h in map(Polygon, Source(plate).artwork(33).geoms[0].interiors)), key=lambda b: b[0])[:2]  # 字母 I 和 O 在底上挖掉的地方
+    thin = lambda x: box(x - .06, stroke[1], x + .06, stroke[3])  # 0.12 mm 宽的一笔，不到字高的 3%
+    between, within = thin((stroke[2] + ring[0]) / 2), thin((stroke[0] + stroke[2]) / 2)
+    for name, change in (("filled", lambda shape: shape.difference(between)), ("added", lambda shape: shape.union(within))):
+        assert fab(write_fab(tmp_path / name, plate, lambda layer, shape: change(shape) if layer == 33 else shape), plate)[1].verdict == "close"
+
+
 def test_arcs_drawn_as_chords_are_not_a_difference(tmp_path):
     """勾了 Use Software Arcs 时，圆弧画成折线，离真正的圆弧可以差到容差以外（盲测 24 号）。圆弧以外的地方照样要比。"""
     chords = lambda layer, shape: unary_union([shape.difference(ring), coarse]) if layer == 1 else shape
@@ -282,6 +312,35 @@ def test_openings_alone_never_make_it_another_version(tmp_path):
     openings = next(c for c in report.checks if c.key == "openings")
     assert openings.status == "fail" and openings.details["differences"] == 2 * len(b.vias) and report.verdict == "close"
     assert next(c for c in report.checks if c.key == "copper").status == "pass"
+
+
+def openings(folder, b, change):
+    """两面的阻焊层照读取结果画，change 可以改动，得出开窗这一项的核对结果。"""
+    write_fab(folder, b)
+    for layer, name, function in ((37, "mask.gbr", "Soldermask,Top"), (38, "mask2.gbr", "Soldermask,Bot")):
+        shape = change(Source(b).artwork(layer))
+        rings = [(r, dark) for g in getattr(shape, "geoms", [shape]) if not g.is_empty for r, dark in [(g.exterior, True), *((h, False) for h in g.interiors)]]
+        rings.sort(key=lambda t: -box(*t[0].bounds).area)
+        (folder / name).write_text(gerber_text(regions=[([(from_mm(x), from_mm(y)) for x, y in r.coords[:-1]], dark) for r, dark in rings], file_function=function))
+    return next(c for c in fab(folder, b)[1].checks if c.key == "openings")
+
+
+def test_a_pad_among_letters_on_the_mask_is_compared_as_strictly_as_ever(tmp_path):
+    """放宽的只是字的边。焊盘在字 O 的中间，开窗只差 0.06 mm，不到字高的 3%，照样要报。"""
+    from test_fonts import board as with_fonts, label
+
+    b = board()
+    b = replace(b, fonts=with_fonts().fonts, pads=[replace(p, mask=MaskSetting((4 * MIL, 4 * MIL), True)) for p in b.pads],
+                texts=[replace(label("IO", layer=37), x=220 * MIL, y=620 * MIL, height=400 * MIL)])
+    own = box(mm(400 * MIL), mm(730 * MIL), mm(440 * MIL), mm(790 * MIL))  # 焊盘 3 的开窗在这一块里
+    assert Source(b).artwork(37).intersection(own.buffer(.1)).area == pytest.approx(mm(38 * MIL) * mm(58 * MIL), rel=1e-3)
+    others = lambda shape: shape.difference(own.buffer(.1))
+    moved = openings(tmp_path / "moved", b, lambda shape: shape.intersection(own.buffer(.1)).union(affinity.translate(others(shape), .09, 0)) if shape.intersects(own) else shape)
+    assert moved.status == "fail" and moved.details["letters"] > 0  # 旁边两个焊盘也跟着挪了，它们不能放过
+    alone = replace(b, pads=[replace(b.pads[2], index=0)])
+    assert openings(tmp_path / "letters", alone, lambda shape: shape.intersection(own.buffer(.1)).union(affinity.translate(others(shape), .09, 0)) if shape.intersects(own) else shape).status == "pass"
+    wider = openings(tmp_path / "wider", alone, lambda shape: others(shape).union(shape.intersection(own.buffer(.1)).buffer(.06, join_style="mitre")) if shape.intersects(own) else shape)
+    assert wider.status == "fail" and wider.details["letters"] == 0
 
 
 def test_coarse_coordinates_loosen_the_tolerance(tmp_path):

@@ -383,6 +383,8 @@ def keyhole(outer: list[tuple], holes: list[list[tuple[float, float]]]) -> list[
         mx, my = pts[m][:2]
         hits = list(_ray_hits(ring, mx, my))
         if not hits:
+            if abs(_signed_area(_flat(pts))) < 1:
+                continue  # 落在外面、细得看不见的，不能因为它丢掉整块铜皮
             raise ValueError("孔不在外轮廓内")
         _, k, (ix, iy), first = min(hits, key=lambda h: h[0])
         px, py, s, cx, cy = ring[k]
@@ -517,7 +519,7 @@ def _pad_def(pad: Pad, side: int, x: float, y: float, angle: float) -> dict:
     """
     shape, size, radius = pad.on_side(side)
     w, h = mil(size[0]), mil(size[1])
-    if shape == "round":
+    if shape == "round" or shape == "octagon" and min(size) <= 0:  # 没有面积的多边形，客户端会连孔一起丢掉（验收 W2 的 30 个安装孔）
         if size[0] == size[1]:
             return {"padType": "ELLIPSE", "width": num(w), "height": num(h)}
         return {"padType": "OVAL", "width": num(w), "height": num(h)}
@@ -875,8 +877,8 @@ class Converter:
         return self._pad_fill(p, frame, layer, self.net(p.net))
 
     def _odd_layers(self, p: Pad) -> list[int]:
-        """焊盘的铜皮在哪几层上不是客户端现成的形状：自定义形状，或者八边形。"""
-        return [k for k in self._signal_layers(p) if any(side == k for side, _ in p.custom) or p.on_side(k)[0] == "octagon"]
+        """焊盘的铜皮在哪几层上不是客户端现成的形状：自定义形状，或者八边形。没有铜的安装孔不算。"""
+        return [k for k in self._signal_layers(p) if any(side == k for side, _ in p.custom) or p.on_side(k)[0] == "octagon" and min(p.on_side(k)[1]) > 0]
 
     def _outline(self, p: Pad) -> tuple[list[Vertex], list] | None:
         """异形焊盘能写成一个多边形焊盘时，它在板上的 (轮廓, 里面的洞)。
@@ -1124,15 +1126,20 @@ class Converter:
         return [_fill([ring], layer, self.net(f.net))]
 
     def region_items(self, r, frame: Frame) -> list[Item]:
+        from .shapes import islands, reaches_out
+
         if r.kind == 1 and encloses(r.outline) and not is_plane(r.layer) and (layer := E_MULTI if r.layer == MULTI_LAYER else frame.layer(r.layer)):
             self.note(CHANGED, "铺铜挖空写成禁止铺铜的区域")
             return [_keepout([_ring_tokens(_inset(_oriented(_outline_ring(r.outline, frame), clockwise=True)))], layer, ["COPPER"])]
         if r.kind != 0:
             self.note(CHANGED, f"KIND={r.kind} 的区域（铺铜挖空等）未写出：灌好的铜皮已经避开了它")
             return []
+        if encloses(r.outline) and (apart := islands(r)):
+            self.note(CHANGED, "写成“孔”、却画在外轮廓外面的小块，Altium 画成实心的，拆出来单独写")
+            return [item for part in apart for item in self.region_items(part, frame)]
         outer = _outline_ring(r.outline, frame) if encloses(r.outline) else []
-        if outer and r.pad is None and (parts := self._untangled(r)):  # 要先拆再看面积：交叉成 8 字的，两半的有向面积正好抵消（盲测 B12）
-            self.note(CHANGED, "轮廓自己碰到自己的铜皮，拆成规整的几块再写")
+        if outer and r.pad is None and (parts := self._untangled(r)) is not None:  # 要先拆再看面积：交叉成 8 字的，两半的有向面积正好抵消（盲测 B12）
+            self.note(CHANGED, "有孔伸到外轮廓外面的铜皮，照挖掉以后剩下的几块写" if reaches_out(r) else "轮廓自己碰到自己的铜皮，拆成规整的几块再写")
             return [item for part in parts for item in self.region_items(part, frame)]
         if len(outer) < 2 or abs(_signed_area(_flat(outer))) < MIN_AREA:
             self.note(CHANGED, "没有面积的铜皮（顶点都在一条线上）未写出")
@@ -1170,20 +1177,21 @@ class Converter:
             self.note(CHANGED, "铺铜灌出的铜皮写成填充（保真模式）")
         return [_fill(path, layer, self.net(self.board.region_net(r)))]
 
-    def _untangled(self, r) -> list:
-        """轮廓自相交或自己碰到自己的区域，拆成规整的几块；本来就规整的返回空。客户端填充这种轮廓时，会把中间的空洞也填上。"""
+    def _untangled(self, r) -> list | None:
+        """轮廓自相交、自己碰到自己，或者有孔伸到外面的区域，拆成规整的几块；本来就规整的返回 None。客户端填充这种轮廓时，会把中间的空洞也填上。"""
         from shapely.geometry import Polygon
 
-        from .shapes import copper_shape, polygons_in
+        from .shapes import copper_shape, polygons_in, reaches_out
 
-        shape = Polygon(flatten(r.outline))
-        if shape.is_valid:
-            return []
+        regular = Polygon(flatten(r.outline)).is_valid
+        if regular and not reaches_out(r):
+            return None
         fixed = copper_shape("regions", replace(r, kind=0))
         corners = lambda ring: [(round(x), round(y)) for x, y in ring.coords[:-1]]
         parts = [replace(r, outline=tuple(Vertex(x, y) for x, y in corners(p.exterior)), holes=tuple(tuple(corners(h)) for h in p.interiors))
                  for p in polygons_in(fixed) if p.area > MIN_AREA * UNITS_PER_MIL**2]
-        return [p for p in parts if Polygon(flatten(p.outline)).is_valid]  # 取整以后又碰到自己的，照原样写，免得没完没了
+        done = [p for p in parts if Polygon(flatten(p.outline)).is_valid]  # 取整以后又碰到自己的，照原样写，免得没完没了
+        return done if done or regular and not parts else None  # 孔把整个轮廓围住的，什么都不剩
 
     def via_items(self, v, frame: Frame) -> list[Item]:
         """没有孔的过孔，例如拿过孔画的定位点，写成各层上的圆形铜皮和开窗。写成过孔的话，客户端会输出直径 0.001 mm 的钻孔（盲测候补 2）。"""
@@ -1462,7 +1470,7 @@ def convert(
     _via_rule(pcb, conv)
     _design_rules(pcb, conv.rules, conv, ids)
     _stackup(pcb, board, conv)
-    unsure = [p.index for p in board.pads if p.shape_top == "octagon" and p.size_top[0] == p.size_top[1]]
+    unsure = [p.index for p in board.pads if p.shape_top == "octagon" and p.size_top[0] == p.size_top[1] > 0]
     if unsure and OCTAGONS_CHANGED[0] < release(board.format_version) < OCTAGONS_CHANGED[1]:
         conv.note(ASSUMED, "长宽相等的八边形焊盘，这个版本的 Altium 四角切掉多少，没有样本核对过", len(unsure), at=[("pads", k) for k in unsure])
     if board.custom_mask_pads:

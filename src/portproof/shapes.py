@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import shapely
 from shapely import affinity, make_valid
 from shapely.geometry import LineString, Point, Polygon, box
 
-from .ir import arc_step, encloses, flatten
+from .ir import UNITS_PER_MIL, Vertex, arc_step, encloses, flatten
 
 
 def arc_points(cx: float, cy: float, r: float, start: float, sweep: float, step: float = 4.0) -> list[tuple[float, float]]:
@@ -33,15 +34,53 @@ def copper_shape(kind: str, obj, unit: float = 1.0, segments: int = 12):
         return affinity.rotate(shape, obj.rotation, origin="center") if obj.rotation % 360 else shape
     if obj.kind != 0 or not encloses(obj.outline):
         return None
+    if apart := islands(obj):
+        return shapely.union_all([copper_shape(kind, part, unit) for part in apart])
     outline, *holes = [[(x * unit, y * unit) for x, y in ring] for ring in (flatten(obj.outline), *obj.holes) if len(ring) >= 3]
     shape = Polygon(outline, holes)
     if shape.is_valid:
         return shape
     # 轮廓和每个孔各自理顺，再把孔挖掉。整个拿去修，几个孔重叠的地方会填上铜（加测 X82 的孔还自己碰到自己）；
     # 换成 method="structure" 也不行，轮廓来回画过的窄缝会填上铜，原厂文件里那里是空的（盲测 B5）
-    solid = lambda ring: p if (p := Polygon(ring)).is_valid else make_valid(p)
-    parts = polygons_in(solid(outline).difference(shapely.union_all([solid(hole) for hole in holes])))
+    parts = polygons_in(_solid(outline).difference(shapely.union_all([_solid(hole) for hole in holes])))
     return parts[0] if len(parts) == 1 else shapely.multipolygons(parts)
+
+
+def _solid(ring):
+    """一圈顶点围成的图形，自己碰到自己的整理成合法的。"""
+    return shape if (shape := Polygon(ring)).is_valid else make_valid(shape)
+
+
+def _loose(region) -> tuple[list, bool]:
+    """(整个在外轮廓外面的孔, 有没有孔一部分在里面、一部分伸到了外面)。没有面积的不算：有的“孔”只是贴在外面的一条线（B14、D6、D33、X68、X73）。"""
+    holes = [h for h in region.holes if len(h) >= 3]
+    if not holes:
+        return [], False
+    shapely.prepare(outline := Polygon(flatten(region.outline)))
+    points, owner = np.concatenate([np.asarray(h) for h in holes]), np.repeat(np.arange(len(holes)), [len(h) for h in holes])
+    odd = np.unique(owner[~shapely.intersects_xy(outline, points[:, 0], points[:, 1])])  # 有顶点在外面的。正常的板子上一个都没有
+    whole, outside, across = _solid(flatten(region.outline)) if len(odd) else None, [], False
+    for k in odd.tolist():
+        hole = _solid(holes[k])
+        if hole.area <= UNITS_PER_MIL ** 2 or hole.difference(whole).area <= UNITS_PER_MIL ** 2:
+            continue
+        if hole.intersection(whole).area <= UNITS_PER_MIL ** 2:
+            outside.append(holes[k])
+        else:
+            across = True
+    return outside, across
+
+
+def islands(region) -> list:
+    """有的“孔”画在外轮廓的外面，Altium 把它们画成实心的（验收 V14 丝印上的图案）。拆成几块：外轮廓带着里面的孔，外面的各自一块。没有这样的孔时返回空。"""
+    outside = _loose(region)[0]
+    kept = tuple(h for h in region.holes if not any(h is o for o in outside))
+    return [replace(region, holes=kept), *(replace(region, outline=tuple(Vertex(x, y) for x, y in h), holes=()) for h in outside)] if outside else []
+
+
+def reaches_out(region) -> bool:
+    """有没有孔一部分伸到了外轮廓的外面。"""
+    return _loose(region)[1]
 
 
 def polygons_in(shape) -> np.ndarray:

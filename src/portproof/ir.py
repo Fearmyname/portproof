@@ -62,6 +62,14 @@ def is_plane(layer_id: int) -> bool:
     return 39 <= layer_id <= 54
 
 
+def joins(hole: Pad | Via, layer: int) -> bool:
+    """文件里记着这个焊盘、过孔连着这个内电层没有：planes 一位一层，最低位是编号 39 的那层。没有记的（None）算连着，再按网络和位置判断。
+
+    记着没有连的，Altium 输出时也不连，哪怕网络相同、位置也在分区里（验收 V20 有两个过孔）。反过来不一定：C3 有几个焊盘记着连上了，网络却不同。
+    """
+    return hole.planes is None or bool(hole.planes >> (layer - 39) & 1)
+
+
 def default_layer_name(layer_id: int) -> str:
     """Altium 层编号的默认名称；工程里自定义的名称以 Board6 为准。"""
     if layer_id in _LAYER_NAMES:
@@ -237,6 +245,7 @@ class MaskSetting:
     paste_manual: bool = False
     tented: tuple[bool, bool] = (False, False)  # 顶面、底面盖油，优先于扩展量
     from_hole: bool = False  # 手动的阻焊扩展从孔边算起，不是从铜皮边上（Altium 的 From Hole Edge）
+    settled: tuple[bool, bool] = (False, False)  # 按规则的（阻焊, 锡膏）扩展量，是不是 Altium 算好存下的；不是的要自己照规则算
 
 
 def release(version: str) -> float:
@@ -297,6 +306,7 @@ class Pad:
     hidden: frozenset[int] = frozenset()  # 去掉了焊环的中间信号层（Altium 的 Remove Unused Pad Shapes）。铺铜会靠得更近，把焊环画回去就可能短路
     custom: tuple[tuple[int, int], ...] = ()  # 自定义形状：((层, 区域序号), …)，这一层的铜皮就是那块区域，不含基本形状
     regular_octagon: bool = False  # 长宽相等的八边形画成正八边形，见 octagon_cut()
+    planes: int | None = None  # 连着哪几个内电层，见 joins()
 
     @property
     def graphic(self) -> bool:
@@ -367,6 +377,7 @@ class Via:
     hidden: frozenset[int] = frozenset()  # 同 Pad.hidden
     stack: tuple[int, ...] = ()  # 第 1–32 层各自的直径；各层都与 diameter 相同时为空
     layers: tuple[int, ...] = ()  # 盲孔、埋孔经过的铜层，按叠层顺序；通孔为空
+    planes: int | None = None  # 连着哪几个内电层，见 joins()
 
     def passes(self, layer: int) -> bool:
         """有没有经过某一铜层。"""

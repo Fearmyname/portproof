@@ -179,6 +179,19 @@ def test_a_shelved_pour_is_on_no_layer():
     assert any("搁置（Shelve）的铺铜没有写出" in n and k == 1 for n, k in conversion.notes.items()) and not any("网格状" in n for n in conversion.notes)
 
 
+def test_the_planes_a_hole_joins_are_read_from_the_file():
+    """过孔第 58 字节、焊盘第 94 字节起的位图，一位一个内电层。老文件里全是 0 的，是没有记，不是都不连。"""
+    vias = lambda *planes: [via_record(net=0, x=0, y=k * MIL, diameter=20 * MIL, hole=10 * MIL, planes=v) for k, v in enumerate(planes)]
+    pads = [pad_record("1", net=0, component=0xFFFF, x=0, y=0, hole=30 * MIL, layer=74, planes=2)]
+    board = read(sample_pcbdoc(**storage("Vias6", vias(1, 0)), **storage("Pads6", pads)))
+    assert [v.planes for v in board.vias] == [1, 0] and board.pads[0].planes == 2
+    bare = [pad_record("1", net=0, component=0xFFFF, x=0, y=0, hole=30 * MIL, layer=74, planes=0)]
+    old = read(sample_pcbdoc(**storage("Vias6", vias(0, 0)), **storage("Pads6", bare)))
+    assert [v.planes for v in old.vias] == [None, None] and old.pads[0].planes is None
+    mixed = read(sample_pcbdoc(**storage("Vias6", vias(1, 0)), **storage("Pads6", bare)))  # 过孔记了，这个版本就是记的，焊盘的 0 是真的没有连
+    assert [v.planes for v in mixed.vias] == [1, 0] and mixed.pads[0].planes == 0
+
+
 def test_lines_drawn_by_a_pour_take_its_net():
     """铺铜画出来的线自己不写网络：加测 X56“无填充”的铺铜，盲测 B2 网格状的铺铜。写成没有网络的，重灌时别的铜会绕开它，整片地都和焊盘断开。"""
     corners = {f"{a}{k}": f"{v}mil" for k, point in enumerate(((0, 0), (100, 0), (100, 100), (0, 100))) for a, v in zip(("VX", "VY"), point)} | {f"KIND{k}": "0" for k in range(4)}

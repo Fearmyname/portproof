@@ -448,7 +448,7 @@ def _pad_mask(s: bytes) -> MaskSetting | None:
         return None
     paste, top = struct.unpack_from("<2i", s, 86)
     bottom = struct.unpack_from("<i", s, 121)[0] if len(s) >= 125 and s[120] else top
-    return MaskSetting((top, bottom), s[102] == _MANUAL, paste, s[101] == _MANUAL, _tented(s), len(s) > 125 and s[125] == 1)
+    return MaskSetting((top, bottom), s[102] == _MANUAL, paste, s[101] == _MANUAL, _tented(s), len(s) > 125 and s[125] == 1, (s[102] == _BY_RULE, s[101] == _BY_RULE))
 
 
 def _via_mask(s: bytes) -> MaskSetting | None:
@@ -456,7 +456,7 @@ def _via_mask(s: bytes) -> MaskSetting | None:
         return None
     top = struct.unpack_from("<i", s, 54)[0]
     bottom = struct.unpack_from("<i", s, 242)[0] if len(s) >= 246 and s[241] else top
-    return MaskSetting((top, bottom), s[66] == _MANUAL, tented=_tented(s), from_hole=_from_hole_edge(s))
+    return MaskSetting((top, bottom), s[66] == _MANUAL, tented=_tented(s), from_hole=_from_hole_edge(s), settled=(s[66] == _BY_RULE, False))
 
 
 def _from_hole_edge(s: bytes) -> bool:
@@ -472,7 +472,7 @@ def _from_hole_edge(s: bytes) -> bool:
     return at < len(s) and s[at] == 1
 
 
-_MANUAL = 2  # 扩展量的模式：1 按规则，2 手动
+_BY_RULE, _MANUAL = 1, 2  # 扩展量的模式：1 按规则，数已经算好；2 手动；0 按规则，还没有算（B3、X35、X59、X67、V20 共 16 个焊盘）
 
 
 def _tented(s: bytes) -> tuple[bool, bool]:
@@ -945,6 +945,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
                 hidden=_hidden(s6, 596) if hole > 0 else frozenset(),
                 custom=tuple(custom.get(i, ())),
                 regular_octagon=old,
+                planes=struct.unpack_from("<H", s5, 94)[0] if len(s5) >= 96 else None,
             )
         )
 
@@ -956,8 +957,11 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         sizes, bare = _via_stack(s, diameter)
         vias.append(
             Via(i, _index(struct.unpack_from("<H", s, 3)[0], n_nets, "网络", where), x, y, diameter, hole, s[29], s[30],
-                _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where), _via_mask(s), _hidden(s, 209) | bare, sizes, _passed(s[29], s[30], layers))
+                _index(struct.unpack_from("<H", s, 7)[0], n_comps, "器件", where), _via_mask(s), _hidden(s, 209) | bare, sizes, _passed(s[29], s[30], layers),
+                struct.unpack_from("<H", s, 58)[0] if len(s) >= 60 else None)
         )
+    if not any(o.planes for o in (*pads, *vias)):  # 焊盘、过孔都没有记过一次，是这个版本不记，不是全都不连
+        pads, vias = ([replace(o, planes=None) for o in items] for items in (pads, vias))
 
     tracks = []
     for i, (s,) in enumerate(records.get("Tracks6", [])):

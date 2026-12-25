@@ -74,6 +74,30 @@ def test_holes_follow_net_and_rules():
     assert (slot.connect, slot.slot, slot.angle, slot.outer) == ("clear", 50 * MIL, 90.0, 50 * MIL)
 
 
+def test_the_file_says_which_planes_a_hole_joins():
+    """验收 V20：有两个过孔网络相同、位置也在分区里，文件里却记着不连这一层，原厂的负片上也让开了。23 块板子上万个过孔，这个记录没有一处与原厂文件矛盾。"""
+    b = board(vias=[replace(via(0, GND, 300, 300), planes=0b01), replace(via(1, GND, 400, 300), planes=0b10), replace(via(2, SIG, 500, 300), planes=0b11)],
+              pads=[pad(0, GND, 300, 600, planes=0b11), pad(1, GND, 300, 800, planes=0)])
+    notes = Notes()
+    assert [(h.kind, h.index, h.connect) for h in plane_holes(b, 39, notes)] == [("pad", 0, "relief"), ("pad", 1, "clear"), ("via", 0, "direct"), ("via", 1, "clear"), ("via", 2, "clear")]
+    assert {notes.effect(t): n for t, n in notes.items() if "记着没有连" in t} == {"changed": 2}
+    # 过孔都有记录，焊盘一个都没有：照没有连处理，但要请人看一眼
+    unsure = Notes()
+    lone = replace(b, pads=[replace(p, planes=0) for p in b.pads])
+    assert [h.connect for h in plane_holes(lone, 39, unsure) if h.kind == "pad"] == ["clear", "clear"]
+    assert {notes.effect(t): n for t, n in notes.items() if "记着没有连" in t} == {"changed": 2} and sorted(unsure.effect(t) for t in unsure if "没有连" in t) == ["assumed", "changed"]
+
+
+def test_a_square_hole_is_cleared_with_a_square():
+    """验收 V20：方孔四周让开的也是方的，四个角是尖的。原来按圆的算，每个角少让 0.13 mm²。"""
+    b = board(pads=[pad(0, SIG, 300, 300, hole=30, hole_shape="square", slot_length=30 * MIL, rotation=30.0), pad(1, SIG, 600, 300, hole=30, hole_shape="square", slot_length=80 * MIL)])
+    voids = [r for p in plane_pieces(b, 39) for r in p.holes]
+    assert sorted(round(abs(area(r))) for r in voids) == [60 * 60, 60 * 110] and all(len(r.points) == 4 for r in voids)
+    corners = {(round(x, 1), round(y, 1)) for x, y, _ in min(voids, key=lambda r: abs(area(r))).points}
+    turned = lambda u, v: (round(300 + u * math.cos(math.radians(30)) - v * math.sin(math.radians(30)), 1), round(300 + u * math.sin(math.radians(30)) + v * math.cos(math.radians(30)), 1))
+    assert corners == {turned(u, v) for u in (-30, 30) for v in (-30, 30)}
+
+
 def test_a_blind_via_that_stops_above_leaves_the_plane_alone():
     through, stopped, buried = via(0, SIG, 300, 300), replace(via(1, SIG, 500, 300), layers=(1, 2)), replace(via(2, GND, 700, 300), layers=(39, 32))
     layers = [Layer(1, "Top", False, 1), Layer(2, "Mid", False, 1), Layer(39, "PWR", True, 1), Layer(32, "Bottom", False, 1)]

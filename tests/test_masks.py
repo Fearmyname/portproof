@@ -132,6 +132,34 @@ def test_rule_without_an_expansion_is_not_used():
     assert notes == {"开窗规则 Percent 没有参数 EXPANSION，没有采用": 1}
 
 
+def test_paste_rule_given_as_a_share_of_the_area():
+    """验收 V20 的 U9：锡膏规则写着面积缩小 12%，扩展量是 0。Altium 把算好的数存在焊盘里：1.8 × 1.5 mm 的焊盘每边缩 0.0506 mm。"""
+    share = Rule("GNSS", "PasteMaskExpansion", True, 0, "InComponent('R1')", params={"EXPANSION": "0mil", "PERCENT": "-12.000000"})
+    width, height, shrink = 708_661, 590_551, -19_939
+    board = read(pads=[smd("1", 100, size=(width, height), stored=(4 * MIL, shrink)), smd("2", 300, size=(width, height))])  # 第二个 Altium 还没有算
+    assert [p.mask.settled for p in board.pads] == [(True, True), (False, False)] and board.components[0].designator == "R1"
+    for rules in ([*RULES, share], [RULES[0], replace(share, scope1="All")]):
+        masks = Masks(replace(board, rules=rules))
+        windows = [w for w in masks.windows() if w.layer == 35]
+        assert [(w.width, w.height) for w in windows] == [(width + 2 * shrink, height + 2 * shrink)] * 2
+        assert windows[0].width * windows[0].height / (width * height) == pytest.approx(0.88, abs=1e-5)
+        assert [masks.opening(p).paste for p in board.pads] == [shrink] * 2 and not masks.notes
+
+
+def test_the_stored_opening_wins_over_a_rule_we_misjudge():
+    """按规则的开窗，Altium 算好的数也存在记录里。照规则算出来的不同，多半是规则里有不认识的写法：以存的为准，并且说一声。"""
+    vias = [via_record(net=0, x=0, y=0, diameter=24 * MIL, hole=12 * MIL, stored=e) for e in (4 * MIL, 2 * MIL, -12 * MIL)]
+    board = read(pads=[smd("same", 100, stored=(4 * MIL, 0)), smd("solder", 200, stored=(3 * MIL, 0)), smd("paste", 300, stored=(4 * MIL, -2 * MIL)), smd("tented", 400, stored=(-12 * MIL, 0), tent=0x60)], vias=vias)
+    masks = Masks(board)
+    assert [masks.opening(p) for p in board.pads] == [None, Opening((3 * MIL, 3 * MIL), 0), Opening((4 * MIL, 4 * MIL), -2 * MIL), Opening((None, None), 0)]
+    assert [masks.opening(v) for v in board.vias] == [None, Opening((2 * MIL, 2 * MIL), 0), Opening((None, None), 0)]
+    assert masks.notes == {"照规则算出来的开窗与文件里存的不同，按存的处理": 4}
+    # 规则说顶面盖油，只有底面的数不同：不能把顶面也打开
+    half = Rule("Vias", "SolderMaskExpansion", True, 0, "IsVia", params={"EXPANSION": "4mil", "ISTENTINGTOP": "TRUE", "ISTENTINGBOTTOM": "FALSE"})
+    masks = Masks(read(vias=vias[1:2], rules=[*RULES, half]))
+    assert masks.opening(masks.board.vias[0]) == Opening((None, 2 * MIL), 0)
+
+
 def test_records_without_settings_follow_the_rule(tmp_path):
     board = read(pads=[smd("1", 1000)], vias=[])
     board = replace(board, pads=[replace(board.pads[0], mask=None)])

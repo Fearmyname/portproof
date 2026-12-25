@@ -21,11 +21,11 @@ import numpy as np
 import shapely
 import shapely.prepared
 from shapely import STRtree
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
-from .artwork import (Difference, LayerInfo, LayerResult, Source, assemble, beyond, compare_layer, copper_number, gerber_files, gerber_shape, layer_list, merge,
-                      overlap, resolution, subtract)
+from .artwork import (NOISE, Difference, LayerInfo, LayerResult, Source, around, assemble, beyond, compare_layer, copper_number, gerber_files, gerber_shape,
+                      layer_list, merge, overlap, resolution, subtract)
 from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Board, default_layer_name, mm
 from .precheck import Sources
 from .shapes import copper_shape
@@ -49,6 +49,8 @@ class FabLayer:
     trifles: list[Difference] = field(default_factory=list)  # 小到可以忽略的差别，不在 result.differences 里
     chords: list[Difference] = field(default_factory=list)  # 圆弧画成折线带来的差别，同样不在里面
     drilled: list[Difference] = field(default_factory=list)  # 整个在孔里、会被钻掉的，同样不在里面
+    letters: list[Difference] = field(default_factory=list)  # 字的笔画差一点点，见 _letters()，同样不在里面
+    texts: object = None  # 有这种差别的字占的地方
     arcs: object = None  # 整个文件没有一段圆弧、板上却有时，全部圆弧的边占的地方
 
 
@@ -63,11 +65,11 @@ class FabArtwork:
         return [(layer, d) for layer in self.layers.values() if layer.info.kind in kinds for d in layer.result.differences]
 
     def patched(self, layer: int, source: Source):
-        """当参照用的图形：与 PcbDoc 对不上的那几处、画成折线的圆弧，换成 PcbDoc 的读取结果。"""
+        """当参照用的图形：与 PcbDoc 对不上的那几处、画成折线的圆弧、笔画差一点的字，换成 PcbDoc 的读取结果。"""
         found = self.layers[layer]
         changed = found.result.differences + found.trifles + found.drilled
         zones = [unary_union([d.shape for d in changed]).buffer(found.info.tolerance + self.slack + AROUND)] if changed else []
-        zones += [found.arcs] if found.arcs is not None else []  # 折线与圆弧差得恰好在容差上下的，也不拿来比
+        zones += [z for z in (found.arcs, found.texts) if z is not None]  # 差得恰好在容差上下的，也不拿来比
         if not zones:
             return found.shape
         zone = unary_union(zones)
@@ -108,6 +110,33 @@ def _with_rings(board: Board, source: Source, layer: int, shape) -> tuple[object
     return (merge([shape, *add]), len(add)) if add else (shape, 0)
 
 
+def _letters(texts: list[tuple[object, float]], found: list[Difference], fab, mine, slack: float) -> tuple[list[Difference], object]:
+    """(found 里只是字的笔画差一点点的, 这些字占的地方)。texts：各个字的图形和允许差多少，见 Source.letters()。铜层上的字不走这里。
+
+    只有笔画的边挪了一点的才算：差出来的这一小块紧挨着字的边（旁边焊盘的开窗不能跟着放过去），既贴着对方的图形，也贴着自己这边图形的边。
+    写错了字，多出来的笔画离对方的图形远；反白的字写错了，填掉的笔画离自己这边的边远，哪怕笔画很细。
+    """
+    tree, hair, zones = STRtree([d.shape for d in found]), set(), []
+    for shape, width in texts:
+        allowed = width + slack
+        near = [k for k in tree.query(box(*shape.bounds).buffer(allowed), predicate="covers").tolist() if k not in hair]
+        if not near:
+            continue
+        band = shape.boundary.buffer(allowed)
+        shapely.prepare(band)
+        moved = [k for k in near if band.covers(found[k].shape) and _only_the_edge_moved(found[k], fab, mine, allowed)]
+        if moved:
+            hair.update(moved)
+            zones.append(shape.buffer(allowed + AROUND))
+    return [found[k] for k in sorted(hair)], unary_union(zones) if zones else None
+
+
+def _only_the_edge_moved(d: Difference, fab, mine, allowed: float) -> bool:
+    window = box(*d.shape.bounds).buffer(allowed + AROUND).bounds
+    own, other = (around(s, *window) for s in ((fab, mine) if d.side == "missing" else (mine, fab)))
+    return beyond(d.shape, other, allowed).area < NOISE and own.buffer(-allowed).intersection(d.shape).area < NOISE
+
+
 def read_fab(board: Board, sources: Sources, offset: tuple[int, int], source: Source) -> FabArtwork:
     """sources 里每一层的图形，以及它与 PcbDoc 读取结果的差别。"""
     files = gerber_files(sources, board)
@@ -137,9 +166,11 @@ def read_fab(board: Board, sources: Sources, offset: tuple[int, int], source: So
         # 去掉焊环的过孔，有的 Altium 会在孔的正中画一个和孔一样大的圆点（盲测 D39）
         drilled = [d for d in result.differences if source.drilled(n, d.shape)] if info.kind in ("copper", "plane") else []
         rest = [d for d in result.differences if not any(d is c for c in chords + drilled)]
+        letters, wording = _letters(source.letters(n), rest, shape, mine, art.slack) if info.kind in ("silk", "solder", "paste") and rest else ([], None)
+        rest = [d for d in rest if not any(d is c for c in letters)]
         trifles = [d for d in rest if d.area < TRIFLE]
         result.differences = [d for d in rest if d.area >= TRIFLE]
-        return FabLayer(info, files[n][0], shape, result, rings, trifles, chords, drilled, arcs)
+        return FabLayer(info, files[n][0], shape, result, rings, trifles, chords, drilled, letters, wording, arcs)
 
     with pool:
         art.layers = dict(zip(infos, pool.map(compare, infos)))

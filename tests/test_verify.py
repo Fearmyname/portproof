@@ -14,7 +14,7 @@ from fake_client import CASES, FakeClient, board_of, fab_as_export, fab_of, fab_
 from synthetic import build_cfb, gerber_text, sample_pcbdoc
 
 from portproof import certificate, client as eda, eprj3, migrate
-from portproof.artwork import compare_contours
+from portproof.artwork import LayerInfo, LayerResult, compare_contours
 from portproof.cases import default_data_dir, load_cases
 from portproof.cli import main
 from portproof.connectivity import Connectivity, Hole, connect
@@ -22,7 +22,7 @@ from portproof.ir import UNITS_PER_MIL, DiffPair, Net, ObjectClass, from_mm
 from portproof.pcbdoc import read_pcbdoc
 from portproof.precheck import align, load_sources
 from portproof.project import VerifyError, project_digest, record_path, write_record
-from portproof.verify import Certificate, _check_drc, _check_drills, _check_groups, _check_pins, _check_repour, _expected_counts, _system_fonts, choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify, _place
+from portproof.verify import Certificate, _check_drc, _check_drills, _check_groups, _check_pins, _check_repour, _expected_counts, _summary, _system_fonts, choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify, _place
 from portproof.writer import convert
 
 
@@ -312,6 +312,13 @@ def test_a_project_another_tool_made_is_checked_without_false_alarms(tmp_path, m
     again = migrate.check(result.project, source, fab=fab_of("C1")).data
     text = certificate.to_text(again)
     assert again["verdict"] == "FAIL" and "应该是别的工具转换的" in text and certificate.ISSUES not in text  # 不是我们的问题，不叫人来我们这里反馈
+
+
+def test_what_is_left_out_of_the_comparison_is_said():
+    """放过去的都要写在证书里：圆角、字体、剪掉的丝印，还有整个在孔里的铜。"""
+    info = LayerInfo(1, "顶层", "copper", 1)
+    plain, kept = (_summary("copper", "铜层", [LayerResult(info, box(0, 0, 1, 1), box(0, 0, 1, 1), [], drilled=n)], "原厂文件") for n in (0, 2))
+    assert plain.status == kept.status == "pass" and "孔里" not in plain.summary and "有 2 处整个在孔里，会被钻掉，不算差异" in kept.summary
 
 
 def test_shorts_through_poured_copper_are_named():

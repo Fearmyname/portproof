@@ -18,8 +18,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .ir import UNITS_PER_MIL, Board, encloses, flatten
-from .notes import ASSUMED, LOST, Notes
+from .ir import UNITS_PER_MIL, Board, encloses, flatten, joins
+from .notes import ASSUMED, CHANGED, LOST, Notes
 from .scope import first_match, rule_length, rules_of, subject
 
 
@@ -55,6 +55,7 @@ class PlaneHole:
     connect: str  # clear 不接，要避让；relief 散热连接；direct 直接连接，什么都不挖
     clearance: int = 0  # clear 时，孔边到铜的距离
     relief: Relief | None = None
+    square: bool = False  # 方孔、长方孔：让开的也是方的，四个角是尖的（验收 V20）
 
     @property
     def outer(self) -> int:
@@ -149,18 +150,24 @@ def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[Pl
     connect, clearance = rules_of(board, "PlaneConnect"), rules_of(board, "PlaneClearance")
     out = []
     holes = [("pad", p) for p in board.pads if p.hole > 0] + [("via", v) for v in board.vias if v.hole > 0 and v.passes(layer)]
+    recorded = {"pad": any(p.planes for p in board.pads), "via": any(v.planes for v in board.vias)}
     for kind, obj in holes:
         item, here = subject(board, obj, kind), [(f"{kind}s", obj.index)]
-        if kind == "via" and obj.layers:
-            notes.add(ASSUMED, "盲孔、埋孔经过的内电层，照通孔的规则避让或连接（没有原厂样本核对过）", at=here)
         slot, angle = 0, 0.0
-        if kind == "pad" and obj.slot:
+        square = kind == "pad" and obj.hole_shape == "square"
+        if kind == "pad" and (obj.slot or square):
             slot, angle = obj.slot, (obj.rotation + obj.slot_rotation) % 180
-        if kind == "pad" and obj.hole_shape == "square":
-            notes.add(ASSUMED, "方孔在内电层上按圆孔、槽孔处理（没有样本核对过）", at=here)
         body = Point(obj.x, obj.y).buffer(obj.hole / 2)  # 压着分区边界的孔也算在里面，孔心不必在界内
         place = (kind, obj.index, obj.x, obj.y, obj.hole, slot, angle)
-        if obj.net is not None and any(net == obj.net and zone.intersects(body) for net, zone in regions):
+        same = obj.net is not None and any(net == obj.net and zone.intersects(body) for net, zone in regions)
+        if same and not joins(obj, layer):
+            if recorded[kind]:
+                notes.add(CHANGED, "网络和内电层相同、文件里记着没有连的孔，照着让开。在客户端里重建内电层以后会连上", at=here)
+            else:  # 焊盘和过孔里只有一类有记录，另一类也许是没有记，见过的板子里没有这样的
+                notes.add(ASSUMED, "网络和内电层相同，文件里却没有记着连上的孔，按没有连处理（没有样本核对过）", at=here)
+        if same and joins(obj, layer):
+            if square:
+                notes.add(ASSUMED, "接着内电层的方孔，散热连接按圆孔、槽孔画（没有样本核对过）", at=here)
             rule = first_match(connect, item, notes)
             if rule is None:
                 notes.add(ASSUMED, "没有适用的内电层连接规则的孔，按直接连接处理", at=here)
@@ -182,7 +189,7 @@ def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[Pl
         rule = first_match(clearance, item, notes)
         if rule is None:
             notes.add(ASSUMED, "没有适用的内电层间距规则的孔，按 20 mil 处理", at=here)
-        out.append(PlaneHole(*place, "clear", clearance=rule_length(rule, "CLEARANCE") if rule else 20 * UNITS_PER_MIL))
+        out.append(PlaneHole(*place, "clear", clearance=rule_length(rule, "CLEARANCE") if rule else 20 * UNITS_PER_MIL, square=square))
     return out
 
 
@@ -203,9 +210,13 @@ def _stadium(c: PlaneHole, diameter: float):
 
 def _shape(c: PlaneHole):
     """挖掉的部分。散热连接是几段弧形的空隙。"""
-    from shapely.geometry import LineString
+    from shapely import affinity
+    from shapely.geometry import LineString, box
     from shapely.ops import unary_union
 
+    if c.square:
+        half, long = c.outer / 2, (c.outer + c.slot) / 2
+        return affinity.rotate(box(c.x - long, c.y - half, c.x + long, c.y + half), c.angle, origin=(c.x, c.y))
     outer = _stadium(c, c.outer)
     if c.relief is None:
         return outer
@@ -221,6 +232,8 @@ def _shape(c: PlaneHole):
 
 def _exact(c: PlaneHole) -> Ring:
     """单独一个避让图案的精确轮廓（圆弧），逆时针。"""
+    if c.square:
+        return _ring(list(_shape(c).exterior.coords), clockwise=False)
     x, y, r = c.x / UNITS_PER_MIL, c.y / UNITS_PER_MIL, c.outer / 2 / UNITS_PER_MIL
     if not c.slot:
         return Ring(((x - r, y, 180.0), (x + r, y, 180.0)))

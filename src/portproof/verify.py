@@ -535,6 +535,8 @@ def _summary(key: str, title: str, results: list[LayerResult], against: str) -> 
         extra.append(f"客户端把直角开窗的四角做成圆角，有 {corners} 处，不算差异")
     if texts >= 0.005:
         extra.append(f"文字的字体不同，笔画差 {texts:.2f} mm²，不算差异")
+    if drilled := sum(r.drilled for r in results):
+        extra.append(f"有 {drilled} 处整个在孔里，会被钻掉，不算差异")
     if (clipped := sum(r.clipped for r in results)) >= 0.005:
         extra.append(f"压在焊盘、过孔和开窗上的丝印，客户端导出时会剪掉，共 {clipped:.2f} mm²")
     tail = "；" + "；".join(extra) if extra else ""
@@ -579,6 +581,8 @@ def choose_reference(board: Board, fab: Path | FabSet | None, source: Source | N
     made = f"（由 {sources.software} 输出）" if sources.software else ""
     trifles = sum(len(layer.trifles) for layer in report.artwork.layers.values())
     also = f"；另有 {trifles} 处每处不到 0.001 mm² 的差别，小到不影响制造，不算" if trifles else ""
+    letters = sum(len(layer.letters) for layer in report.artwork.layers.values())
+    also += f"；有 {letters} 处只是字的笔画差一点，不到字高的 3%，不算" if letters else ""
     if report.verdict == "close":
         return "fab", f"原厂制造文件{made}与 PcbDoc 是同一块板子，以它为准；有几处与从 PcbDoc 读出来的不同，那几处以 PcbDoc 的读取结果为准，要人确认{also}", report, sources
     return "fab", f"原厂制造文件{made}与 PcbDoc 是同一版本，以它为准{also}", report, sources
@@ -684,7 +688,8 @@ def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: P
         result = compare_layer(info, reference[info.altium], client[info.altium], source.texts(info.altium), clip, slack if info.altium in theirs else 0.0,
                                source.square_corners(info.altium) if info.kind in ("solder", "paste") else None)
         if copper:
-            result.differences = [d for d in result.differences if not source.drilled(info.altium, d.shape)]
+            kept = [d for d in result.differences if not source.drilled(info.altium, d.shape)]
+            result.differences, result.drilled = kept, len(result.differences) - len(kept)
         explain(result, source, info.altium in theirs, motions)
         cert.layers.append(result)
     if borrowed:

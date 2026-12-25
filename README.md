@@ -4,7 +4,7 @@
 
 #嘉立创EDA AI生态热身赛 · 工具生态赛道 · MIT 协议
 
-> **当前进度（2026-12-25）：对 AI 助手说一句话，或者运行一条命令，就能完成迁移。** 它把 Altium 的 PcbDoc 转成嘉立创EDA 工程，在客户端里打开、导出、逐层核对，最后出一份等价证书。铺铜可以接着重灌，设计规则、网络类和差分对也带过去。C1–C3 与原厂制造文件逐层一致，证书结论都是“通过”。拿没见过的公开板子盲测过：留作验收的 10 块每块只测一次，通过 3 块；查出的问题都已改正，见[盲测](docs/blind-test.md)。改正以后又用另外 143 块板子测过：[最后验收的 20 块](docs/blind-test-2.md#验收的-20-块结果)每块只跑一次，**通过 14 块**；同样的 20 块，客户端自带的导入有 2 块全部一致。验收之前[加测的 83 块](docs/blind-test-3.md)里，能和原厂文件核对的有 61 块，第一轮通过 59 块，客户端自带的导入 11 块。9 家国产厂商的模型在 Qwen Code 里各做五道题，60 次做到 59 次，都如实转述了结论，见[试用记录](docs/model-trials.md)。铺铜可以在客户端里重新灌，网络类、差分对和嘉立创EDA 能表示的设计规则都带过去。目前只迁移 PCB，不含原理图。各项进度见[目标验收表](#目标验收表)。
+> **当前进度（2026-12-25）：对 AI 助手说一句话，或者把板子拖到程序上，就能完成迁移。** 它把 Altium 的 PcbDoc 转成嘉立创EDA 工程，在客户端里打开、导出、逐层核对，最后出一份等价证书。铺铜可以接着重灌，设计规则、网络类和差分对也带过去。C1–C3 与原厂制造文件逐层一致，证书结论都是“通过”。拿没见过的公开板子盲测过：留作验收的 10 块每块只测一次，通过 3 块；查出的问题都已改正，见[盲测](docs/blind-test.md)。改正以后又用另外 143 块板子测过：[最后验收的 20 块](docs/blind-test-2.md#验收的-20-块结果)每块只跑一次，**通过 14 块**；同样的 20 块，客户端自带的导入有 2 块全部一致。验收之前[加测的 83 块](docs/blind-test-3.md)里，能和原厂文件核对的有 61 块，第一轮通过 59 块，客户端自带的导入 11 块。9 家国产厂商的模型在 Qwen Code 里各做五道题，60 次做到 59 次，都如实转述了结论，见[试用记录](docs/model-trials.md)。铺铜可以在客户端里重新灌，网络类、差分对和嘉立创EDA 能表示的设计规则都带过去。目前只迁移 PCB，不含原理图。各项进度见[目标验收表](#目标验收表)。
 
 ## 对 AI 助手说一句话
 
@@ -17,7 +17,18 @@ uv tool install git+https://github.com/Fearmyname/portproof
 portproof mcp --config
 ```
 
-第二条命令会打印可以直接粘贴的 MCP 配置。Claude Code 里也可以只用一行 `/plugin install portproof --marketplace Fearmyname/portproof`。各家助手的配置位置、Skill 的装法、会不会把板子传出去，见[在 AI 助手里用](docs/ai-assistants.md)。
+第二条命令会打印可以直接粘贴的 MCP 配置。Windows 上不想装 uv 的，用下面的免安装包，运行 `portproof.cmd mcp --config`。Claude Code 里也可以只用一行 `/plugin install portproof --marketplace Fearmyname/portproof`。各家助手的配置位置、Skill 的装法、会不会把板子传出去，见[在 AI 助手里用](docs/ai-assistants.md)。
+
+## Windows 上下载就能用
+
+不用装 Python，也不用记命令。要先装好嘉立创EDA 专业版 4.1.70 及以上，不需要 Altium。
+
+1. 下载 [portproof-0.1.0-windows.zip](https://github.com/Fearmyname/portproof/releases/download/v0.1.0/portproof-0.1.0-windows.zip)（约 28 MB），全部解压出来，放在哪里都行；
+2. 把 .PcbDoc 文件，或者放着它的文件夹，拖到 `portproof.cmd` 上。手上没有板子，就拖包里的“示例”文件夹试一试。
+
+一般 20 秒到 1 分钟做完，自动打开工程和证书。第一次运行时，Windows 可能会问是否信任这个文件。
+
+包里是 Python 官方的免安装版、numpy、shapely 和本仓库的源码，没有另外编译，由 GitHub Actions [组装](tools/bundle.py)，再在 Windows 上照用户的做法[试跑](tools/try_bundle.py)一遍才放出来。试跑时客户端是冒充的，真的客户端目前只在 macOS 上测过。用过以后，顺不顺利都欢迎[告诉我们](https://github.com/Fearmyname/portproof/issues/new/choose)。
 
 ## 一条命令完成迁移
 

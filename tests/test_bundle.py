@@ -2,11 +2,17 @@
 
 import hashlib
 import io
+import re
 import sys
 import zipfile
 from pathlib import Path
 
 import pytest
+from fake_client import CASES
+
+from portproof.cases import default_data_dir, load_cases
+from portproof.locate import find_fab, locate
+from portproof.pcbdoc import read_pcbdoc
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -81,4 +87,19 @@ def test_the_pinned_files_belong_together():
     major, minor, _ = address.rsplit("/", 1)[1].split("-")[1].split(".")
     assert all(f"cp{major}{minor}-win_amd64" in wheel for wheel, _ in bundle.WHEELS)
     assert all(len(digest) == 64 for _, digest in (bundle.RUNTIME, *bundle.WHEELS))
-    assert bundle.version() == __import__("portproof").__version__
+
+
+@pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
+def test_the_sample_is_complete_and_carries_nobodys_user_name(tmp_path):
+    """示例板子的原始文件里记着作者电脑上的路径。抹掉用户名以后，读出来的板子一点不变。"""
+    case = load_cases()["C1"]
+    files = bundle.sample(case, default_data_dir() / "C1", b"MIT")
+    for name, data in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(data)
+        assert not re.search(rb":\\Users\\(?!x+\\)", data), name
+    assert {"示例/Debugger.PcbDoc", "示例/LICENSE.txt", "示例/说明.txt", "示例/gerber/2020-08-03.GTL", "示例/gerber/2020-08-03.TXT"} <= files.keys() and len(files) < 20
+    board, original = locate(tmp_path / "示例"), case.pcbdoc_path(default_data_dir())
+    assert board.stat().st_size == original.stat().st_size and read_pcbdoc(board).summary() | {"file": ""} == read_pcbdoc(original).summary() | {"file": ""}
+    found, _ = find_fab(board, read_pcbdoc(board))
+    assert found.report.verdict == "pass" and found.path == board.parent / "gerber"

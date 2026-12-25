@@ -24,6 +24,14 @@ def test_it_is_started_hidden_and_stopped_again(tmp_path):
     assert not program.state["running"] and program.state["sessions"] == []
 
 
+def test_a_background_process_does_not_keep_us_waiting(tmp_path):
+    """客户端启动时留下的后台进程，可能把我们给它的标准输出也继承了去，一直占着。不能等它结束。"""
+    program, started = Program(tmp_path, lingers=True), time.monotonic()
+    with eda.Client(program.path):
+        pass
+    assert time.monotonic() - started < 15 and not program.state["running"]
+
+
 def test_a_running_client_is_left_as_it_was(tmp_path):
     users = {"sessionId": "1", "status": "alive", "path": "/用户的/工程.eprj3", "headless": False}
     program = Program(tmp_path, running=True, sessions=[users])

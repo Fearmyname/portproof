@@ -111,6 +111,11 @@ def _lock(file, release: bool = False) -> bool:
         return False
 
 
+def _written(file) -> str:
+    file.seek(0)
+    return file.read().decode("utf-8", "replace")
+
+
 class _Note:
     """portproof 启动的客户端：第一个窗口的编号，和它的进程号。窗口编号每次都不同，凭它认得出是不是同一次启动的。"""
 
@@ -154,18 +159,22 @@ class Client:
         self._keep = False
 
     def _execute(self, args: tuple[str, ...], timeout: float) -> tuple[str, str]:
-        # stdin 不能让它继承：作为 MCP 服务运行时，标准输入上走的是协议数据
-        try:
-            process = subprocess.Popen([str(self.executable), *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                       text=True, encoding="utf-8", errors="replace", env=_environment())
-        except OSError as exc:
-            raise ClientError(f"{self.executable} 运行不了：{exc.strerror or exc}") from exc
-        deadline = time.monotonic() + timeout
-        with process:
+        """运行客户端的一条命令，返回它的标准输出和标准错误。
+
+        输出写进临时文件，不用管道：客户端第一次启动时会留下一个后台进程，它要是把管道也继承了去，读的一方就永远等不到结束。
+        stdin 不能让它继承：作为 MCP 服务运行时，标准输入上走的是协议数据。
+        """
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            try:
+                process = subprocess.Popen([str(self.executable), *args], stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=_environment())
+            except OSError as exc:
+                raise ClientError(f"{self.executable} 运行不了：{exc.strerror or exc}") from exc
+            deadline = time.monotonic() + timeout
             try:
                 while True:
                     try:
-                        return process.communicate(timeout=0.2)
+                        process.wait(0.2)
+                        break
                     except subprocess.TimeoutExpired:
                         if self.stop.is_set() and args[0] not in _LET_FINISH:
                             raise Cancelled() from None
@@ -173,7 +182,9 @@ class Client:
                             raise Silent(f"客户端没有在 {timeout:.0f} 秒内完成：{' '.join(args[:2])}") from None
             except BaseException:
                 process.kill()
+                process.wait()
                 raise
+            return _written(out), _written(err)
 
     def call(self, *args: str, timeout: float = 150) -> dict:
         if self.stop.is_set() and args[0] not in _CLEANUP:

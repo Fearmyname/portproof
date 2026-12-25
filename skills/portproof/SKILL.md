@@ -21,7 +21,7 @@ metadata:
 uv tool install git+https://github.com/Fearmyname/portproof
 ```
 
-没有 uv 时用 `python -m pip install git+https://github.com/Fearmyname/portproof`，需要 Python 3.11 及以上。
+没有 uv 时用 `python -m pip install git+https://github.com/Fearmyname/portproof`，需要 Python 3.11 及以上。Windows 上两样都没有的，请用户到 https://github.com/Fearmyname/portproof/releases 下载免安装包，解压以后把下面的 `portproof` 换成 `portproof.cmd` 的完整路径。
 
 嘉立创EDA 专业版要用户自己安装，不要替用户下载。
 

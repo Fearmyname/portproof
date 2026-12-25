@@ -31,7 +31,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: 缓存测试工程
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: cases
           key: cases-${{ runner.os }}-${{ hashFiles('tests/cases.toml') }}
@@ -78,7 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: 缓存测试工程
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: cases
           key: cases-${{ runner.os }}-${{ hashFiles('tests/cases.toml') }}
@@ -93,7 +93,7 @@ jobs:
         run: python3 tools/kicad_crosscheck.py C1 C2 C3 C4 --json out/kicad-crosscheck.json
       - name: 保存对照结果
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kicad-crosscheck
           path: out/kicad-crosscheck.json

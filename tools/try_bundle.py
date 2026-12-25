@@ -98,10 +98,10 @@ def main() -> None:
         assert (trial.home / "使用说明.txt").read_text(encoding="utf-8-sig").startswith("迁证 PortProof ")
 
         dragged = trial.board("拖放 的")
-        shown = trial.run("把板子拖到启动文件上", trial.launched(dragged), 0, typed="\n")
-        assert "结论：通过（PASS）" in shown and certificate(dragged)["verdict"] == "PASS" and certificate(dragged)["reference"]["kind"] == "fab", shown
-        opened = [s for s in trial.program.state["sessions"] if not s["headless"]]
-        assert len(opened) == 1 and Path(opened[0]["path"]).is_relative_to(dragged.parent), opened
+        for title, target, board in (("把包里的示例文件夹拖到启动文件上", trial.home / "示例", trial.home / "示例/Debugger.PcbDoc"), ("把板子拖到启动文件上", dragged, dragged)):
+            shown = trial.run(title, trial.launched(target), 0, typed="\n")
+            assert "结论：通过（PASS）" in shown and certificate(board)["verdict"] == "PASS" and certificate(board)["reference"]["kind"] == "fab", shown
+            assert [s for s in trial.program.state["sessions"] if not s["headless"] and Path(s["path"]).is_relative_to(board.parent)], trial.program.state
 
         typed = trial.board("双击 以后拖进窗口的", fab=False)
         shown = trial.run("双击启动，再把文件夹拖进窗口", trial.launched(), 0, typed=f'"{typed.parent}"\n\n')

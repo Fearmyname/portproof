@@ -1,0 +1,42 @@
+name: 试用反馈
+description: 转得对不对，哪里卡住了，都可以说
+title: "[试用] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢试用。这里是公开的，**不要上传公司或客户的板子**。证书里有位号、网络名和坐标，贴出来之前先看一眼。
+  - type: dropdown
+    id: verdict
+    attributes:
+      label: 结论
+      options: [通过, 有差异, 需要人工确认, 没有验完, 没有跑起来]
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: 怎么用的
+      options: [把板子拖到 portproof.cmd 上, 双击 portproof.cmd, 命令行, AI 助手]
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: 电脑和客户端
+      placeholder: Windows 11，嘉立创EDA 专业版 4.1.128，半离线模式
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: 板子
+      description: 几层，大概多少个器件，有没有原厂 Gerber。开源的板子可以贴链接
+      placeholder: 4 层，约 200 个器件，有 Gerber
+  - type: textarea
+    id: story
+    attributes:
+      label: 发生了什么
+      description: 窗口里最后显示的内容，或者证书上“结论”那一段，直接贴过来就行。用了多久、哪里看不懂，也可以写
+    validations:
+      required: true

@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "PortProof contributors" }]
 keywords = ["altium", "pcbdoc", "eda", "lceda", "easyeda", "pcb"]
 classifiers = [
-  "Development Status :: 2 - Pre-Alpha",
+  "Development Status :: 3 - Alpha",
   "Environment :: Console",
   "Intended Audience :: Manufacturing",
   "Natural Language :: Chinese (Simplified)",

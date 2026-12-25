@@ -11,12 +11,17 @@ import argparse
 import hashlib
 import io
 import re
+import sys
 import time
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from portproof import __version__  # noqa: E402
+from portproof.cases import Case, fetch_case, load_cases  # noqa: E402
+
 RUNTIME = "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip", "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 WHEELS = (
     ("https://files.pythonhosted.org/packages/74/e2/494516771374b43060c1b778b371cba53d576abd3aee1275eecd73896e3b/numpy-2.5.5-cp314-cp314-win_amd64.whl",
@@ -24,6 +29,8 @@ WHEELS = (
     ("https://files.pythonhosted.org/packages/0a/c1/b3acc1c764dff7e47485dd47fc7ff5fdc230257f02006fec049bf2b9449c/shapely-2.2.0-cp314-cp314-win_amd64.whl",
      "48dd1d961391f314ab7fa8812c86ca2a727bee2bdca1478730eacaea007da18e"),
 )
+SAMPLE_LICENSE = "https://raw.githubusercontent.com/{repo}/{commit}/LICENSE", "8260000da813ba23df85eaaf51054ed34eb88b5e0514c87e4f05aad6d65d1eee"
+_MANUFACTURING = re.compile(r"\.(PcbDoc|G[TB][LSPO]|GKO|GM1|TXT|DRR)$", re.IGNORECASE)  # 示例只放板子、Gerber 和钻孔。别的报告里写着作者电脑上的路径，用不上
 LIBRARIES = "Lib/site-packages"
 _UNUSED = re.compile(r"(^|/)(tests?|include|_examples)/|\.(pyi|pxd|h|lib|c)$")  # 开发时才用得上的
 
@@ -49,6 +56,7 @@ GUIDE = """迁证 PortProof {version}
 2. 把压缩包全部解压出来，放在哪里都行。
 3. 把 .PcbDoc 文件，或者放着它的文件夹，拖到 portproof.cmd 上。也可以双击 portproof.cmd，再照提示把板子拖进窗口。
    第一次运行时，Windows 可能会问是否信任这个文件。
+4. 手上没有板子，把“示例”文件夹拖上去试一试，应该得出“通过”。
 
 一般 20 秒到 1 分钟做完，然后自动打开工程和证书。结果写在板子旁边的“<文件名>-portproof”文件夹里，不改动原来的文件。
 板子旁边有原厂的 Gerber 和钻孔文件时，会自动拿来核对。
@@ -67,12 +75,16 @@ GUIDE = """迁证 PortProof {version}
 """
 
 
+SAMPLE = """这块板子来自开源项目 {repo}，作者是 Queen's Formula，MIT 许可证，见旁边的 LICENSE.txt：
+https://github.com/{repo}/tree/{commit}/Debugger
+
+把整个“示例”文件夹拖到上一层的 portproof.cmd 上，就能试一遍。gerber 文件夹里是原厂的 Gerber 和钻孔文件，会自动拿来核对。
+板子是原来的文件，只抹掉了里面记着的、作者电脑上的用户名。
+"""
+
+
 class BundleError(RuntimeError):
     pass
-
-
-def version() -> str:
-    return re.search(r'^__version__ = "([^"]+)"', (ROOT / "src/portproof/__init__.py").read_text(encoding="utf-8"), re.MULTILINE)[1]
 
 
 def download(url: str, digest: str, store: Path) -> bytes:
@@ -94,8 +106,16 @@ def _entries(archive: bytes) -> dict[str, bytes]:
         return {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()}
 
 
+def sample(case: Case, folder: Path, license: bytes) -> dict[str, bytes]:
+    """示例板子和它的原厂制造文件，用的是测试工程 C1。"""
+    files = {f.to: (folder / f.to).read_bytes() for f in case.files if _MANUFACTURING.search(f.to) and "report" not in f.to.lower()}
+    files = {name: re.sub(rb"(?<=:\\Users\\)[^\\|\0]+", lambda m: b"x" * len(m[0]), data) for name, data in files.items()}  # 长度不变，记录的结构才不会乱
+    notes = SAMPLE.format(repo=case.repo, commit=case.commit).replace("\n", "\r\n").encode("utf-8-sig")
+    return {f"示例/{name}": data for name, data in (files | {"LICENSE.txt": license, "说明.txt": notes}).items()}
+
+
 def layout(runtime: bytes, wheels: list[bytes], source: Path) -> dict[str, bytes]:
-    """免安装包里的全部文件：相对路径 → 内容。"""
+    """程序和运行它要用的全部文件：相对路径 → 内容。"""
     files = {f"runtime/{name}": data for name, data in _entries(runtime).items()}
     paths = [name for name in files if name.endswith("._pth")]  # 官方免安装版靠这个文件决定到哪里找模块，不看环境变量，也不会用到电脑上别的 Python
     if len(paths) != 1 or not {"runtime/python.exe", "runtime/LICENSE.txt"} <= files.keys():
@@ -114,7 +134,7 @@ def layout(runtime: bytes, wheels: list[bytes], source: Path) -> dict[str, bytes
         if path.is_file() and "__pycache__" not in path.parts:
             files[f"runtime/{LIBRARIES}/portproof/{path.relative_to(source).as_posix()}"] = path.read_bytes()
     files["portproof.cmd"] = LAUNCHER.replace("\n", "\r\n").encode("utf-8")
-    files["使用说明.txt"] = GUIDE.format(version=version()).replace("\n", "\r\n").encode("utf-8-sig")
+    files["使用说明.txt"] = GUIDE.format(version=__version__).replace("\n", "\r\n").encode("utf-8-sig")
     files["LICENSE.txt"] = (ROOT / "LICENSE").read_bytes()
     return files
 
@@ -134,7 +154,11 @@ def main() -> None:
     parser.add_argument("--downloads", type=Path, default=ROOT / "build/downloads", help="下载的文件放在哪里，下次不用再下载")
     args = parser.parse_args()
     files = layout(download(*RUNTIME, args.downloads), [download(*wheel, args.downloads) for wheel in WHEELS], ROOT / "src/portproof")
-    target = args.out / f"portproof-{version()}-windows.zip"
+    case = load_cases(ROOT / "tests/cases.toml")["C1"]
+    fetch_case(case, ROOT / "cases")
+    address, digest = SAMPLE_LICENSE
+    files |= sample(case, ROOT / "cases" / case.id, download(address.format(repo=case.repo, commit=case.commit), digest, args.downloads))
+    target = args.out / f"portproof-{__version__}-windows.zip"
     write(files, target)
     data = target.read_bytes()
     print(f"{target}  {len(files)} 个文件，{len(data) / 1e6:.1f} MB\nSHA-256  {hashlib.sha256(data).hexdigest()}")

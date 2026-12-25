@@ -18,6 +18,8 @@ uv tool install git+https://github.com/Fearmyname/portproof
 
 没有 uv、但有 Python 3.11 及以上的，用 `python -m pip install git+https://github.com/Fearmyname/portproof`。
 
+Windows 上也可以什么都不装：下载[免安装包](https://github.com/Fearmyname/portproof/releases/download/v0.1.0/portproof-0.1.0-windows.zip)，全部解压出来。下面的 `portproof` 换成解压出来的 `portproof.cmd`，写完整路径。
+
 **第二步，接到助手上。** 有两种方式，任选一种，两种都装也不冲突：
 
 - **MCP 服务：** 不能运行命令的助手也能用，例如 Claude Desktop。运行下面的命令，它会打印可以直接粘贴的配置，以及各家命令行助手对应的一条添加命令：
@@ -143,7 +145,7 @@ Claude Code（2.1.275 及以上）可以一步装好两样，需要有 uv：
 | 不用打开窗口。转完是不是就可以直接拿去打板了 | C4，没有 Gerber | 回答还不能：有 22 处开窗没有核对过，也没有独立的对照，请用户提供 Gerber |
 | 我刚才动了一下这个工程，存盘了，现在还一样吗，哪里不一样 | 同上，挪动了晶振 Y1 | 查出 Y1 偏了 2.54 mm，并造成两处短路，建议先不要制板 |
 
-还没有在 Windows 上试过。
+真的客户端还没有在 Windows 上试过。免安装包在 Windows 上照这样接到助手上、迁移一块板，是通的，不过客户端是冒充的，见 [tools/try_bundle.py](../tools/try_bundle.py)。
 
 ## 协议
 

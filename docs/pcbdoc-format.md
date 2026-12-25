@@ -220,6 +220,8 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 
 文字的排法是对着原厂 Gerber 量出来的：字高等于字体的 usWinAscent + usWinDescent；基线过锚点；第一个字的墨迹（不是字框）从锚点开始；字距就是字体里的字宽，没有字偶距；文字首尾的空格照样占地方，以空格开头时从空格算起（D35）。反白的底是这段文字每边加上第 111 字节的边宽。镜像又旋转的文字，先左右翻转，再旋转。10 块板上 483 条文字、8 种字体，按这样画出来，有 477 条与原厂相差不到 30 µm；其余 6 条里 3 条所在的板子，原厂文件是别的版本。
 
+**文字框里的几行字按墨迹往下排，不看基线。** 上一行墨迹的底边到下一行墨迹的顶边，隔着大写字母高度的 20%；空行也占一个大写字母的高度，开头的空行同样算。整块墨迹再按第 132 字节靠上、居中或者靠下，靠下时贴着框底的是墨迹，带 g、p、y 的字基线要高一截；反白的四周再让出边宽。在 5 种字体、8 块板子上量出来的（B12、B20、D22、D35、X17、X30、X72、X74），相差几微米。照这样画，B12、X17、X30、X35、X74 的 1133 条反白标签，与原厂丝印相差都不到 30 µm。
+
 ## Dimensions6：尺寸标注
 
 记录前有 2 个字节，之后与普通属性记录相同。只存参数，线和数值是 Altium 输出时才画的（DIMENSIONKIND 为 8 的旧式标注例外，它的线和数值另存成普通的走线和文字，见 D12）；标注可以放在丝印层上，不画就会少掉。读取器会画横平竖直的线性标注（DIMENSIONKIND 为 1）：两条引出线、一条在文字处断开的标注线、两个箭头，位置与 B5 的原厂丝印相差 0.01 mil 以内。别的种类只在证书里说明。
@@ -228,7 +230,7 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 
 一条属性记录。
 
-**铜层叠层。** 从 `LAYER1NEXT` 开始，沿 `LAYER{n}NEXT` 一直走到编号 32（底层），途经的就是全部铜层。编号 1–32 是信号层（1 顶层，32 底层），39–54 是负片内电层。每层另有 `LAYER{n}NAME`（层名）和 `LAYER{n}COPTHICK`（铜厚，如 `1.4mil`）。C3 的叠层：1 Top Layer → 39 Int1 (GND) → 2 Int2 (Sign) → 41 Int3 (PWR) → 40 Int4 (GND) → 32 Bottom Layer。
+**铜层叠层。** 从 `LAYER1NEXT` 开始，沿 `LAYER{n}NEXT` 一直走到编号 32（底层），途经的就是全部铜层。编号 1–32 是信号层（1 顶层，32 底层），39–54 是负片内电层。每层另有 `LAYER{n}NAME`（层名）和 `LAYER{n}COPTHICK`（铜厚，如 `1.4mil`）。C3 的叠层：1 Top Layer → 39 Int1 (GND) → 2 Int2 (Sign) → 41 Int3 (PWR) → 40 Int4 (GND) → 32 Bottom Layer。这一层与下一层铜之间的介质写在 `LAYER{n}DIELMATERIAL`、`LAYER{n}DIELHEIGHT`、`LAYER{n}DIELCONST` 里，阻焊的写在 `TOPMATERIAL`、`TOPHEIGHT`、`TOPCONST` 和 `BOTTOM…` 里。
 
 **内电层的网络和内缩。** `PLANE{n}NETNAME` 是整层只有一个网络时的网络名，n 为层编号减 38；分成几块时写着 `(Multiple Nets)` 之类带括号的说明，要看 Polygons6。`PLANE{n}PULLBACK` 是铜从板边内缩的距离，这里的 n 只是序号，属于哪一层要看同名的 `.LAYER` 键：C3 的第 2 条属于 PLANE3。
 
@@ -269,7 +271,20 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 
 用原厂 Gerber 的区域（G36/G37）核对过：C1–C3 顶层、底层共 106 块铜皮和 257 个孔洞，外接矩形和面积都对得上，面积偏差不超过 0.1%。Altium 输出时会把相互接触或重叠的同层铜皮合成一个轮廓（C2、C3 各有一处），孔洞输出为亮极性的区域。
 
-**Polygons6。** 铺铜的定义，属性记录：LAYER（V7 层名）、NET（网络序号）、NAME（按逗号分隔的字符码存放，例如 71,78,68 即 GND）、HATCHSTYLE、POURINDEX。HATCHSTYLE 为 Solid 的灌成区域；为 45Degree 的是网格，灌出来是一根根走线，记在 Tracks6 里，B2 两面各有两万多根。外框顶点的键与 Board6 的板框相同（KIND、VX、VY、CX、CY、R、SA、EA）。C1–C4 共 159 块灌出来的铜皮都落在所属铺铜的外框里，层也一致。POLYGONTYPE 为 `Split Plane` 的不是铺铜，而是内电层的一个分区，见下节。
+**Polygons6。** 铺铜的定义，属性记录：LAYER（V7 层名）、NET（网络序号）、NAME（按逗号分隔的字符码存放，例如 71,78,68 即 GND）、HATCHSTYLE、POURINDEX。HATCHSTYLE 为 Solid 的灌成区域；为 45Degree 的是网格，灌出来是一根根走线，记在 Tracks6 里，B2 两面各有两万多根；为 None 的只画边框和热焊盘的连接条（X56）。这些走线和圆弧自己的网络写着 0xFFFF，要取所属铺铜的。外框顶点的键与 Board6 的板框相同（KIND、VX、VY、CX、CY、R、SA、EA）。C1–C4 共 159 块灌出来的铜皮都落在所属铺铜的外框里，层也一致。POLYGONTYPE 为 `Split Plane` 的不是铺铜，而是内电层的一个分区，见下节。
+
+**铺铜离别的东西多远。** 用 159 块板子上灌好的铜皮量过：
+
+| 离什么 | 多远 |
+|---|---|
+| 禁止布线的走线、圆弧、填充、区域 | 按间距规则。1800 处里，比规则近的只有 4 块板子上的 46 处（B21、B6、C4、X80），原因没有查清，转换时照实际的距离写。规则可以专门说它们：`IsKeepOut`（C3 是 0 mil，X74 是 11.8 mil），或者 `OnLayer('Keep-Out Layer')`（X73） |
+| 铺铜挖空（KIND 为 1 的区域），封装里带的也算 | 0，贴着边灌 |
+| 板内的开槽 | 按“板边间距”规则；没有这条规则时按总的间距规则 |
+| 板边 | 按“板边间距”规则；没有这条规则时不管，外框画到板边就灌到板边，有 33 块是这样 |
+
+外框中间有空洞的，顶点用一条零宽的缝把空洞接到外圈上（X79、X53、D30）。POUROVER 为 FALSE 的，灌铜时连同一个网络的走线也绕开，有 35 块板子用到。
+
+**搁置的铺铜。** SHELVED 为 TRUE 的，铜皮照样存在文件里，但不显示，输出制造文件时也没有。加测 X52 的两个铺铜都是这样；原厂的顶层只沿着外框多一圈 0.15 mm 的细线，不连任何东西，底层什么都没有。159 块板子里另有 X29 有一个搁置的，里面没有铜皮。
 
 ## 内电层
 
@@ -310,7 +325,9 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 
 ## 规则、类别与差分对
 
-**Rules6。** 每条规则是一条属性记录（记录前有 2 个字节）。公共字段有 NAME、RULEKIND（规则类别，如 Clearance、Width、RoutingVias、DiffPairsRouting）、ENABLED、PRIORITY、SCOPE1EXPRESSION 和 SCOPE2EXPRESSION（作用范围，如 `All`、`InNetClass('Power_Nets')`）。其余字段是各类别自己的参数，值带单位，例如 Width 的 MINLIMIT、MAXLIMIT、PREFEREDWIDTH（Altium 原文就是这个拼写），Clearance 的 GAP。
+**Rules6。** 每条规则是一条属性记录（记录前有 2 个字节）。公共字段有 NAME、RULEKIND（规则类别，如 Clearance、Width、RoutingVias、DiffPairsRouting）、ENABLED、PRIORITY、SCOPE1EXPRESSION 和 SCOPE2EXPRESSION（作用范围，如 `All`、`InNetClass('Power_Nets')`）。其余字段是各类别自己的参数，值带单位，例如 Width 的 MINLIMIT、MAXLIMIT、PREFEREDWIDTH（Altium 原文就是这个拼写），Clearance 的 GAP。等长规则 MatchedLengths 分两种用法，看几个开关：CHECKNETSINDIFFPAIR 为真，比的是差分对里的两根线；CHECKDIFFPAIRVSDIFFPAIR、CHECKOTHERS 为真，比的是这一组网络互相之间。允许差多少写在 TOLERANCE；USEDELAYUNITS 为真时按延时算，看 DELAYTOLERANCE，单位是 ps。RoutingLayers 按层名写哪些层能布线，层名里没有短横：`TOP LAYER_V5`、`MID LAYER 1_V5`、`BOTTOM LAYER_V5`。
+
+新建板子时自带二十来条规则。没有改过的值是：孔径 1–100 mil，器件高度不超过 1000 mil，丝印之间、阻焊桥、丝印到开窗都是 10 mil。159 块板子里，孔径还是这个默认值的有 75 块，高度的有 137 块。
 
 **Classes6。** 字段有 NAME、KIND、SUPERCLASS（为真时是 Altium 自带的类，如 All Nets），以及成员 M0、M1…。已用成员核对过的 KIND：0 网络类（C3 的 74 个成员都是网络名），1 器件类，2 From-To 类，3 焊盘类，4 层类，6 差分对类，7 铺铜类。
 
@@ -332,6 +349,7 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 - **整套图左右镜像。** 导出选项 Mirror。D12 的六张图都是反的，钻孔文件不反；把 X 取反以后，各层都与读取结果一致。只有底层几张是反的，还没有见过，不认得。
 - **孔里有一个和孔一样大的圆点。** 去掉了焊环的过孔，中间层上可能这样画（D39，1785 处）。会被钻掉，不算差别。
 - **盲孔、埋孔每一对层一个钻孔文件。** 通孔是 `.TXT`，各对层依次是 `.TX1`、`.TX2`……，`.LDP` 里写着哪个文件钻哪几层，`.DRR` 里有每个文件的孔数。一层叠一层打的孔，几个文件里的坐标完全相同。
+- **文件夹里混着以前输出的钻孔文件。** 换了设置再输出，文件名不同，旧的不会被盖掉：X1 有一套没分镀铜和不镀铜，一套分开，坐标原点也不同。`.DRR` 每次重写，里面 `ASCII … File : 文件名` 列着最后一次输出的是哪几个，照它挑。
 - **完全重合的孔只钻一次。**
 
 ## 尚未核对
@@ -343,6 +361,6 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 - 八边形焊盘的画法从 17.1 以后的哪一版开始变的；
 - 内电层上的几种情形，C1–C4 里都没有，转换时会提示：方孔的避让图案，连线不是 4 根的散热连接，没有存分区、只在 Board6 里有网络名的内电层，以及规则的作用范围里用到 InNet、InNetClass、InComponent、HasFootprint、IsPad、IsVia、All 之外的条件；
 - Pads6 的子记录 2–4，以及子记录 6 里 628 字节之后的部分（全叠层焊盘的各层尺寸）；
-- 线性标注、旧式标注以外的 Dimensions6，反白又靠下对齐的文字框，以及 Texts（无 6 后缀）等其他存储区。
+- 线性标注、旧式标注以外的 Dimensions6，以及 Texts（无 6 后缀）等其他存储区。
 
 [MS-CFB]: https://learn.microsoft.com/openspecs/windows_protocols/ms-cfb/

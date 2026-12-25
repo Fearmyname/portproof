@@ -18,6 +18,7 @@ from shapely.strtree import STRtree
 
 from .ir import MULTI_LAYER, Board, mm
 from .precheck import Sources, drill_layers
+from .shapes import polygons_in
 
 _CONTACT = 0.005  # mm：孔壁往里收这么多再判断碰没碰到铜，避免只在边上相切也算
 _DUST = 1e-5  # mm²：比它小的不算铜
@@ -115,7 +116,8 @@ def connect(board: Board, layers: dict[int, object], holes: list[Hole], places: 
     count = 0
     for layer, copper in layers.items():
         # 零尺寸的焊盘会导出成一个点，那不是铜
-        parts = np.array([p for p in shapely.get_parts(copper) if p.geom_type == "Polygon" and p.area > _DUST], dtype=object)
+        parts = polygons_in(copper)
+        parts = parts[shapely.area(parts) > _DUST]
         shapely.prepare(parts)
         where[layer] = (parts, count)
         count += len(parts)
@@ -192,6 +194,18 @@ def _nets(board: Board, c: Connectivity) -> tuple[list[list[str]], list[str]]:
         if net is not None:
             where[net].add(block if block is not None else ("none", k))
     return sorted(shorted), sorted(n for n, blocks in where.items() if len(blocks) > 1)
+
+
+def split_off(before: Connectivity, after: Connectivity) -> list[tuple[int, int]]:
+    """before 里连着、after 里断开的。每断出一块举一对焊盘：(剩下最大的那块里的一个, 断出来的那块里的一个)。"""
+    out = []
+    for pads in before.members.values():
+        parts: dict = defaultdict(list)
+        for k in pads:
+            parts[("none", k) if after.group.get(k) is None else after.group[k]].append(k)
+        main, *rest = sorted(parts.values(), key=len, reverse=True)
+        out += [(main[0], part[0]) for part in rest]
+    return out
 
 
 def compare_connectivity(board: Board, reference: Connectivity, client: Connectivity) -> ConnectivityReport:

@@ -14,6 +14,7 @@ from .artwork import outline_shape, overlap
 from .notes import ASSUMED, CHANGED, EFFECTS, LOST, PENDING
 from .precheck import PrecheckError
 from .project import project_digest
+from .shapes import polygons_in
 from .verify import VERDICTS, Certificate
 
 STATUS = {"pass": "通过", "fail": "没通过", "skip": "没有做"}
@@ -211,7 +212,7 @@ def sources_text(d: dict) -> str:
 
 def _dotted(shape) -> bool:
     """小孔多到画不清楚，例如网格状的铺铜。"""
-    return shapely.get_num_interior_rings(shapely.get_parts(shape)).sum() > MAX_HOLES
+    return shapely.get_num_interior_rings(polygons_in(shape)).sum() > MAX_HOLES
 
 
 class _Canvas:
@@ -229,13 +230,13 @@ class _Canvas:
     def path(self, shape, css: str) -> str:
         if shape.is_empty:
             return ""
-        parts = shapely.get_parts(shape)
-        if _dotted(shape):
-            parts = shapely.get_parts(self._without_dots(parts))
+        parts = polygons_in(shape)
+        if _dotted(parts):
+            parts = polygons_in(self._without_dots(parts))
         if self.detail:  # 一块一块地简化：整个拿去，块多时会算不完
-            parts = shapely.get_parts(shapely.simplify(parts, self.detail, preserve_topology=False))
+            parts = polygons_in(shapely.simplify(parts, self.detail, preserve_topology=False))
         out = []
-        for polygon in (p for p in parts if p.geom_type == "Polygon" and not p.is_empty):
+        for polygon in parts:
             for ring in (polygon.exterior, *polygon.interiors):
                 points = [self.xy(x, y) for x, y in ring.coords]
                 steps = [(bx - ax, by - ay) for (ax, ay), (bx, by) in zip(points, points[1:-1]) if (ax, ay) != (bx, by)]
@@ -252,8 +253,8 @@ class _Canvas:
         area = lambda rings: shapely.area(shapely.polygons(rings))
         sizes = np.sort(area(np.array([r for p in parts for r in getattr(p, "interiors", ())], dtype=object)))
         least = max((max(self.width, self.height) / self.scale / 2000) ** 2, sizes[-MAX_HOLES] * 1.001)
-        solid = lambda polygons: [shapely.Polygon(p.exterior, [r for r in p.interiors if area(r) > least]) for p in polygons if p.geom_type == "Polygon" and not p.is_empty]
-        return shapely.multipolygons(solid(shapely.get_parts(shapely.union_all(solid(parts)))))
+        solid = lambda polygons: [shapely.Polygon(p.exterior, [r for r in p.interiors if area(r) > least]) for p in polygons]
+        return shapely.multipolygons(solid(polygons_in(shapely.union_all(solid(parts)))))
 
     def svg(self, body: str, label: str) -> str:
         return f'<svg viewBox="0 0 {self.width} {self.height}" role="img" aria-label="{escape(label)}">{body}</svg>'

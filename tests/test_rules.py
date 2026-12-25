@@ -4,11 +4,11 @@ import json
 from dataclasses import replace
 
 import pytest
-from test_writer import MIL, converted, mils, one_part, pad, records
+from test_writer import MIL, arc, converted, mils, one_part, pad, records, track
 
-from portproof.ir import DiffPair, Layer, Net, ObjectClass, Polygon, Rule, Vertex, Via
+from portproof.ir import Dielectric, DiffPair, Fill, Layer, Net, ObjectClass, Polygon, Region, Rule, Vertex, Via
 from portproof.notes import CHANGED, PENDING, Notes
-from portproof.rules import COPPER, HOLE, OUTLINE, SLOT, SMD, TH, TRACK, VIA, Scopes, judge, translate
+from portproof.rules import COPPER, HOLE, OUTLINE, SLOT, SMD, TH, TRACK, VIA, PourGaps, Scopes, judge, translate
 from portproof.writer import convert
 
 NETS = ["GND", "VCC", "HV", "D_P", "D_N", "A", "B"]
@@ -30,9 +30,11 @@ def board(*rules, classes=None, pairs=(), planes=False, polygons=()):
                    classes=[ObjectClass(n, "net", tuple(m), False) for n, m in (classes or {}).items()])
 
 
-def translated(*rules, **options):
-    notes = Notes()
-    return translate(board(*rules, **options), COPPERS, notes), notes
+def translated(*rules, stacked=False, **options):
+    """stacked：板子有层压结构。"""
+    notes, made = Notes(), board(*rules, **options)
+    made = replace(made, layers=[replace(l, below=Dielectric("FR-4", 40000, 4.5)) for l in made.layers]) if stacked else made
+    return translate(made, COPPERS, notes), notes
 
 
 def table(out, name):
@@ -71,6 +73,7 @@ def test_rules_for_kinds_of_objects_change_cells_of_the_table():
     out, notes = translated(clearance("Pour", 1, 12, "InPolygon"), clearance("Via in pad", 2, 0, "IsVia and not IsComponentVia", "IsPad"), clearance("Clearance", 3, 6), clearance("Never", 4, 99, "IsTrack"))
     got = table(out, "Clearance")
     assert got[COPPER][TRACK] == got[COPPER][COPPER] == 12 and got[VIA][SMD] == got[VIA][TH] == 0 and got[VIA][VIA] == got[TRACK][TRACK] == 6
+    assert got[OUTLINE][TRACK] == got[OUTLINE][COPPER] == 0 and got[SLOT][TRACK] == 6  # 没有“板边间距”规则：33 块板子的铺铜一直铺到板边，板内的开槽照样让开
     assert not out.selectors and [t for t in notes if "Via in pad" in t and "只迁移了一部分" in t] and not [t for t in notes if "Never" in t]  # 排在全体规则后面的，在 Altium 里也轮不到
 
 
@@ -99,6 +102,17 @@ def test_a_class_kept_away_from_everything_else():
     assert not [k for k in out.selectors if isinstance(k[0], tuple)]  # 只有一个网络，没有“自己人”
 
 
+def test_neighbours_in_a_divider_may_stay_close():
+    """加测 X7：分压的一串网络，每个都离别人远，只有挨着的两级除外，写成 NOT ((Net = 'A') OR (Net = 'B'))。"""
+    out, notes = translated(clearance("HV_1", 1, 106, "InNet('HV')", "NOT ((Net = 'A') OR (Net = 'B'))"), clearance("Clearance", 2, 8))
+    assert {k: v["SAFE"] for k, v in out.selectors.items()} == {("NET", "HV"): "HV_1", (("NET", "HV"), ("NET", "A")): "Clearance", (("NET", "HV"), ("NET", "B")): "Clearance"}
+    assert not list(notes)
+    scopes = Scopes(board())
+    assert scopes("Net <> 'GND'") is True and scopes("Net <> 'GND'", "GND") is False and scopes("Net = 'gnd'", "GND") is True
+    assert scopes("Component = 'C1'") is False and scopes("Component <> 'C1'") is True and scopes.exact("Component <> 'C1'") is None
+    assert [scopes(f"InNet('GND') and IsVia {text}", "GND", VIA) for text in ("= true", "= False", "<> False", "")] == [True, False, True, True] and scopes("IsVia = True", None, TH) is False
+
+
 def test_a_net_allowed_closer_needs_a_rule_for_every_pair():
     out, _ = translated(clearance("Close", 1, 4, "InNet('GND')"), clearance("Clearance", 2, 8), classes={"Pair": ["D_P", "D_N"]})
     pairs = {frozenset(k) for k in out.selectors if isinstance(k[0], tuple)}
@@ -109,8 +123,21 @@ def test_a_net_allowed_closer_needs_a_rule_for_every_pair():
 def test_rules_for_single_parts_are_named_not_dropped():
     out, notes = translated(clearance("BGA", 1, 3, "InComponent('U1')"), clearance("HV", 2, 50, "InNet('HV')", "not InComponent('C53')"), clearance("Clearance", 3, 6), rule("FanoutControl", "Fanout", 1))
     assert {n for k, n, _, _ in out.rules if k == "SAFE"} == {"HV", "Clearance"} and out.selectors == {("NET", "HV"): {"SAFE": "HV"}}
-    assert all(notes.effect(t) == PENDING for t in notes) and len(notes) == 3
+    assert sorted(notes.effect(t) for t in notes) == [CHANGED, PENDING, PENDING]
     assert next(t for t in notes if "BGA" in t).startswith("间距规则 BGA 没有迁移") and "只迁移了一部分" in next(t for t in notes if "规则 HV" in t)
+
+
+def test_only_rules_the_designer_set_ask_for_attention():
+    """Altium 新建板子时自带二十来条嘉立创EDA 没有的规则，全列出来，要紧的几条反而看不到。"""
+    idle = [rule("FanoutControl", "Fanout_BGA", 1, "IsBGA"), rule("RoutingTopology", "RoutingTopology", 1, TOPOLOGY="Shortest"), rule("HoleSize", "HoleSize", 1, MINLIMIT="1mil", MAXLIMIT="100mil"),
+            rule("Height", "Height", 1, MINHEIGHT="0mil", MAXHEIGHT="71497.9375mil"), rule("SilkToSilkClearance", "SilkToSilkClearance", 1, SILKTOSILKCLEARANCE="0mil"), rule("RoomDefinition", "Sheet1", 1, "InComponentClass('Sheet1')"),
+            rule("SilkToSolderMaskClearance", "SilkToSolderMaskClearance", 1, "IsPad", MINSILKSCREENTOMASKGAP="10mil"), rule("RoutingLayers", "RoutingLayers", 1, **{"TOP LAYER_V5": "TRUE", "MID LAYER 9_V5": "FALSE"})]
+    _, notes = translated(clearance("Clearance", 1, 6), *idle)
+    assert [notes.effect(t) for t in notes] == [CHANGED] and list(notes.values()) == [len(idle)]
+    chosen = [rule("HoleSize", "HoleSize", 1, MINLIMIT="12mil", MAXLIMIT="100mil"), rule("MinimumAnnularRing", "Ring", 1, MINIMUMRING="4mil"), rule("MinimumAnnularRing", "Ring_1", 2, "IsVia", MINIMUMRING="3mil"),
+              rule("Height", "Height", 1, MAXHEIGHT="200mil"), rule("RoutingLayers", "No inner", 1, **{"TOP LAYER_V5": "TRUE", "MID LAYER 1_V5": "FALSE"}), rule("SomethingNew", "New", 1)]
+    _, notes = translated(clearance("Clearance", 1, 6), *idle, *chosen)
+    assert {t: n for t, n in notes.items() if notes.effect(t) == PENDING} == {"这几种设计规则没有迁移：孔径范围、最小焊环、器件高度、允许布线的层、SomethingNew": 6}
 
 
 def test_pads_join_the_pour_as_in_altium():
@@ -216,6 +243,92 @@ def test_differential_pairs_keep_their_own_rules():
     own = next(c for k, n, _, c in out.rules if n == "90 ohm")
     assert [(g["spacMin"], g["spacDef"]) for g in own["spacing"]["content"]] == [(5, 8), (5, 7), (5, 7)] and own["stroWidth"]["content"][0] == {"layerId": 1, "stroMin": 4, "stroDef": 5, "stroMax": 6}
     assert not [t for t in notes if "差分对" in t]
+
+
+PAIR = {"MINLIMIT": "5mil", "MOSTFREQGAP": "6mil", **{f"{layer}_{size}WIDTH": "7mil" for layer in ("TOPLAYER", "MIDLAYER1", "BOTTOMLAYER") for size in ("MIN", "PREF", "MAX")}}
+
+
+def test_lengths_follow_the_nets_they_were_set_for():
+    """线长只限制规则说到的网络。客户端自带的导入把第一条当成全部网络的默认规则，C3 上所有网络都跟着受限。"""
+    rules = rule("Length", "USB length", 1, "InDifferentialPair('USB')", MINLIMIT="0mil", MAXLIMIT="4000mil"), rule("Length", "By delay", 2, "InNet('A')", MINLIMIT="0mil", MAXLIMIT="1mil", USEDELAYUNITS="TRUE", MINDELAY="0", MAXDELAY="50.5")
+    written = lambda out: {n: (d, c["unit"], c["netLenMin"], c["netLenMax"]) for k, n, d, c in out.rules if k == "NET_LENGTH"}
+    out, notes = translated(*rules, pairs=[("USB", "D_P", "D_N")], stacked=True)
+    assert written(out) == {"线长不限": (True, "mil", 0, 0), "USB length": (False, "mil", 0, 4000), "By delay": (False, "ps", 0, 505)} and not list(notes)  # 客户端以 0.1 ps 为单位存
+    assert {k for k, v in out.selectors.items() if "NET_LENGTH" in v} == {("NET", "D_P"), ("NET", "D_N"), ("NET", "A")}
+    out, notes = translated(*rules, pairs=[("USB", "D_P", "D_N")])
+    assert set(written(out)) == {"线长不限", "USB length"} and [t for t in notes if notes.effect(t) == PENDING][0].startswith("线长规则 By delay 没有迁移：是按延时定的")  # 没有层压结构，客户端算不出延时
+    out, _ = translated(rule("Length", "Nothing here", 1, "InNet('CLK')", MINLIMIT="0mil", MAXLIMIT="40mil"))
+    assert not [k for k, *_ in out.rules if k == "NET_LENGTH"]  # 板子上没有这个网络
+
+
+def test_matched_lengths_inside_pairs_and_between_nets():
+    """差分对里两根线的误差写进差分对规则，客户端的 DRC 会查；一组网络之间的写成等长组。"""
+    inside, between = {"CHECKNETSINDIFFPAIR": "TRUE", "CHECKDIFFPAIRVSDIFFPAIR": "FALSE", "CHECKOTHERS": "FALSE"}, {"CHECKNETSINDIFFPAIR": "FALSE", "CHECKDIFFPAIRVSDIFFPAIR": "TRUE", "CHECKOTHERS": "TRUE"}
+    out, notes = translated(rule("DiffPairsRouting", "90 ohm", 1, **PAIR), rule("MatchedLengths", "In pair", 1, "InAnyDifferentialPair", TOLERANCE="5mil", **inside), rule("MatchedLengths", "Bus", 2, "InNetClass('Bus')", TOLERANCE="1000mil", USEDELAYUNITS="TRUE", DELAYTOLERANCE="2.5", **between),
+                            rule("MatchedLengths", "Again", 3, "InNetClass('Bus')", TOLERANCE="50mil", **between), rule("MatchedLengths", "Signals", 4, "InxSignalClass('PCIe')", TOLERANCE="4mil", **inside), rule("MatchedLengths", "Gone", 5, "InNetClass('Old')", TOLERANCE="4mil", **between),
+                            pairs=[("USB", "D_P", "D_N")], classes={"Bus": ["A", "B", "HV"]}, stacked=True)
+    pairs = {n: (d, c["toleranceUnit"], c["differPairLenTolerMax"]) for k, n, d, c in out.rules if k == "DIFFER_ENTAIL"}
+    assert pairs == {"90 ohm": (True, "mil", 1000), "90 ohm、In pair": (False, "mil", 5)} and out.selectors["DIFF_PAIR", "USB"] == {"DIFFER_ENTAIL": "90 ohm、In pair"}
+    assert [(n, d, c) for k, n, d, c in out.rules if k == "NET_LENGTH_TOLERANCE"][1:] == [("Bus", False, {"unit": "ps", "netLengthTolerance": 25})]  # 客户端以 0.1 ps 为单位存
+    assert out.selectors["EQ_LEN_GRP", "Bus"] == {"NET_LENGTH_TOLERANCE": "Bus"} and {n for n, v in out.nets.items() if v.get("equalLengthGroupName") == "Bus"} == {"A", "B", "HV"}
+    left = [t for t in notes if notes.effect(t) == PENDING]
+    assert len(left) == 1 and left[0].endswith("：Again、Signals")  # 没有这个网络类的那条，在 Altium 里也不起作用，不用提醒
+
+
+@pytest.mark.parametrize("scopes, flags, said", [
+    (("InNetClass('Bus')", "InNetClass('Pair')"), "between", ("只迁移了一部分", "R2")),
+    (("InNetClass('Bus') OR InxSignalClass('PCIe')",), "between", ("只迁移了一部分", "R1")),
+    (("InNetClass('Bus') OR InxSignalClass('PCIe')",), "inside", ("只迁移了一部分", "R1")),
+    (("All",), "both", ("只迁移了一部分", "R1")),
+    (("NOT InNetClass('Missing')",), "between", ("没有迁移", "R1")),
+    (("InNetClass('Bus')",), "both", None),
+], ids=["网络在别的组里", "还管 xSignal", "差分对里还管 xSignal", "整块板子之间", "没有这个类的反面", "全迁移了"])
+def test_what_a_matched_length_rule_loses_is_said(scopes, flags, said):
+    flags = {"CHECKNETSINDIFFPAIR": str(flags != "between"), "CHECKDIFFPAIRVSDIFFPAIR": str(flags != "inside"), "CHECKOTHERS": str(flags != "inside")}
+    rules = [rule("MatchedLengths", f"R{k}", k, scope, TOLERANCE="5mil", **flags) for k, scope in enumerate(scopes, 1)]
+    _, notes = translated(rule("DiffPairsRouting", "90 ohm", 1, **PAIR), *rules, pairs=[("USB", "D_P", "D_N")], classes={"Bus": ["D_P", "D_N", "A", "HV"], "Pair": ["A", "B", "VCC"]})
+    told = [(t.split("，")[0].removeprefix("这几条等长规则"), t.split("：")[-1]) for t in notes if "等长规则" in t]
+    assert told == ([said] if said else [])
+
+
+def test_nets_without_a_delay_are_free_of_the_default_rule_too():
+    """按延时定、管全部网络的线长规则成了默认规则，算不出延时的网络要另外写成不限，不然 DRC 照样一条条地报。"""
+    made = board(rule("Length", "By delay", 1, USEDELAYUNITS="TRUE", MINDELAY="0", MAXDELAY="50"), rule("Length", "Later", 2, MINLIMIT="0mil", MAXLIMIT="1mil"))
+    made = replace(made, layers=[replace(l, below=Dielectric("PP", 40000, e)) for l, e in zip(made.layers, (4.0, 4.5, 4.5))], tracks=[track(0, 5, 2, (0, 0), (100, 0), 8), track(1, 6, 1, (0, 9), (100, 9), 8)])
+    notes = Notes()
+    out = translate(made, COPPERS, notes)
+    assert [(n, d) for k, n, d, _ in out.rules if k == "NET_LENGTH"] == [("By delay", True), ("线长不限", False)] and {k: v for k, v in out.selectors.items() if "NET_LENGTH" in v} == {("NET", "A"): {"NET_LENGTH": "线长不限"}}
+    assert [n for t, n in notes.items() if "客户端算不出延时" in t] == [1]
+
+
+def test_delays_are_left_out_where_the_client_cannot_compute_them():
+    """加测 X81：走过的内层上下两面介质不同时，客户端的 DRC 对每一对都报“算不出延时”。"""
+    rules = [rule("DiffPairsRouting", "90 ohm", 1, **PAIR), rule("MatchedLengths", "In pair", 1, "InAnyDifferentialPair", CHECKNETSINDIFFPAIR="TRUE", USEDELAYUNITS="TRUE", DELAYTOLERANCE="1"),
+             rule("Length", "By delay", 1, "InNet('A') Or InNet('B')", USEDELAYUNITS="TRUE", MINDELAY="0", MAXDELAY="50")]
+    made = board(*rules, pairs=[("USB", "D_P", "D_N")])
+    made = replace(made, layers=[replace(l, below=Dielectric("PP", 40000, e)) for l, e in zip(made.layers, (4.0, 4.5, 4.5))], tracks=[track(k, net, layer, (0, k), (100, k), 8) for k, (net, layer) in enumerate(((3, 1), (4, 2), (5, 2), (6, 32)))])
+    notes = Notes()
+    out = translate(made, COPPERS, notes)
+    assert [c["toleranceUnit"] for k, _, _, c in out.rules if k == "DIFFER_ENTAIL"] == ["mil"] and out.selectors["DIFF_PAIR", "USB"] == {}  # D_N 走过中间层
+    assert {k for k, v in out.selectors.items() if "NET_LENGTH" in v} == {("NET", "B")} and [n for t, n in notes.items() if "客户端算不出延时" in t] == [3]
+    even = translate(replace(made, layers=[replace(l, below=Dielectric("PP", 40000, 4.5)) for l in made.layers]), COPPERS, Notes())
+    assert even.selectors["DIFF_PAIR", "USB"] == {"DIFFER_ENTAIL": "90 ohm、In pair"} and ("NET", "A") in even.selectors
+
+
+def test_the_gap_between_pours_and_keepouts_follows_the_rules():
+    """按规则算出来的，与 159 块板子上灌好的铜皮对得上：C3 有一条“对禁止区 0 mil”，X73 写成 OnLayer('Keep-Out Layer')，B27 的区域和填充不一样。"""
+    square = lambda a, b: tuple(Vertex(*mils(x, y)) for x, y in ((a, a), (b, a), (b, b), (a, b)))
+    general = clearance("Clearance", 9, 10, objects="ClearanceObj_Fill-ClearanceObj_Poly:157480;ClearanceObj_Arc-ClearanceObj_Poly:70000")
+
+    def gaps(*rules, polygons=(Polygon(0, "GND", 1, 0, "Solid", 0, square(100, 900)),), regions=(), layer=56):
+        made = replace(board(*rules, general, polygons=polygons), regions=list(regions))
+        find = PourGaps(made)
+        return [find("tracks", track(0, None, layer, (100, 100), (900, 100), 8)), find("arcs", arc(0, None, layer, (500, 500), 50, (0, 360), 8)), find("regions", Region(0, layer, None, None, None, True, 0, square(400, 450))), find("fills", Fill(0, layer, None, None, *mils(400, 400), *mils(450, 450), 0.0))]
+
+    assert gaps() == [10, 7, 10, 15.748] == gaps(layer=1) and gaps(layer=32) == [0] * 4  # 底层没有铺铜
+    assert gaps(clearance("Keepout", 1, 0, "All", "IsKeepOut")) == [0] * 4 and gaps(clearance("Layer", 1, 6, "All", "OnLayer('Keep-Out Layer')")) == [6] * 4
+    assert gaps(clearance("HV", 1, 99, "InNet('HV')")) == [10, 7, 10, 15.748] and gaps(clearance("GND", 1, 20, "InPolygon And InNet('GND')")) == [20] * 4
+    assert gaps(regions=[Region(0, 1, None, 0, None, False, 0, square(107, 900))])[0] == 3  # 灌好的铜比规则近，按实际的，免得铜落进禁止区
 
 
 def test_rules_reach_the_project_file():

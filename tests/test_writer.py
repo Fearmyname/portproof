@@ -7,7 +7,7 @@ import pytest
 from portproof import eprj3, readback, writer
 from portproof.artwork import Source, pad_copper
 from portproof.masks import Masks
-from portproof.ir import Arc, Board, Component, CopperOpening, Fill, Layer, MaskSetting, Net, Pad, Polygon, Region, Rule, Text, Track, Vertex, Via
+from portproof.ir import Arc, Board, Component, CopperOpening, Dielectric, Fill, Layer, MaskSetting, Net, Pad, Polygon, Region, Rule, Text, Track, Vertex, Via
 
 MIL = 10_000
 MS = 1_700_000_000_000
@@ -27,9 +27,9 @@ def track(index, net, layer, start, end, width=8.0, comp=None, **kw):
                  x2=round(end[0] * MIL), y2=round(end[1] * MIL), width=round(width * MIL), **kw)
 
 
-def arc(index, net, layer, center, radius, angles, width=6.0, comp=None):
+def arc(index, net, layer, center, radius, angles, width=6.0, comp=None, **kw):
     return Arc(index=index, net=net, layer=layer, component=comp, polygon=None, cx=round(center[0] * MIL), cy=round(center[1] * MIL),
-               radius=round(radius * MIL), start_angle=angles[0], end_angle=angles[1], width=round(width * MIL))
+               radius=round(radius * MIL), start_angle=angles[0], end_angle=angles[1], width=round(width * MIL), **kw)
 
 
 def text(index, value, x, y, *, comp=None, layer=33, designator=False):
@@ -926,6 +926,56 @@ def test_a_pour_keeps_its_outline_and_its_copper():
     assert conv.notes["没有灌出铜皮的铺铜没有写出"] == 1 and conv.notes["网格状的铺铜，以及画在阻焊、丝印等层上的铺铜，照灌好的样子写，不能重新灌"] == 2
 
 
+def test_the_layer_stack_keeps_copper_and_dielectrics():
+    """层压结构：铜厚，介质的材料、厚度、介电常数，从上往下排。阻抗、走线延时要靠它算。"""
+    core, prepreg, mask = Dielectric("Core", 169291, 4.6), Dielectric("2116", 47047, 4.45), Dielectric("SM-001", 10000, 4.0)
+    layers = [Layer(1, "Top", False, 13780, below=prepreg), Layer(39, "GND", True, 6890, below=core), Layer(2, "Sig", False, 6890, below=prepreg), Layer(32, "Bottom", False, 13780)]
+    stack = lambda board: [(json.loads(r.id)[1], r.body["material"], r.body["thickness"], r.body["permittivity"]) for r in sorted(records(converted(board)[2], "PCB", "LAYER_PHYS"), key=lambda r: r.body["zIndex"])]
+    board = one_part([pad(0, "1", 0, 0, 500, 500, size=(40, 40))], layers=layers, solder_mask=(mask, mask))
+    assert stack(board) == [(3, "", 0, 0), (7, "", 0, 0), (5, "SM-001", 1, 4), (1, "", 1.378, 0), (361, "2116", 4.7047, 4.45), (15, "", 0.689, 0), (362, "Core", 16.9291, 4.6), (16, "", 0.689, 0), (363, "2116", 4.7047, 4.45), (2, "", 1.378, 0),
+                            (6, "SM-001", 1, 4), (8, "", 0, 0), (4, "", 0, 0)]
+    assert {json.loads(r.id)[1] for r in records(converted(board)[2], "PCB", "LAYER") if r.body["layerType"] == "SUBSTRATE"} == {361, 362, 363}
+    untouched = [Layer(1, "Top", False, 14000, below=Dielectric("FR-4", 126000, 4.8)), Layer(32, "Bottom", False, 14000)]
+    assert stack(replace(board, layers=untouched)) == [] and not any("层压结构" in n for n in converted(replace(board, layers=untouched))[1].notes)  # 新建两层板时的默认值，设计者没有设过
+    assert stack(replace(board, layers=[replace(layers[0], below=None), *layers[1:]])) == [] and any("层压结构没有写出" in n for n in converted(replace(board, layers=[replace(layers[0], below=None), *layers[1:]]))[1].notes)
+
+
+def test_a_pour_added_later_is_poured_first():
+    """加测 X18：继电器触点上的小铺铜次序排在大片的地后面，是后来加的，只单独灌过。照原来的次序全部重灌，它会被地盖掉，触点就断开了。"""
+    hole = tuple((v.x, v.y) for v in _square(500, 500, 120))
+    copper = [Region(0, 1, None, 0, None, False, 0, _square(500, 500, 400), (hole,)), Region(1, 1, None, 1, None, False, 0, _square(500, 500, 100)), Region(2, 1, None, 2, None, False, 0, _square(1500, 500, 100))]
+
+    def written(small):
+        polygons = [Polygon(0, "地", 1, 0, "Solid", 16, _square(500, 500, 400)), Polygon(1, "触点", 1, 1, "Solid", small, _square(500, 500, 100)), Polygon(2, "另一处", 1, 2, "Solid", 30, _square(1500, 500, 100))]
+        _, conv, docs = converted(one_part([pad(0, "1", 0, 0, 1700, 300, size=(40, 40))], polygons=polygons, regions=copper))
+        return {r.body["name"]: r.body["order"] for r in records(docs, "PCB", "POUR")}, sum(n for text, n in conv.notes.items() if "按实际的先后写" in text)
+
+    assert written(22) == ({"触点": 0, "地": 1, "另一处": 2}, 1)
+    assert written(3) == ({"触点": 3, "地": 16, "另一处": 30}, 0)  # 本来就对的，次序照抄
+
+
+@pytest.mark.parametrize("mirror", [1, -1], ids=["原样", "左右翻转"])
+@pytest.mark.parametrize("pours, order", [
+    ([("地", 0, 400, "上"), ("A", -60, 100, "中"), ("B", 60, 100, "下")], ["A", "B", "地"]),
+    ([("地", 0, 200, "下"), ("P1", 420, 100, "上"), ("L", 260, 100, "中")], ["P1", "L", "地"]),
+], ids=["两个都压在地上", "一个只压着另一个"])
+def test_pours_already_in_order_stay_so(mirror, pours, order):
+    """只把排错了的提前，不能顺手把本来对的一对弄反：重灌以后，先灌的那个就会丢掉两个重叠的地方。"""
+    from shapely.geometry import box
+    from shapely.ops import unary_union
+
+    shapes = [box(500 + mirror * x - half, 500 - half, 500 + mirror * x + half, 500 + half) for _, x, half, _ in pours]
+    first = sorted(range(len(pours)), key=lambda k: order.index(pours[k][0]))
+    polygons, copper = [], []
+    for k, (name, x, half, _) in enumerate(pours):
+        left = shapes[k].difference(unary_union([shapes[j] for j in first[:first.index(k)]]).buffer(5, join_style="mitre"))
+        ring = lambda points: tuple(mils(*p) for p in list(points)[:-1])
+        polygons.append(Polygon(k, name, 1, k, "Solid", k, tuple(Vertex(*p) for p in ring(shapes[k].exterior.coords))))
+        copper += [Region(len(copper) + j, 1, None, k, None, False, 0, tuple(Vertex(*p) for p in ring(part.exterior.coords)), tuple(ring(h.coords) for h in part.interiors)) for j, part in enumerate(getattr(left, "geoms", [left]))]
+    docs = converted(one_part([pad(0, "1", 0, 0, 1700, 300, size=(40, 40))], polygons=polygons, regions=copper))[2]
+    assert [r.body["name"] for r in sorted(records(docs, "PCB", "POUR"), key=lambda r: r.body["order"])] == order
+
+
 @pytest.mark.parametrize("forbids, types", [(31, ["TRACK", "VIA", "FILL", "COPPER"]), (4, ["FILL", "COPPER"]), (3, ["TRACK", "VIA"]), (24, None)], ids=["全都禁", "只禁铺铜", "只禁走线和过孔", "只禁焊盘"])
 def test_a_keepout_forbids_what_it_did(forbids, types):
     """C3 的 120 块禁止区都是只禁铺铜，走线照样从上面过。写成全都禁，用户就没法改线，客户端也会报一堆违规。"""
@@ -948,6 +998,70 @@ def test_a_dot_under_other_copper_is_not_written():
     centres = sorted((round((p[0] + p[4]) / 2), round(p[1]), r.body["netName"]) for r in records(docs, "PCB", "FILL") for p in [r.body["path"][0]])
     assert centres == [(200, 100, "GND"), (200, 100, "VCC"), (200, 101, "GND"), (350, 300, "GND"), (712, 700, "GND")]  # 2、4、3、6、8 号
     assert dict(conv.notes)["零长度走线没有写出：同一网络的走线或过孔把它整个盖住了，铜皮不变"] == 3
+
+
+def enclosed(body):
+    """禁止区、铺铜外框围成的图形，mil。圆弧照客户端的办法，由两端和扫过角倒推圆心。"""
+    from shapely.geometry import Polygon as Shape
+
+    path, mode, k = body["path"][0], "L", 2
+    points = [(path[0], path[1])]
+    while k < len(path):
+        if isinstance(path[k], str):
+            mode, k = path[k], k + 1
+        elif mode == "ARC":
+            sweep, x, y = path[k:k + 3]
+            (x0, y0), half, k = points[-1], math.radians(sweep) / 2, k + 3
+            assert math.hypot(x - x0, y - y0) > 1e-3, "起点终点重合的圆弧，客户端算不出圆心"
+            cx, cy = (x0 + x) / 2 - (y - y0) / 2 / math.tan(half), (y0 + y) / 2 + (x - x0) / 2 / math.tan(half)
+            points += [(cx + (x0 - cx) * math.cos(a) - (y0 - cy) * math.sin(a), cy + (x0 - cx) * math.sin(a) + (y0 - cy) * math.cos(a)) for a in (2 * half * j / 90 for j in range(1, 91))]
+        else:
+            points.append((path[k], path[k + 1]))
+            k += 2
+    return Shape(points)
+
+
+def test_a_round_keepout_line_stays_a_ring():
+    """加测 X3：安装孔外面一整圈的禁止布线圆弧，写成了起点终点重合的圆弧，客户端当它是空的，重灌时把铜灌到孔边上。"""
+    from shapely import union_all
+    from shapely.geometry import Point
+
+    rings = [arc(0, None, 56, (300, 300), 150, (0, 360), 10), arc(1, None, 56, (900, 300), 5, (0, 360), 40), arc(2, None, 56, (900, 900), 150, (0, 270), 10)]
+    shapes = [enclosed(r.body) for r in records(converted(one_part([pad(0, "1", 0, 0, 600, 500)], arcs=rings))[2], "PCB", "REGION")]
+    assert len(shapes) == 4 and all(s.is_valid for s in shapes)  # 整圈的拆成两半；线粗得盖住圆心的是一个实心圆
+    ring, disc = union_all([s for s in shapes if s.bounds[2] < 600]), next(s for s in shapes if s.bounds[0] > 800 and s.bounds[3] < 600)
+    assert ring.area == pytest.approx(math.pi * (155**2 - 145**2), rel=0.02) and len(ring.interiors) == 1 and not ring.contains(Point(300, 300))
+    assert disc.area == pytest.approx(math.pi * 25**2, rel=0.02) and disc.contains(Point(900, 300))
+
+
+def test_a_cutout_inside_a_part_goes_with_the_part():
+    """盲测 D38：天线封装里带着一块“铺铜挖空”，画在多层上。灌好的铜皮每一层都避开了它，不写的话重灌就填上了。"""
+    corners = tuple(Vertex(*mils(x, y)) for x, y in ((580, 520), (620, 520), (620, 560), (580, 560)))
+    _, conv, docs = converted(one_part([pad(0, "1", 0, 0, 600, 500)], regions=[Region(0, 74, None, None, 0, False, 1, corners)]))
+    found = [r.body for r in records(docs, "FOOTPRINT", "REGION")]
+    assert [(r["layerId"], r["prohibitType"]) for r in found] == [(12, ["COPPER"])] and enclosed(found[0]).area == pytest.approx(1600, rel=0.01)
+    assert not any("KIND=1" in n for n in conv.notes)
+
+
+def test_a_pour_with_an_island_cut_out_keeps_the_hole():
+    """加测 X79：铺铜外框用一条零宽的缝把中间的空洞接到外圈上，客户端重灌时把空洞灌满。缝撑开 0.02 mil 就认得。"""
+    from shapely.geometry import Point
+
+    outline = [(100, 100), (900, 100), (900, 500), (700, 500), (700, 300), (300, 300), (300, 700), (700, 700), (700, 500), (900, 500), (900, 900), (100, 900)]
+    polygons = [Polygon(0, "环", 1, 0, "Solid", 0, tuple(Vertex(*mils(*p)) for p in outline))]
+    copper = [Region(0, 1, None, 0, None, False, 0, _square(500, 500, 390), (tuple((v.x, v.y) for v in _square(500, 500, 210)),))]
+    docs = converted(one_part([pad(0, "1", 0, 0, 1700, 300, size=(40, 40))], polygons=polygons, regions=copper))[2]
+    frame = enclosed(records(docs, "PCB", "POUR")[0].body)
+    assert frame.is_valid and not frame.contains(Point(500, 500)) and frame.area == pytest.approx(800**2 - 400**2, abs=10) and frame.contains(Point(110, 890))
+
+
+def test_pours_keep_their_distance_from_keepouts():
+    """Altium 的铺铜离禁止布线的线按间距规则让开，客户端则贴着禁止区灌。所以禁止铺铜的范围要大一圈，走线、过孔照原来的。"""
+    rules = [Rule("Clearance", "Clearance", True, 1, "All", "All", params={"GAP": "10mil", "GENERICCLEARANCE": "10mil"})]
+    polygons, line = [Polygon(0, "GND", 1, 0, "Solid", 0, _square(500, 500, 400))], track(0, None, 56, (100, 100), (900, 100), 8)
+    regions = lambda **kw: [(r.body["prohibitType"], [round(v, 1) for v in enclosed(r.body).bounds]) for r in records(converted(one_part([pad(0, "1", 0, 0, 1700, 300, size=(40, 40))], **{"polygons": polygons, "tracks": [line], "rules": rules} | kw))[2], "PCB", "REGION")]
+    assert regions() == [(["TRACK", "VIA", "FILL"], [96, 96, 904, 104]), (["COPPER"], [86, 86, 914, 114])]
+    assert regions(polygons=[]) == regions(rules=[]) == [(["TRACK", "VIA", "FILL", "COPPER"], [96, 96, 904, 104])]
 
 
 def test_keepouts_are_a_hair_smaller():

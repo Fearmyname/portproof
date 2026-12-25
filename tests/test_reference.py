@@ -17,10 +17,11 @@ from test_writer import MIL, make_board, mils, pad, track
 from portproof import artwork
 from portproof.artwork import Source, beyond, gerber_files, subtract
 from portproof.connectivity import connect
-from portproof.ir import Arc, Component, Layer, MaskSetting, Net, Vertex, Via, from_mm, mm
+from portproof.ir import Arc, Component, Layer, MaskSetting, Net, Region, Vertex, Via, from_mm, mm
 from portproof.precheck import load_sources, precheck
 from portproof.reference import read_fab
 from portproof.render import render_precheck
+from portproof.shapes import polygons_in
 
 STACK = [Layer(1, "Top", False, 1), Layer(2, "Mid1", False, 1), Layer(3, "Mid2", False, 1), Layer(32, "Bottom", False, 1)]
 FILES = {1: ("top.gbr", "Copper,L1,Top,Signal"), 2: ("mid1.gbr", "Copper,L2,Inr,Signal"), 3: ("mid2.gbr", "Copper,L3,Inr,Signal"), 32: ("bottom.gbr", "Copper,L4,Bot,Signal"),
@@ -170,6 +171,28 @@ def test_ring_of_a_pad_that_falls_apart_when_shrunk(tmp_path):
     drop = lambda layer, shape: shape.difference(Point(*(mm(v) for v in mils(1000, 700))).buffer(2)) if layer == 2 else shape
     art, _ = fab(write_fab(tmp_path / "fab", b, drop), b)
     assert art.layers[2].rings == 1
+
+
+def _corners(*points):
+    return tuple(Vertex(*mils(x, y)) for x, y in points)
+
+
+def test_a_pour_whose_holes_touch_themselves_is_not_lost():
+    """加测 X82：一大片铺铜有两个孔自己碰到自己，修复以后是“一组多边形加几条线”，合并时整片铜都丢了，报出 4972 mm² 的差异。"""
+    ring = lambda *points: tuple(mils(x, y) for x, y in points)
+    spike = ring((300, 300), (400, 300), (400, 400), (400, 460), (400, 400), (300, 400))  # 伸出去又原路回来
+    apart, crossing = ring((900, 0), (1000, 0), (1000, 1000), (900, 1000)), ring((350, 350), (500, 350), (500, 500), (350, 500))  # 一个把铜皮切成两块，一个与别的孔重叠
+    region = Region(0, 1, 0, None, None, False, 0, _corners((0, 0), (2000, 0), (2000, 1000), (0, 1000)), (spike, apart, crossing))
+    board = make_board(components=[], pads=[], tracks=[], arcs=[], fills=[], vias=[], texts=[], regions=[region])
+    side = mm(100 * MIL)
+    want = (20 * 10 - 1 * 10 - 1 - 1.5 * 1.5 + 0.5 * 0.5) * side * side  # 孔重叠的地方也是孔
+    assert Source(board).artwork(1).area == pytest.approx(want, rel=1e-6)
+    # 盲测 B5：轮廓绕了一圈多，两圈都包着的窄缝，原厂文件里没有铜
+    folded = replace(region, outline=_corners((50, 900), (950, 900), (950, 0), (0, 0), (0, 950), (1000, 950), (1000, 850)), holes=())
+    copper = Source(replace(board, regions=[folded])).artwork(1)
+    assert [copper.covers(Point(mm(x * MIL), mm(y * MIL))) for x, y in ((500, 400), (800, 930), (800, 880))] == [True, True, False]
+    mixed = shapely.GeometryCollection([MultiPolygon([box(0, 0, 1, 1), box(2, 0, 3, 1)]), LineString([(0, 0), (1, 1)]), shapely.GeometryCollection([box(5, 5, 6, 6), Point(1, 1)])])
+    assert len(polygons_in(mixed)) == 3 and len(artwork.pieces(mixed)) == 3 and len(polygons_in(shapely.Polygon())) == 0
 
 
 def test_copper_that_will_be_drilled_away_does_not_count(tmp_path):

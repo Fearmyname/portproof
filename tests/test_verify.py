@@ -17,7 +17,7 @@ from portproof import certificate, client as eda, eprj3, migrate
 from portproof.artwork import compare_contours
 from portproof.cases import default_data_dir, load_cases
 from portproof.cli import main
-from portproof.connectivity import ConnectivityReport, Hole, connect
+from portproof.connectivity import Connectivity, Hole, connect
 from portproof.ir import UNITS_PER_MIL, DiffPair, Net, ObjectClass, from_mm
 from portproof.pcbdoc import read_pcbdoc
 from portproof.precheck import align, load_sources
@@ -398,21 +398,45 @@ def test_rules_of_constraint_regions_are_read_back():
     assert check.status == "fail" and check.examples == ["约束区域 BGA 的规则没有读到"]
 
 
+def test_equal_length_groups_are_read_back():
+    nets = [eprj3.Record("NET", json.dumps(["NET", n]), {"equalLengthGroupName": g}) for n, g in (("dq0", "DQ"), ("dq1", "DQ"), ("clk", None))]
+    documents = [eprj3.Document({"docType": "PCB"}, nets)]
+    board, read = replace(read_pcbdoc_of_sample(), nets=[], classes=[], diff_pairs=[]), {"classes": [], "pairs": [], "lengths": [{"name": "DQ", "nets": ["DQ0", "DQ1"]}]}
+    check = _check_groups(board, read, documents)
+    assert check.status == "pass" and "1 个等长组都读到了" in check.summary and check.details["lengths"] == 1
+    read["lengths"][0]["nets"].pop()
+    assert _check_groups(board, read, documents).examples == ["等长组 DQ 的网络与工程里写的不同"]
+
+
 def test_a_rebuild_that_cuts_a_connection_is_noted_and_a_short_is_an_error():
     board = read_pcbdoc_of_sample()
     pads = [p.index for p in board.pads if p.net is not None]
     first, other = pads[0], next(k for k in pads if board.pads[k].net != board.pads[pads[0]].net)
     cert = Certificate(board, Path("a.PcbDoc"), Path("a"), "fab", "", None, None, "", notes=[])
-    report = lambda broken=(), merged=(): ConnectivityReport(2, not (broken or merged), list(broken), list(merged), [], [], [], [])
-    copper = {1: box(0, 0, 10, 10)}
-    check = _check_repour(cert, report(), copper, {1: box(0, 0, 10, 9.9)})
+    links = lambda *groups: Connectivity({k: n for n, g in enumerate(groups) for k in g}, {n: list(g) for n, g in enumerate(groups)})
+    copper, three = {1: box(0, 0, 10, 10)}, [p.index for p in board.pads][:3]
+    check = _check_repour(cert, links(three), links(three), copper, {1: box(0, 0, 10, 9.9)})
     assert check.status == "pass" and "连通关系不变" in check.summary and "1.0%" in check.summary and cert.notes == []
-    check = _check_repour(cert, report(broken=[(first, pads[1])]), copper, copper)
-    assert check.status == "pass" and "有 1 处会断开" in check.summary
-    assert cert.notes == [{"note": "重新灌铜以后会断开的连接，灌完要在客户端里补上", "count": 1, "effect": "pending", "objects": [["pads", first], ["pads", pads[1]]]}]
-    check = _check_repour(cert, report(merged=[(first, other)]), copper, copper)
+    check = _check_repour(cert, links(three), links(*([k] for k in three)), copper, copper)  # 一个网络断成三块，是两处，不是一处（加测 X56 整片地都散了，原来只说 1 处）
+    assert check.status == "pass" and "有 2 处会断开" in check.summary and check.details["broken"] == 2
+    assert cert.notes == [{"note": "重新灌铜以后会断开的连接，灌完要在客户端里补上", "count": 2, "effect": "pending", "objects": [["pads", k] for k in three]}]
+    check = _check_repour(cert, links([first], [other]), links([first, other]), copper, copper)
     assert check.status == "fail" and "连在一起了" in check.examples[0]
-    assert _check_repour(cert, report(merged=[(first, first)]), copper, copper).status == "pass"  # 同一个网络，本来断开的现在连上了
+    free = next(p.index for p in board.pads if p.net is None)
+    assert _check_repour(cert, links([first], [free]), links([first, free]), copper, copper).status == "pass"  # 连上的是没有网络的安装孔，不算短路
+
+
+def test_large_changes_after_a_rebuild_are_located():
+    """加测 X79：重灌以后空洞被灌满，多出 824 mm²，原来的证书只说“出入占 14.5%”，看不出是哪里。"""
+    board = read_pcbdoc_of_sample()
+    cert = Certificate(board, Path("a.PcbDoc"), Path("a"), "fab", "", None, None, "", notes=[])
+    links = Connectivity({}, {})
+    check = _check_repour(cert, links, links, {1: box(0, 0, 40, 40).difference(box(10, 10, 20, 20))}, {1: box(0, 0, 38, 40)})
+    assert "大的有 2 处" in check.summary and [(p["layer"], p["area_mm2"]) for p in check.details["places"]] == [(1, 100.0), (1, -80.0)]
+    assert [n["count"] for n in cert.notes] == [2] and cert.notes[0]["effect"] == "pending"
+    name = next(l.name for l in board.layers if l.id == 1)
+    assert [o["label"] for o in located(board, cert.notes)[0]["objects"]] == [f"{name} 多出 100 mm²", f"{name} 少掉 80 mm²"] and located(board, cert.notes)[0]["objects"][0]["at_mm"]
+    assert "places" not in _check_repour(cert, links, links, {1: box(0, 0, 40, 40)}, {1: box(0.01, 0, 40, 40)}).details
 
 
 def read_pcbdoc_of_sample():

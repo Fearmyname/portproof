@@ -437,8 +437,8 @@ for (let k = 0; k < 3; k++) {  // 电脑很忙时，个别器件的属性会晚�
   if (descriptions.every(d => d[1])) break;
   await new Promise(r => setTimeout(r, 400));
 }
-const groups = {};  // 网络类、差分对、约束区域
-for (const [name, read] of [['classes', 'getAllNetClasses'], ['pairs', 'getAllDifferentialPairs']]) groups[name] = eda.pcb_Drc[read] ? await eda.pcb_Drc[read]() : null;
+const groups = {};  // 网络类、差分对、等长组、约束区域
+for (const [name, read] of [['classes', 'getAllNetClasses'], ['pairs', 'getAllDifferentialPairs'], ['lengths', 'getAllEqualLengthNetGroups']]) groups[name] = eda.pcb_Drc[read] ? await eda.pcb_Drc[read]() : null;
 groups.areas = eda.pcb_Drc.getRegionRules ? (await eda.pcb_Drc.getRegionRules()).map(r => [r.name, r['Safe Spacing'], r['Track'], r['Via Size']]) : null;  // name 是区域的编号
 let rebuilt = null;
 if (rebuild) {

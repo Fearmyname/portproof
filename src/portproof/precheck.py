@@ -132,8 +132,11 @@ def load_sources(path: str | Path, stem: str = "") -> Sources:
         raise PrecheckError(f"找不到制造文件：{path}")
     sources = Sources(str(path))
     outlines: list[tuple[int, str, GerberLayer]] = []
+    reported: list[bytes] = []
     for name, data in _iter_files(path):
         sources.files += 1
+        if name.lower().endswith(".drr"):
+            reported += _DRILL_REPORT.findall(data)
         text = data.decode("latin-1")
         try:
             if (is_excellon(text) or is_gerber(text)) and _EASYEDA.search(text[:1000]):
@@ -172,26 +175,58 @@ def load_sources(path: str | Path, stem: str = "") -> Sources:
     if ours and len(ours) < len(sources.drills):
         sources.warnings.append(f"钻孔文件只用与板子同名的 {len(ours)} 个，忽略 {'、'.join(d.name for d in sources.drills if d not in ours)}")
         sources.drills = ours
-    sources.drills = _without_duplicates(sources.drills, sources.warnings)
+    sources.drills = _without_duplicates(_last_output(sources.drills, reported, sources.warnings), sources.warnings)
     return sources
+
+
+_DRILL_REPORT = re.compile(rb"(?m)^ASCII [^:\r\n]*File *: *([^\r\n]*[^\r\n ])")
+
+
+def _last_output(drills: list[DrillFile], reported: list[bytes], warnings: list[str]) -> list[DrillFile]:
+    """Altium 每次输出钻孔文件，都重写一份钻孔报告（.DRR），列出这一次写了哪几个文件。报告里没有的，是以前按别的设置输出、
+    一直留在文件夹里的，同一批孔又有一份，坐标原点还可能不同（加测 X1）。报告列出的文件要全都在，才按它说的来。"""
+    names = {d.name.lower() for d in drills}
+    found = [next((n for code in ("utf-8", "gbk", "latin-1") if (n := raw.decode(code, "replace").lower()) in names), None) for raw in reported]
+    old = [d for d in drills if d.hits and d.name.lower() not in found]
+    if not old or not found or None in found:
+        return drills
+    warnings.append(f"{'、'.join(d.name for d in old)} 不在钻孔报告（.DRR）里，是以前输出留下的，忽略")
+    return [d for d in drills if d not in old]
 
 
 _DRILL_PAIR = re.compile(r"_(Top|Inner\d+)_to_(Inner\d+|Bottom)(?=\.|$)", re.IGNORECASE)  # 嘉立创EDA 盲埋孔的钻孔文件名
 _ALTIUM_PAIR = re.compile(r"\.TX\d+$", re.IGNORECASE)  # Altium 的
 
 
+def _same_hit(a, b) -> bool:
+    """两份钻孔文件里的两个孔是不是同一个。单位和小数位可以不同，容许舍入的差别；槽孔的起点和终点可以对调。"""
+    near = lambda p, q: max(abs(p[0] - q[0]), abs(p[1] - q[1])) <= POSITION_TOLERANCE
+    if a.is_slot != b.is_slot or abs(a.diameter - b.diameter) > DIAMETER_TOLERANCE:
+        return False
+    start, end = ((a.x, a.y), (b.x, b.y)), (a.end or (a.x, a.y), b.end or (b.x, b.y))
+    return near(*start) and near(*end) or near(start[0], end[1]) and near(end[0], start[1])
+
+
+def _inside(drill: DrillFile, other: DrillFile) -> bool:
+    """drill 里的孔是不是 other 里全都有。"""
+    if not drill.hits or len(drill.hits) > len(other.hits):
+        return False
+    alike = lambda i, j: _same_hit(other.hits[i], drill.hits[j])
+    pairs = _pair([h.center for h in other.hits], [h.center for h in drill.hits], (0, 0), POSITION_TOLERANCE, alike)
+    return len(pairs) == len(drill.hits) and all(alike(i, j) for i, j in pairs)
+
+
 def _without_duplicates(drills: list[DrillFile], warnings: list[str]) -> list[DrillFile]:
-    """去掉内容完全包含在另一个文件里的钻孔文件。嘉立创EDA 除了总的 PTH 文件，还单独导出一份只有过孔的，孔是重复的。
+    """去掉内容完全包含在另一个文件里的钻孔文件。嘉立创EDA 除了总的 PTH 文件，还单独导出一份只有过孔的，孔是重复的；
+    Altium 的输出文件夹里可能有两份，一份把镀铜和不镀铜的分开，一份没有分（加测 X1）。
 
     盲孔、埋孔一层叠一层地打时，不同层的钻孔文件里坐标可以完全相同，那不是重复。
     """
     pair = lambda name: (found := _DRILL_PAIR.search(name) or _ALTIUM_PAIR.search(name)) and found[0].lower()
     keep = []
     for k, drill in enumerate(drills):
-        hits = {(h.x, h.y, h.diameter, h.end) for h in drill.hits}
-        others = [(j, o, {(h.x, h.y, h.diameter, h.end) for h in o.hits}) for j, o in enumerate(drills) if j != k and pair(o.name) == pair(drill.name)]
-        inside = [o for j, o, theirs in others if hits < theirs or hits == theirs and j < k]  # 板上只有过孔时两份完全相同，留前一份
-        if hits and inside:
+        inside = [o for j, o in enumerate(drills) if j != k and pair(o.name) == pair(drill.name) and _inside(drill, o) and (j < k or not _inside(o, drill))]  # 两份完全相同时留前一份
+        if inside:
             warnings.append(f"{drill.name}：{len(drill.hits)} 个孔都已包含在 {inside[0].name} 里，忽略这个文件")
         else:
             keep.append(drill)

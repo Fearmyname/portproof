@@ -9,6 +9,7 @@ from shapely.geometry import box
 from test_writer import MIL, make_board, text
 
 from portproof.fonts import FontSet, TrueType, drawn_shape, text_shape, wrapped
+from portproof.shapes import polygons_in
 
 EM = 1000
 
@@ -65,6 +66,8 @@ GLYPHS = {
     "I": (300, [square(100, 0, 200, 700)]),
     "O": (900, [square(100, 0, 800, 700), square(200, 100, 700, 600, clockwise=False), square(400, 300, 500, 400)]),  # 环里还有一点
     " ": (400, []),
+    "H": (500, [square(100, 0, 400, 700)]),  # 大写字母的高度从它量
+    "g": (300, [square(100, -200, 200, 500)]),
 }
 
 
@@ -140,6 +143,28 @@ def test_reversed_labels(frame, block, ink):
     assert bounds(hole) == ink and hole.area == pytest.approx(10 * 70 * MIL**2)
 
 
+@pytest.mark.parametrize("words, justification, rows", [
+    ("I\nH", 4, [(225, 295), (141, 211)]),  # 靠上：离框边 5；两行的墨迹隔 14，是大写字母高度的 20%
+    ("I\nH", 5, [(157, 227), (73, 143)]),
+    ("I\nH", 6, [(89, 159), (5, 75)]),
+    ("\r\nI", 4, [(141, 211)]),  # 盲测 B12：开头的空行也占一个大写字母的高度
+    ("g\nI", 4, [(225, 295), (141, 211)]),  # 按墨迹排，不看基线
+    ("g", 6, [(5, 75)]),
+])
+def test_lines_in_a_frame_are_stacked_by_their_ink(words, justification, rows):
+    shape = text_shape(board(), label(words, layer=33, inverted=True, margin=5 * MIL, framed=True, box=(80 * MIL, 300 * MIL), justification=justification))
+    assert bounds(shape) == (500, 300, 580, 600)
+    holes = sorted((bounds(p)[1::2] for p in polygons_in(box(*shape.bounds).difference(shape))), reverse=True)
+    assert holes == [(300 + low, 300 + high) for low, high in rows]
+
+
+def test_plain_text_at_the_bottom_of_a_frame_rests_on_its_ink():
+    """带 g、p、y 的字，贴着框底的是下伸的那一笔，不是基线（加测 X72、盲测 D22）。"""
+    framed = lambda words, index: replace(label(words, framed=True, box=(200 * MIL, 100 * MIL), justification=3), index=index)
+    assert bounds(text_shape(board(), framed("gI", 0)))[1::2] == (300, 390) and bounds(text_shape(board(), framed("I", 1)))[1::2] == (300, 370)
+    assert text_shape(board(), framed("IOIOIO", 2)) is None  # 放不下，要换行的
+
+
 def test_spaces_at_the_ends_take_room():
     """盲测 D35 的反白标签两头各有一个空格，底随着变宽。"""
     assert bounds(text_shape(board(), label(" I ", layer=33, inverted=True, margin=5 * MIL))) == (495, 295, 615, 375)  # 两个空格各 40，I 的字框 30
@@ -155,7 +180,7 @@ def test_which_texts_are_drawn_and_which_stay_text():
     assert drawn_shape(b, label("IO", layer=1)) is not None and drawn_shape(b, label("IO", layer=37)) is not None
     assert drawn_shape(b, label("I", layer=33, inverted=True, margin=0)) is not None
     for bad in (label("IX"), label("I\nO"), label(".Layer_Name"), label("IO", bold=True, italic=True), label(" "), label("IO", font_type=0)):
-        assert drawn_shape(b, replace(bad, index=9)) is None  # 字体里没有的字、多行、特殊字符串、没有嵌入的样式
+        assert drawn_shape(b, replace(bad, index=9)) is None  # 字体里没有的字、没有框的多行、特殊字符串、没有嵌入的样式
         b.fonts.shapes.clear()
     assert drawn_shape(b, replace(label("IO"), component=0, is_designator=True)) is None  # 位号要留作属性
 

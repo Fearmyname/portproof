@@ -24,6 +24,7 @@ from .ir import (
     BOTTOM_LAYER,
     FORBID_ALL,
     MULTI_LAYER,
+    NO_LAYER,
     TOP_LAYER,
     UNITS_PER_MIL,
     CLASS_KINDS,
@@ -31,6 +32,7 @@ from .ir import (
     Board,
     Component,
     CopperOpening,
+    Dielectric,
     DiffPair,
     Fill,
     Layer,
@@ -395,6 +397,15 @@ def _format_version(cf: CompoundFile) -> str:
     return (_codepoints(raw) or "") if raw else ""
 
 
+def _dielectric(board: Props, prefix: str, codepage: str) -> Dielectric | None:
+    """一层介质或阻焊的材料、厚度、介电常数，参数名是 LAYER1DIELMATERIAL、TOPMATERIAL 这样的。没有写厚度的不算，写得看不懂的也不算。"""
+    try:
+        thickness = board.length(f"{prefix}HEIGHT")
+    except PcbDocError:
+        return None
+    return Dielectric(board.text(f"{prefix}MATERIAL", codepage).strip(), thickness, board.float(f"{prefix}CONST")) if thickness > 0 else None
+
+
 def _layer_stack(board: Props, codepage: str, warnings: list[str]) -> list[Layer]:
     """从顶层（编号 1）沿 LAYER{n}NEXT 走到底层（编号 32），途经的都是铜层。"""
 
@@ -405,10 +416,11 @@ def _layer_stack(board: Props, codepage: str, warnings: list[str]) -> list[Layer
     def layer(layer_id: int) -> Layer:
         name = board.text(f"LAYER{layer_id}NAME", codepage) or default_layer_name(layer_id)
         thickness = board.length(f"LAYER{layer_id}COPTHICK")
+        below = _dielectric(board, f"LAYER{layer_id}DIEL", codepage) if layer_id != BOTTOM_LAYER else None
         if not is_plane(layer_id):
-            return Layer(layer_id, name, False, thickness)
+            return Layer(layer_id, name, False, thickness, below=below)
         net = board.text(f"PLANE{layer_id - 38}NETNAME", codepage).strip()
-        return Layer(layer_id, name, True, thickness, "" if net.startswith("(") else net, pullback.get(layer_id, 0))
+        return Layer(layer_id, name, True, thickness, "" if net.startswith("(") else net, pullback.get(layer_id, 0), below)
 
     if f"LAYER{TOP_LAYER}NEXT" not in board:
         warnings.append("Board6 没有叠层信息，按两层板处理")
@@ -549,6 +561,23 @@ def _spread(items: list, layers: list[int]) -> int:
         items[o.index] = replace(o, layer=layers[0])
         items += [replace(o, index=len(items) + k, layer=layer) for k, layer in enumerate(layers[1:])]
     return len(found)
+
+
+def _shelve(polygons: list[Polygon], *copper: list) -> None:
+    """搁置的铺铜连同它的铜皮，改成不在任何一层上（加测 X52：两个铺铜都搁置着，原厂文件里没有它们）。"""
+    shelved = {q.index for q in polygons if q.shelved}
+    for q in shelved:
+        polygons[q] = replace(polygons[q], layer=None)
+    for items in copper if shelved else ():
+        for o in [o for o in items if o.polygon in shelved]:
+            items[o.index] = replace(o, layer=NO_LAYER)
+
+
+def _pour_nets(polygons: list[Polygon], *lines: list) -> None:
+    """铺铜画出来的线自己不写网络，网络记在铺铜上：网格状的（盲测 B2 有近五万条），还有“无填充”只画边框和热焊盘的（加测 X56）。"""
+    for items in lines:
+        for o in [o for o in items if o.net is None and o.polygon is not None and polygons[o.polygon].net is not None]:
+            items[o.index] = replace(o, net=polygons[o.polygon].net)
 
 
 def _via_stack(record: bytes, diameter: int) -> tuple[tuple[int, ...], frozenset[int]]:
@@ -1013,6 +1042,8 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         )
     if "Regions6" in records and len(records["Regions6"]) != len(regions):
         warnings.append(f"Regions6 有 {len(records['Regions6'])} 条，ShapeBasedRegions6 有 {len(regions)} 条，两者应当一一对应")
+    _shelve(polygons, tracks, arcs, regions)
+    _pour_nets(polygons, tracks, arcs)
     everywhere += _spread(fills, stack) + _spread(regions, stack)
     if everywhere and any(l.plane for l in layers):
         warnings.append(f"有 {everywhere} 个图元画在多层上，按每个信号层各有一份铜处理；内电层上会怎样没有核对过")
@@ -1064,4 +1095,5 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
         custom_mask_pads=odd_masks,
         lost_dimensions=tuple(lost_dimensions),
         fonts=FontSet(cf.get("EmbeddedFonts6/Data") or b"") if any(t.font_type == 1 for t in texts) else None,
+        solder_mask=(_dielectric(board, "TOP", cp), _dielectric(board, "BOTTOM", cp)),
     )

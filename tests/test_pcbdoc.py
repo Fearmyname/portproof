@@ -1,5 +1,6 @@
 import math
 import struct
+from dataclasses import replace
 
 import pytest
 from synthetic import (
@@ -22,10 +23,12 @@ from synthetic import (
     u32,
 )
 
+from portproof.artwork import Source
 from portproof.cases import check_expectations
 from portproof.cfb import CompoundFile
-from portproof.ir import flatten, layer_from_v7, mm, polygon_area
-from portproof.pcbdoc import PcbDocError, Props, detect_codepage, read_compound, split_wide_strings
+from portproof.ir import NO_LAYER, Dielectric, flatten, layer_from_v7, mm, polygon_area
+from portproof.pcbdoc import PcbDocError, Props, _dielectric, _layer_stack, detect_codepage, read_compound, split_wide_strings
+from portproof.writer import convert
 
 
 def read(streams: dict[str, bytes], **kwargs):
@@ -149,6 +152,39 @@ def test_regions_fills_and_polygons():
     assert (fill.layer, fill.component, fill.x2, fill.y2, fill.rotation) == (33, 0, 10 * MIL, 40 * MIL, 270.0)
     assert [f.keepout for f in board.fills] == [False, True] and board.summary()["pours"]["keepout_fills"] == 1
     assert board.counts()["regions"] == 2 and board.warnings == []
+
+
+def test_dielectrics_between_the_copper_layers():
+    text = "|LAYER1NEXT=39|LAYER1COPTHICK=1.4mil|LAYER1DIELMATERIAL=2116\r|LAYER1DIELHEIGHT=0.12mm|LAYER1DIELCONST= 4.450|LAYER39NEXT=32|LAYER39COPTHICK=0.7mil|LAYER39DIELHEIGHT=0mil|LAYER32NEXT=0|LAYER32COPTHICK=1.4mil|LAYER32DIELHEIGHT=12.6mil|TOPMATERIAL=SM|TOPHEIGHT=1mil|TOPCONST=4"
+    top, plane, bottom = _layer_stack(Props(text.encode()), "gbk", [])
+    assert top.below == Dielectric("2116", round(0.12 / 0.0254 * MIL), 4.45) and plane.below is None and bottom.below is None  # 没有写厚度的不算；底层下面没有介质
+    assert _dielectric(Props(text.encode()), "TOP", "gbk") == Dielectric("SM", MIL, 4.0) and _dielectric(Props(text.encode()), "BOTTOM", "gbk") is None
+    assert [_dielectric(Props(f"|TOPMATERIAL=SM|TOPHEIGHT={odd}|TOPCONST=4".encode()), "TOP", "gbk") for odd in ("", "12,6mil", "?")] == [None] * 3  # 写得不合规的算没有写，不能因此读不了整块板子
+
+
+def test_a_shelved_pour_is_on_no_layer():
+    """加测 X52：两个铺铜都搁置着，铜皮还在文件里，原厂文件里没有。"""
+    square = [(0, 0), (100 * MIL, 0), (100 * MIL, 100 * MIL), (0, 100 * MIL)]
+    corners = {f"{a}{k}": f"{v // MIL}mil" for k, point in enumerate(square) for a, v in zip(("VX", "VY"), point)} | {f"KIND{k}": "0" for k in range(4)}
+    pour = lambda shelved: prop_record({"NAME": "71", "LAYER": "TOP", "NET": "0", "HATCHSTYLE": "Solid", "SHELVED": shelved, **corners})
+    regions = [region_record(square, polygon=0), region_record(square, polygon=1), region_record(square, layer=32)]
+    track = track_record(net=0, layer=1, start=(0, 0), end=(MIL, 0), width=MIL, polygon=0)
+    board = read(sample_pcbdoc(**storage("ShapeBasedRegions6", regions), **storage("Regions6", regions), **storage("Polygons6", [pour("TRUE"), pour("FALSE")]), **storage("Tracks6", [track])))
+    assert [(q.shelved, q.layer) for q in board.polygons] == [(True, None), (False, 1)] and board.polygons[1].name
+    assert [r.layer for r in board.regions] == [NO_LAYER, 1, 32] and [t.layer for t in board.tracks] == [NO_LAYER] and board.warnings == []
+    assert len(Source(board).primitives(1)) == len(Source(replace(board, regions=board.regions[1:2], tracks=[])).primitives(1))
+    conversion = convert(board)
+    pcb = next(d for d in conversion.documents if d.doc_type == "PCB")
+    assert [r.body["name"] for r in pcb.records if r.type == "POUR"] == [board.polygons[1].name] and sum(r.type == "FILL" for r in pcb.records) == 1  # 底层那块不属于铺铜，照写
+    assert any("搁置（Shelve）的铺铜没有写出" in n and k == 1 for n, k in conversion.notes.items()) and not any("网格状" in n for n in conversion.notes)
+
+
+def test_lines_drawn_by_a_pour_take_its_net():
+    """铺铜画出来的线自己不写网络：加测 X56“无填充”的铺铜，盲测 B2 网格状的铺铜。写成没有网络的，重灌时别的铜会绕开它，整片地都和焊盘断开。"""
+    corners = {f"{a}{k}": f"{v}mil" for k, point in enumerate(((0, 0), (100, 0), (100, 100), (0, 100))) for a, v in zip(("VX", "VY"), point)} | {f"KIND{k}": "0" for k in range(4)}
+    lines = [track_record(net=n, layer=1, start=(0, 0), end=(MIL, 0), width=MIL, polygon=p) for n, p in ((0xFFFF, 0), (0xFFFF, 0xFFFF), (1, 0))]
+    board = read(sample_pcbdoc(**storage("Polygons6", [prop_record({"NAME": "71", "LAYER": "TOP", "NET": "0", "HATCHSTYLE": "None", **corners})]), **storage("Tracks6", lines)))
+    assert [t.net for t in board.tracks] == [0, None, 1]
 
 
 def test_region_record_with_trailing_bytes_is_an_error():

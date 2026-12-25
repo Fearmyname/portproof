@@ -29,18 +29,20 @@ from .fonts import drawn_shape, wrapped
 from .masks import Masks, Opening, grown
 from .notes import ASSUMED, CHANGED, LOST, PENDING, Notes
 from .planes import Plane, solve_plane
-from .rules import RuleSet, translate, without_rules
+from .rules import PourGaps, RuleSet, translate, without_rules
 from .ir import (
     BOTTOM_LAYER,
     FORBID_COPPER,
     FORBID_TRACKS,
     FORBID_VIAS,
     MULTI_LAYER,
+    NO_LAYER,
     TOP_LAYER,
     UNITS_PER_MIL,
     Arc,
     Board,
     Component,
+    Dielectric,
     MaskSetting,
     Pad,
     Region,
@@ -49,6 +51,7 @@ from .ir import (
     is_copper,
     is_plane,
     natural_key,
+    arc_step,
     encloses,
     flatten,
     release,
@@ -59,16 +62,18 @@ from .ir import (
 # 嘉立创EDA 的层编号（ELayerCode）
 E_TOP, E_BOTTOM = 1, 2
 E_TOP_SILK, E_BOT_SILK = 3, 4
+E_TOP_SOLDER, E_BOT_SOLDER, E_TOP_PASTE, E_BOT_PASTE = 5, 6, 7, 8
 E_OUTLINE, E_MULTI, E_DOCUMENT, E_MECHANICAL = 11, 12, 13, 14
 E_INNER1 = 15
+E_SUBSTRATE = 361  # 第一层介质
 E_DRILL_DRAWING = 56
 
 # Altium 层编号 → 嘉立创EDA 层编号（固定部分）
 _FIXED_LAYERS = {
     1: E_TOP, 32: E_BOTTOM,
     33: E_TOP_SILK, 34: E_BOT_SILK,
-    35: 7, 36: 8,  # 锡膏
-    37: 5, 38: 6,  # 阻焊
+    35: E_TOP_PASTE, 36: E_BOT_PASTE,
+    37: E_TOP_SOLDER, 38: E_BOT_SOLDER,
     55: E_DRILL_DRAWING, 73: E_DRILL_DRAWING,
     74: E_MULTI,
 }
@@ -277,6 +282,11 @@ def _split_full_arcs(ring: list[tuple]) -> list[tuple]:
     return out
 
 
+def _smooth(ring: list[tuple]) -> list[tuple[float, float]]:
+    """折成很细的折线，圆弧处最多差 1 µm。"""
+    return _flat(ring, min([5.0, *(arc_step(math.hypot(x - cx, y - cy) * UNITS_PER_MIL) for x, y, s, cx, cy in ring if s)]))
+
+
 def _dedupe(ring: list[tuple], eps: float = 1e-6) -> list[tuple]:
     """去掉与下一点重合的点（零长度的边）；只有一个点的环保持原样。"""
     if len(ring) < 2:
@@ -351,7 +361,9 @@ def _ray_hits(ring: list[tuple], mx: float, my: float):
 
 def _pieces(shape) -> list:
     """图形分成的几块，大的在前。单位与 IR 相同。"""
-    return sorted((g for g in getattr(shape, "geoms", [shape]) if g.geom_type == "Polygon" and g.area > MIN_AREA * UNITS_PER_MIL**2), key=lambda g: -g.area)
+    from .shapes import polygons_in
+
+    return sorted((g for g in polygons_in(shape) if g.area > MIN_AREA * UNITS_PER_MIL**2), key=lambda g: -g.area)
 
 
 def keyhole(outer: list[tuple], holes: list[list[tuple[float, float]]]) -> list[tuple]:
@@ -710,9 +722,14 @@ def _pad_ring(pad: Pad, frame: Frame) -> list[tuple]:
     return _dedupe([(*place(px, py), frame.sweep(float(s)), *(place(*centres[k]) if s else (0.0, 0.0))) for k, (px, py, s) in enumerate(corners)])
 
 
+def _disc(x: float, y: float, r: float) -> list[tuple]:
+    """圆：两段半圆。"""
+    return [(x - r, y, -180.0, x, y), (x + r, y, -180.0, x, y)]
+
+
 def _circle(x: float, y: float, r: float) -> list:
-    """圆的路径：两段半圆。不用 ["CIRCLE", …]：客户端导出 Gerber 时会把那种写法的圆加粗 0.2 mil。"""
-    return _ring_tokens([(x - r, y, -180.0, x, y), (x + r, y, -180.0, x, y)])
+    """圆的路径。不用 ["CIRCLE", …]：客户端导出 Gerber 时会把那种写法的圆加粗 0.2 mil。"""
+    return _ring_tokens(_disc(x, y, r))
 
 
 def _dot(x, y, width, layer, net="") -> Item:
@@ -730,6 +747,27 @@ def _off(o: Track | Arc, x: float, y: float) -> float:
     if (angle - o.start_angle) % 360 <= sweep:
         return abs(math.hypot(x - o.cx, y - o.cy) - o.radius)
     return min(math.hypot(x - o.cx - o.radius * math.cos(math.radians(a)), y - o.cy - o.radius * math.sin(math.radians(a))) for a in (o.start_angle, o.end_angle))
+
+
+def _slit(shape) -> list[tuple]:
+    """带孔的多边形（mil）变成一个环：从每个孔往右划一条 0.02 mil 宽的缝，通到外面。
+
+    零宽的缝，客户端在铺铜外框、禁止区里不认，会把孔当成实心的（加测 X79）；路径里写成两个环也一样。
+    """
+    from shapely.geometry import LineString, box
+    from shapely.geometry import Polygon as Shape
+
+    from .shapes import polygons_in
+
+    solid = shape
+    for hole in (h for h in shape.interiors if Shape(h).area > 100 * MIN_AREA):  # 交叉处的小圈圈不算（R2 有 16 个，面积都是 0）
+        x, y = max(hole.coords)
+        beyond = LineString([(x, y), (shape.bounds[2] + 1, y)]).intersection(shape)
+        end = min((g for g in getattr(beyond, "geoms", [beyond]) if g.length > SLIM), key=lambda g: g.bounds[0], default=None)
+        if end is not None:
+            solid = solid.difference(box(x - SLIM, y - SLIM / 2, end.bounds[2] + SLIM, y + SLIM / 2))
+    solid = max(polygons_in(solid), key=lambda p: p.area)
+    return _oriented([(x, y, 0.0, 0.0, 0.0) for x, y in solid.exterior.coords[:-1]], clockwise=True)
 
 
 def _keepout(path: list, layer: int, types: list[str]) -> Item:
@@ -754,6 +792,7 @@ class Converter:
         self.rings = _plane_rings(board, self.planes)
         self.masks = Masks(board, self.notes)
         self.rules = self._rules()
+        self.gaps = PourGaps(board)
         # 能写成可以重新灌的铺铜的那些，以及各自灌好的铜皮：每块是 [外轮廓, 孔, …]。画在阻焊层、丝印层上的不算，客户端不输出那里的铺铜
         signals = {l.id for l in board.layers if not l.plane}
         self.pours: dict[int, list[list[list[tuple]]]] = {q.index: [] for q in board.polygons if q.layer in signals and q.hatch == "Solid" and encloses(q.outline)}
@@ -970,13 +1009,23 @@ class Converter:
         return any(_off(o, x, y) <= reach(o.width) for o in self._strokes[t.layer, t.net]) or any(
             v.net == t.net and v.passes(t.layer) and t.layer not in v.hidden and math.hypot(v.x - x, v.y - y) <= reach(v.on_layer(t.layer)) for v in self.board.vias)
 
-    def _forbid(self, obj, path: list, layer: int) -> list[Item]:
-        """禁止布线的图元写成禁止区域，原来禁什么就禁什么。"""
+    def _forbid(self, kind: str, obj, rings: list[list[tuple]], layer: int) -> list[Item]:
+        """禁止布线的图元写成禁止区域，原来禁什么就禁什么。铺铜要离它一段距离的，禁止铺铜的范围另写一个大一圈的，见 PourGaps。"""
+        from shapely import make_valid
+        from shapely.geometry import Polygon as Shape
+
+        from .shapes import polygons_in
+
         types = [name for bit, names in ((FORBID_TRACKS, ("TRACK",)), (FORBID_VIAS, ("VIA",)), (FORBID_COPPER, ("FILL", "COPPER"))) if obj.forbids & bit for name in names]
         if not types:
             self.note(PENDING, "只禁止放焊盘的禁止布线区没有写出，嘉立创EDA 没有对应的")
             return []
-        return [_keepout(path, layer, types)]
+        gap = self.gaps(kind, obj) if "COPPER" in types else 0.0
+        if gap <= SLIM:
+            return [_keepout([_ring_tokens(ring)], layer, types) for ring in rings]
+        types.remove("COPPER")
+        wide = [part for ring in rings for part in polygons_in(make_valid(Shape(_smooth(ring))).buffer(gap, quad_segs=8))]  # 折线太粗的话，弯的内侧会多占一点，压到铜皮上（加测 X70）
+        return [_keepout([_ring_tokens(ring)], layer, types) for ring in rings if types] + [_keepout([_ring_tokens(_slit(part))], layer, ["COPPER"]) for part in wide]
 
     def _keepout_line(self, t, frame, x1, y1, x2, y2, w) -> list[Item]:
         layer = E_MULTI if t.layer == KEEPOUT else frame.layer(t.layer)
@@ -984,9 +1033,8 @@ class Converter:
             self.note(PENDING, "禁止布线线条未写出（层或线宽无法对应）")
             return []
         self.note(CHANGED, "禁止布线线条写成禁止区域")
-        if math.hypot(x2 - x1, y2 - y1) < MIN_LINE:
-            return self._forbid(t, [_circle((x1 + x2) / 2, (y1 + y2) / 2, _slim(w / 2))], layer)
-        return self._forbid(t, [_ring_tokens(_capsule(x1, y1, x2, y2, _slim(w / 2)))], layer)
+        ring = _disc((x1 + x2) / 2, (y1 + y2) / 2, _slim(w / 2)) if math.hypot(x2 - x1, y2 - y1) < MIN_LINE else _capsule(x1, y1, x2, y2, _slim(w / 2))
+        return self._forbid("tracks", t, [ring], layer)
 
     def arc_items(self, a, frame: Frame) -> list[Item]:
         if is_plane(a.layer) and not self.split_line(a, frame):
@@ -1003,14 +1051,18 @@ class Converter:
             return frame.placement.local(x, y) if frame.placement else (x, y)
 
         if a.keepout or a.layer == KEEPOUT:
-            layer = E_MULTI if a.layer == KEEPOUT else frame.layer(a.layer)
-            band = _arc_band(cx, cy, r, a.start_angle, sweep, _slim(w / 2)) if layer is not None else None
-            if band is None:
+            layer, half = E_MULTI if a.layer == KEEPOUT else frame.layer(a.layer), _slim(w / 2)
+            # 整圈的拆成两个半圈：起点终点重合的圆弧，客户端算不出圆心，那个禁止区就成了空的，重灌时铜会灌进去（加测 X3 的安装孔）
+            spans = [(a.start_angle, sweep)] if sweep <= FULL_SWEEP else [(a.start_angle, sweep / 2), (a.start_angle + sweep / 2, sweep / 2)]
+            bands = [_arc_band(cx, cy, r, start, part, half) for start, part in spans] if layer is not None else [None]
+            if layer is not None and sweep > FULL_SWEEP and r - half <= 0:  # 线粗得把圆心也盖住了
+                bands = [_disc(cx, cy, r + half)]
+            if None in bands:
                 self.note(PENDING, "禁止布线圆弧未写出（层或尺寸无法对应）")
                 return []
             self.note(CHANGED, "禁止布线圆弧写成禁止区域")
-            local = [(*tf(x, y), frame.sweep(s), *tf(ccx, ccy)) for x, y, s, ccx, ccy in band]
-            return self._forbid(a, [_ring_tokens(_oriented(local, clockwise=True))], layer)
+            rings = [_oriented([(*tf(x, y), frame.sweep(s), *tf(ccx, ccy)) for x, y, s, ccx, ccy in band], clockwise=True) for band in bands]
+            return self._forbid("arcs", a, rings, layer)
         layer = frame.layer(a.layer)
         if layer is None:
             self.note(PENDING, f"Altium 第 {a.layer} 层没有对应的层，圆弧未写出")
@@ -1064,7 +1116,7 @@ class Converter:
                 self.note(PENDING, "禁止布线填充未写出（层无法对应）")
                 return []
             self.note(CHANGED, "禁止布线填充写成禁止区域")
-            return self._forbid(f, [_ring_tokens(_inset(_oriented(corners, clockwise=True)))], layer)
+            return self._forbid("fills", f, [_inset(_oriented(corners, clockwise=True))], layer)
         layer = frame.layer(f.layer)
         if layer is None:
             self.note(PENDING, f"Altium 第 {f.layer} 层没有对应的层，填充未写出")
@@ -1072,7 +1124,7 @@ class Converter:
         return [_fill([ring], layer, self.net(f.net))]
 
     def region_items(self, r, frame: Frame) -> list[Item]:
-        if r.kind == 1 and r.component is None and encloses(r.outline) and not is_plane(r.layer) and (layer := E_MULTI if r.layer == MULTI_LAYER else frame.layer(r.layer)):
+        if r.kind == 1 and encloses(r.outline) and not is_plane(r.layer) and (layer := E_MULTI if r.layer == MULTI_LAYER else frame.layer(r.layer)):
             self.note(CHANGED, "铺铜挖空写成禁止铺铜的区域")
             return [_keepout([_ring_tokens(_inset(_oriented(_outline_ring(r.outline, frame), clockwise=True)))], layer, ["COPPER"])]
         if r.kind != 0:
@@ -1107,7 +1159,9 @@ class Converter:
                 self.note(PENDING, "禁止布线区域未写出（层无法对应）")
                 return []
             self.note(CHANGED, "禁止布线区域写成禁止区域")
-            return self._forbid(r, path if holes else [_ring_tokens(_inset(ring))], layer)
+            from shapely.geometry import Polygon as Shape
+
+            return self._forbid("regions", r, [_slit(Shape(_flat(outer), holes)) if holes else _inset(ring)], layer)
         layer = frame.layer(r.layer)
         if layer is None:
             self.note(PENDING, f"Altium 第 {r.layer} 层没有对应的层，区域未写出")
@@ -1120,7 +1174,7 @@ class Converter:
         """轮廓自相交或自己碰到自己的区域，拆成规整的几块；本来就规整的返回空。客户端填充这种轮廓时，会把中间的空洞也填上。"""
         from shapely.geometry import Polygon
 
-        from .shapes import copper_shape
+        from .shapes import copper_shape, polygons_in
 
         shape = Polygon(flatten(r.outline))
         if shape.is_valid:
@@ -1128,7 +1182,7 @@ class Converter:
         fixed = copper_shape("regions", replace(r, kind=0))
         corners = lambda ring: [(round(x), round(y)) for x, y in ring.coords[:-1]]
         parts = [replace(r, outline=tuple(Vertex(x, y) for x, y in corners(p.exterior)), holes=tuple(tuple(corners(h)) for h in p.interiors))
-                 for p in getattr(fixed, "geoms", [fixed]) if p.geom_type == "Polygon" and p.area > MIN_AREA * UNITS_PER_MIL**2]
+                 for p in polygons_in(fixed) if p.area > MIN_AREA * UNITS_PER_MIL**2]
         return [p for p in parts if Polygon(flatten(p.outline)).is_valid]  # 取整以后又碰到自己的，照原样写，免得没完没了
 
     def via_items(self, v, frame: Frame) -> list[Item]:
@@ -1216,7 +1270,7 @@ class Converter:
     def shape_items(self, shape, frame: Frame, layer: int, net: str = "") -> list[Item]:
         """任意形状写成填充，一块一个。shape 是板上的坐标，单位与 IR 相同。"""
         items = []
-        for part in (p for p in getattr(shape, "geoms", [shape]) if p.geom_type == "Polygon" and p.area > MIN_AREA * UNITS_PER_MIL**2):
+        for part in _pieces(shape):
             outer, *holes = [[frame.xy(x, y) for x, y in ring.coords[:-1]] for ring in (part.exterior, *part.interiors)]
             outer = _oriented([(x, y, 0.0, 0.0, 0.0) for x, y in outer], clockwise=True)
             items.append(_fill([_ring_tokens(keyhole(outer, holes) if holes else outer)], layer, net))
@@ -1314,8 +1368,8 @@ def convert(
     free: dict[str, list] = {"pads": [], "tracks": [], "arcs": [], "fills": [], "regions": [], "vias": [], "texts": []}
     for kind in free:
         for p in getattr(board, kind):
-            if getattr(p, "pad", None) is not None:
-                continue  # 自定义形状焊盘的铜皮，随焊盘一起写
+            if getattr(p, "pad", None) is not None or getattr(p, "layer", None) == NO_LAYER:
+                continue  # 自定义形状焊盘的铜皮，随焊盘一起写；搁置的铺铜不写
             comp = getattr(p, "component", None)
             if comp is None or comp not in owned or kind == "pads" and p.buried or kind == "vias" and (p.hole <= 0 or p.stack or p.layers):  # 封装里没有内层
                 free[kind].append(p)
@@ -1407,6 +1461,7 @@ def convert(
     _mask_rules(pcb, conv.masks.default)
     _via_rule(pcb, conv)
     _design_rules(pcb, conv.rules, conv, ids)
+    _stackup(pcb, board, conv)
     unsure = [p.index for p in board.pads if p.shape_top == "octagon" and p.size_top[0] == p.size_top[1]]
     if unsure and OCTAGONS_CHANGED[0] < release(board.format_version) < OCTAGONS_CHANGED[1]:
         conv.note(ASSUMED, "长宽相等的八边形焊盘，这个版本的 Altium 四角切掉多少，没有样本核对过", len(unsure), at=[("pads", k) for k in unsure])
@@ -1478,6 +1533,26 @@ def convert(
     )
 
 
+def _stackup(pcb: Document, board: Board, conv: Converter) -> None:
+    """层压结构：铜厚，层与层之间介质的材料、厚度和介电常数，两面的阻焊。客户端按它算板厚、阻抗和走线的延时。"""
+    if not board.stackup:  # 没有设过的不写，客户端按自己的 1.6 mm 板厚算
+        if board.stackup is False:
+            conv.note(PENDING, "层压结构没有写出：PcbDoc 里没有写全铜厚和介质厚度")
+        return
+    pcb.records = [r for r in pcb.records if r.type != "LAYER_PHYS" and not (r.type == "LAYER" and r.body and r.body.get("layerType") == "SUBSTRATE")]
+    rows: list[tuple[int, Dielectric | int | None]] = [(E_TOP_SILK, None), (E_TOP_PASTE, None), (E_TOP_SOLDER, board.solder_mask[0])]
+    for k, layer in enumerate(board.layers):
+        rows.append((conv.layers(layer.id), layer.copper_thickness))
+        if layer.below is not None and layer is not board.layers[-1]:
+            rows.append((E_SUBSTRATE + k, layer.below))
+            pcb.add("LAYER", f'["LAYER",{E_SUBSTRATE + k}]', {"layerId": E_SUBSTRATE + k, "layerType": "SUBSTRATE", "layerName": f"Dielectric {k + 1}", "use": False, "show": False, "locked": False,
+                                                              "activeColor": "#ffffff", "activateTransparency": 1, "inactiveColor": "#ffffff", "inactiveTransparency": 1})
+    rows += [(E_BOT_SOLDER, board.solder_mask[1]), (E_BOT_PASTE, None), (E_BOT_SILK, None)]
+    for z, (layer_id, what) in enumerate(rows, 1):
+        material, thickness, permittivity = (what.material, what.thickness, what.permittivity) if isinstance(what, Dielectric) else ("", what or 0, 0)
+        pcb.add("LAYER_PHYS", f'["LAYER_PHYS",{layer_id}]', {"material": material, "thickness": num(mil(thickness)), "permittivity": num(permittivity), "lossTangent": 0, "isKeepIsland": False, "zIndex": z})
+
+
 def _mask_rules(pcb: Document, default: Opening | None) -> None:
     """把 Altium 对全部对象生效的开窗规则写成客户端的默认规则，替换模板里的同类规则。数值单位是 mil，与 unit 无关。"""
     if default is None:
@@ -1538,13 +1613,71 @@ def _plane_fill(pcb: Document, layer: int, plane: Plane, ids: IdMaker, conv: Con
         pcb.add("LAYER_FILL", f'["LAYER_FILL",{layer}]', {"fill": fill})
 
 
+def _pour_order(board: Board) -> tuple[dict[int, int], int]:
+    """铺铜 → 灌铜的次序，另外返回有几个改过。先灌的占着地方，后灌的绕开它。
+
+    一般次序小的先灌（159 块板子上，铜皮说得出先后的 542 对里有 527 对）。其余的是设计者后来加的，只单独灌过那一个：照原来的次序全部重灌，
+    它就会被大片的地盖掉，连着的焊盘也就断开了（盲测 B24，加测 X18）。灌好的铜皮说明了谁在先，按实际的先后排。
+    """
+    from shapely import union_all
+    from shapely.geometry import Polygon as Shape
+    from shapely.strtree import STRtree
+
+    from .shapes import copper_shape
+
+    copper: dict[int, list] = {}
+    for r in board.regions:
+        if r.polygon is not None and not (r.cutout or r.keepout) and (shape := copper_shape("regions", r)) is not None:
+            copper.setdefault(r.polygon, []).append(shape)
+    pours = sorted((q for q in board.polygons if q.index in copper and q.layer is not None and encloses(q.outline)), key=lambda q: (q.pour_index, q.index))
+    frames = [Shape(flatten(q.outline)).buffer(0) for q in pours]
+    poured = {q.index: union_all(copper[q.index]) for q in pours}
+    before, moved = ([set() for _ in pours] for _ in range(2))  # 第几个 → 铜皮说明在它之前灌的；其中原来排在它后面的
+    for a, b in STRtree(frames).query(frames, predicate="intersects").T.tolist() if pours else ():
+        if a < b and pours[a].layer == pours[b].layer and pours[a].net != pours[b].net:
+            shared = frames[a].intersection(frames[b])
+            early, late = (poured[pours[k].index].intersection(shared).area for k in (a, b))
+            if late > 0.2 * shared.area and early < 0.25 * late:
+                before[a].add(b)
+                moved[a].add(b)
+            elif early > 0.2 * shared.area and late < 0.25 * early:  # 本来就对的，挪别的时候不能弄反
+                before[b].add(a)
+    if not any(moved):
+        return {q.index: q.pour_index for q in pours}, 0
+    # 从后往前排，每次取次序最大、又没有谁要排在它后面的。先后绕成圈的，没有哪种次序能全照顾到，先顾原来排反的
+    held, held_back = (Counter(k for earlier in graph for k in earlier) for graph in (before, moved))
+    order, rest = [], list(range(len(pours)))
+    while rest:
+        k = next((k for k in reversed(rest) if not held[k]), None)
+        k = k if k is not None else next((k for k in reversed(rest) if not held_back[k]), rest[-1])
+        rest.remove(k)
+        order.append(k)
+        held.subtract(before[k])
+        held_back.subtract(moved[k])
+    return {pours[k].index: n for n, k in enumerate(reversed(order))}, len(set().union(*moved))
+
+
+def _pour_frame(q: Polygon, frame: Frame) -> list[tuple]:
+    """铺铜的外框。中间有空洞的，Altium 用零宽的缝把空洞接到外圈上，客户端重灌时会把空洞灌满（加测 X79 多出 824 mm²），见 _slit()。"""
+    from shapely.geometry import Polygon as Shape
+
+    from .shapes import copper_shape, polygons_in
+
+    ring = _oriented(_outline_ring(q.outline, frame), clockwise=True)
+    if Shape(_flat(ring)).is_valid:
+        return ring
+    outline = [frame.xy(x, y) for x, y in flatten(q.outline)]
+    whole = max(polygons_in(copper_shape("regions", Region(0, 1, None, None, None, False, 0, tuple(Vertex(x, y) for x, y in outline)))), key=lambda p: p.area, default=None)
+    return _slit(whole) if whole is not None and any(Shape(h).area > 100 * MIN_AREA for h in whole.interiors) else ring
+
+
 def _pours(pcb: Document, ids: IdMaker, conv: Converter) -> None:
     """铺铜：POUR 是外框和设置，POURED 是灌好的铜皮，坐标单位是 10 mil。客户端打开和导出时原样用 POURED，用户重灌时才按规则重新算。
 
     fineness（最小覆铜细度）对应 Altium 的“去掉细颈”，但只能写 0：不是 0 时，客户端导出会给灌好的铜皮描一圈边，铜就变样了。
     """
     frame, names = Frame(conv.layers), Counter()
-    empty = 0
+    empty, (order, moved) = 0, _pour_order(conv.board)
     for q in conv.board.polygons:
         pieces = conv.pours.get(q.index)
         if not pieces:
@@ -1554,16 +1687,20 @@ def _pours(pcb: Document, ids: IdMaker, conv: Converter) -> None:
         pour = ids.hex16("pour", q.index)
         pcb.add("POUR", pour, {
             "partitionId": "", "groupId": 0, "layerId": conv.layers(q.layer), "locked": False, "zIndex": -1, "netName": conv.net(q.net), "width": FILL_STROKE,
-            "name": q.name if names[q.name] == 1 else f"{q.name}_{names[q.name] - 1}", "order": q.pour_index,
-            "path": [_ring_tokens(_oriented(_outline_ring(q.outline, frame), clockwise=True))],
+            "name": q.name if names[q.name] == 1 else f"{q.name}_{names[q.name] - 1}", "order": order.get(q.index, q.pour_index),
+            "path": [_ring_tokens(_pour_frame(q, frame))],
             "pourType": {"pourType": "SOLID", "fineness": 0}, "keepIsland": q.settings.get("REMOVEDEAD") != "TRUE",
         })
         pcb.add("POURED", json.dumps(["POURED", pour], separators=(",", ":")), {"pourFill": [
             {"id": ids.hex16("poured", q.index, k), "fill": True, "strokeWidth": 0, "path": [ring_path([(x / 10, y / 10, num(s, 6) if s else 0) for x, y, s, _, _ in ring]) for ring in rings]}
             for k, rings in enumerate(pieces)]})
+    if moved:
+        conv.note(CHANGED, "铺铜的次序按实际的先后写：照原来的次序全部重灌，它们会被别的铺铜盖掉", moved)
     if empty:
         conv.note(PENDING, "没有灌出铜皮的铺铜没有写出", empty)
-    fixed = sum(1 for q in conv.board.polygons if q.index not in conv.pours and (q.layer is None or not is_plane(q.layer)))
+    if shelved := sum(q.shelved for q in conv.board.polygons):
+        conv.note(PENDING, "搁置（Shelve）的铺铜没有写出：Altium 输出制造文件时也没有它们。要用的话，在 Altium 里恢复以后重新转，或者在嘉立创EDA 里重画", shelved)
+    fixed = sum(1 for q in conv.board.polygons if q.index not in conv.pours and not q.shelved and (q.layer is None or not is_plane(q.layer)))
     if fixed:
         conv.note(PENDING, "网格状的铺铜，以及画在阻焊、丝印等层上的铺铜，照灌好的样子写，不能重新灌", fixed)
 

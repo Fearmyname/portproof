@@ -23,12 +23,13 @@ from shapely.strtree import STRtree
 from . import __version__, client as eda, eprj3
 from .artwork import (LayerResult, Motion, Source, board_contours, compare_contours, compare_layer, explain, gerber_files, gerber_lines, gerber_shape, joined,
                       layer_list, outline_shape, owner)
-from .connectivity import ConnectivityReport, compare_connectivity, connect, holes_from_board, holes_from_drills, settled_holes, unique_holes
+from .connectivity import Connectivity, ConnectivityReport, compare_connectivity, connect, holes_from_board, holes_from_drills, settled_holes, split_off, unique_holes
 from .fonts import drawn_shape
 from .ir import MULTI_LAYER, TOP_LAYER, UNITS_PER_MIL, Board, is_plane, mm
 from .notes import ASSUMED, LOST, PENDING
 from .precheck import Check, FabSet, PrecheckReport, _iter_files, align, load_sources, precheck
 from .project import VerifyError, project_digest, sha256
+from .shapes import polygons_in
 
 SCHEMA = "portproof/certificate/1"
 PIN_TOLERANCE = 0.2  # mil：客户端接口返回的焊盘坐标只有 0.1 mil 的分辨率
@@ -162,6 +163,9 @@ def located(board: Board, notes: list[dict]) -> list[dict]:
         if kind == "layers":
             name = next((l.name for l in board.layers if l.id == index), None)
             return name and {"kind": kind, "index": index, "label": f"内电层 {name}", "net": None, "at_mm": None}
+        if kind == "copper":  # 铜皮上的一处：[层, x, y, 多出多少 mm²]，少掉的是负数
+            layer, x, y, area = index
+            return {"kind": kind, "index": index, "label": _changed(board, layer, area), "net": None, "at_mm": shown_at(board, x, y)}
         items = getattr(board, kind) if kind in ("pads", "vias", "texts", "regions") else ()
         if not (isinstance(index, int) and 0 <= index < len(items)):
             return None  # 记录对不上源文件，例如换过源文件
@@ -174,6 +178,10 @@ def located(board: Board, notes: list[dict]) -> list[dict]:
         return {"kind": kind, "index": index, "label": owner(board, kind, item), "net": board.net_name(net), "at_mm": shown_at(board, mm(x), mm(y))}
 
     return [{k: v for k, v in n.items() if k != "objects"} | ({"objects": [o for kind, index in n["objects"] if (o := find(kind, index))]} if n.get("objects") else {}) for n in notes]
+
+
+def _changed(board: Board, layer: int, area: float) -> str:
+    return f"{next(l.name for l in board.layers if l.id == layer)} {'多出' if area > 0 else '少掉'} {abs(area):.0f} mm²"
 
 
 def _check_dict(c: Check) -> dict:
@@ -272,8 +280,17 @@ def _areas(documents) -> dict[tuple, str]:
             for r in records if r.type == "REGION" and r.body.get("regionType") == "CONSTRAINT"}
 
 
+def _length_groups(documents) -> dict[str, set[str]]:
+    """工程里的等长组：名称 → 网络，大写。"""
+    found: dict[str, set[str]] = defaultdict(set)
+    for r in (r for d in documents if d.doc_type == "PCB" for r in d.records):
+        if r.type == "NET" and r.body and r.body.get("equalLengthGroupName"):
+            found[r.body["equalLengthGroupName"]].add(json.loads(r.id)[1].upper())
+    return dict(found)
+
+
 def _check_groups(board: Board, read: dict, documents: Iterable = ()) -> Check:
-    """网络类和差分对，与 PcbDoc 逐个对照；约束区域用的规则，与工程文件对照。
+    """网络类和差分对，与 PcbDoc 逐个对照；等长组、约束区域用的规则，与工程文件对照。
     嘉立创EDA 里一个网络只能属于一个网络类，同时属于几个的，在哪个里都算对。
 
     网络名不分大小写：客户端的接口把名称都变成了大写。
@@ -282,8 +299,8 @@ def _check_groups(board: Board, read: dict, documents: Iterable = ()) -> Check:
     exists = {n.name.upper() for n in board.nets}
     wanted = {c.name: {n.upper() for n in c.members} & exists for c in board.classes_of("net")}
     pairs = {(d.name, upper(d.positive), upper(d.negative)) for d in board.diff_pairs if upper(d.positive) and upper(d.negative)}
-    areas = _areas(documents)
-    details = {"classes": len(wanted), "pairs": len(pairs), "areas": len(areas)}
+    areas, lengths = _areas(documents), _length_groups(documents)
+    details = {"classes": len(wanted), "pairs": len(pairs), "areas": len(areas), "lengths": len(lengths)}
     if read.get("classes") is None or read.get("pairs") is None:
         return Check("groups", "网络类和差分对", "skip", "这一版客户端读不出来", details)
     found = {c["name"]: {n.upper() for n in c["nets"]} for c in read["classes"]}
@@ -294,9 +311,13 @@ def _check_groups(board: Board, read: dict, documents: Iterable = ()) -> Check:
     problems += [f"差分对 {name}（{a} / {b}）没有" for name, a, b in sorted(pairs - now)] + [f"差分对 {name}（{a} / {b}）是多出来的" for name, a, b in sorted(now - pairs, key=str)]
     if areas and read.get("areas") is not None:
         problems += [f"约束区域 {name} 的规则没有读到" for key, name in areas.items() if key not in set(map(tuple, read["areas"]))]
+    if lengths and read.get("lengths") is not None:
+        seen = {g["name"]: {n.upper() for n in g["nets"]} for g in read["lengths"]}
+        problems += [f"等长组 {name} 的网络与工程里写的不同" for name, nets in lengths.items() if seen.get(name) != nets]
     if problems:
         return Check("groups", "网络类和差分对", "fail", f"有 {len(problems)} 处不同", details, problems[:10])
     alike = f"{len(wanted)} 个网络类、{len(pairs)} 个差分对都一致" if wanted or pairs else "PcbDoc 里没有，工程里也没有"
+    alike += f"；{len(lengths)} 个等长组都读到了" if lengths and read.get("lengths") is not None else ""
     return Check("groups", "网络类和差分对", "pass", alike + (f"；{len(areas)} 个约束区域的规则都读到了" if areas and read.get("areas") is not None else ""), details)
 
 
@@ -413,7 +434,7 @@ def touching_nets(source: Source) -> set[frozenset[str]]:
     return found
 
 
-VIOLATIONS = {"Safe Spacing": "间距", "Other Spacing": "孔间距", "Track Error": "线宽", "Via Size": "过孔大小", "Differential Pair Error": "差分对", "No Connection": "未连接", "Net Length Error": "线长"}
+VIOLATIONS = {"Safe Spacing": "间距", "Other Spacing": "孔间距", "Track Error": "线宽", "Via Size": "过孔大小", "Differential Pair Error": "差分对", "No Connection": "未连接", "Net Length Range": "线长", "Net Length Tolerance": "等长"}
 
 
 def _check_drc(documents, drc: list, known: set[frozenset[str]] = frozenset()) -> Check:
@@ -691,7 +712,7 @@ def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: P
         again = {k: gerber_shape(*files[k], board, offset) if k in files else Polygon() for k in ids}
         if any(l.plane for l in board.layers):
             cert.checks.append(_check_rebuilt(cert, again, reference, holes))
-        cert.checks.append(_check_repour(cert, compare_connectivity(board, now, connect(board, again, client_holes, places)), copper, again))
+        cert.checks.append(_check_repour(cert, now, connect(board, again, client_holes, places), copper, again))
 
 
 def _check_outline(cert: Certificate, exported: Path, offset) -> Check:
@@ -712,25 +733,42 @@ def _check_outline(cert: Certificate, exported: Path, offset) -> Check:
     return Check("outline", "板框", "pass", f"板框 {box[2] - box[0]:.2f} × {box[3] - box[1]:.2f} mm" + (f"，连同 {len(wanted) - 1} 处板内开槽" if len(wanted) > 1 else "") + "，形状一致", details)
 
 
-def _check_repour(cert: Certificate, r: ConnectivityReport, before: dict, after: dict) -> Check:
+def _changes(before: dict, after: dict, total: float) -> list[tuple[int, float, float, float]]:
+    """重灌以后铜皮变化大的地方，从大到小：(层, x, y, 多出多少 mm²)。小板子上 1% 就算大，大板子上 20 mm² 就算。"""
+    enough = max(2.0, min(20.0, total / 100))
+    found = [(k, *part.representative_point().coords[0], sign * part.area) for k in after for sign, shape in ((1, after[k].difference(before[k])), (-1, before[k].difference(after[k])))
+             for part in polygons_in(shape.buffer(-0.05).buffer(0.05)) if part.area >= enough]
+    return sorted(found, key=lambda f: -abs(f[3]))
+
+
+def _check_repour(cert: Certificate, now: Connectivity, then: Connectivity, before: dict, after: dict) -> Check:
     """把铺铜和内电层全部重灌以后，连通关系变不变。用户改了板子就要重灌，铜皮由客户端按自己的办法重新算，不比形状。
     只比重灌前后：灌之前就断开、连错的，已经在“连通性”里说过了（29 号的官方导入）。
 
     断开的不算差异：交到用户手上的工程是原样的，重灌以后客户端的 DRC 也会报“未连接”。记进转换说明，让用户心里有数。
     多数不是规则没有带全，就是原设计的铺铜本来就旧了，在 Altium 里重灌也会断。连到别的网络上才算没通过。
+    铜皮变化大的地方也记下来：加测时靠它查出了没有带对的禁止区和铺铜外框。
     """
-    board = cert.board
+    board, r = cert.board, compare_connectivity(cert.board, now, then)
+    broken = split_off(now, then)
     net = lambda k: board.net_name(board.pads[k].net)
     shorts = [(a, b) for a, b in r.merged if net(a) and net(b) and net(a) != net(b)]
     name = lambda k: (board.components[board.pads[k].component].designator if board.pads[k].component is not None else "自由焊盘") + "." + board.pads[k].name
     total, moved = sum(before[k].area for k in after), sum(before[k].symmetric_difference(after[k]).area for k in after)
-    details = {"broken": len(r.broken), "shorts": len(shorts), "changed_mm2": round(moved, 2), "copper_mm2": round(total, 2)}
+    details = {"broken": len(broken), "shorts": len(shorts), "changed_mm2": round(moved, 2), "copper_mm2": round(total, 2)}
     size = f"铜皮的出入占 {moved / total:.1%}" if total else "没有铜皮"
+    places = [] if shorts or not total else _changes(before, after, total)
+    if places:
+        size += f"，大的有 {len(places)} 处"
+        details["places"] = [{"layer": k, "at_mm": cert.point(x, y), "area_mm2": round(area, 1)} for k, x, y, area in places[:50]]
+        necks = any(area > 0 for *_, area in places) and any(q.settings.get("REMOVENECKS") == "TRUE" for q in board.polygons)
+        cert.notes = [*(cert.notes or []), {"note": "重新灌铜以后铜皮变化大的地方，灌完要看一眼" + ("。多出来的多半是原来嫌太窄没有灌的，重灌之前在铺铜属性里打开“制造优化”会接近一些" if necks else ""), "count": len(places), "effect": PENDING,
+                                            "objects": [["copper", [k, x, y, area]] for k, x, y, area in places[:50]]}]
     if shorts:
         return Check("repour", "重灌铺铜", "fail", f"在客户端里把铺铜全部重灌一遍，有 {len(shorts)} 处不同网络连在一起了", details, [f"{net(a)} 与 {net(b)} 连在一起了，例如 {name(a)} 与 {name(b)}" for a, b in shorts[:5]])
-    if r.broken:
-        cert.notes = [*(cert.notes or []), {"note": "重新灌铜以后会断开的连接，灌完要在客户端里补上", "count": len(r.broken), "effect": PENDING, "objects": [["pads", k] for pair in r.broken for k in pair][:200]}]
-        return Check("repour", "重灌铺铜", "pass", f"在客户端里把铺铜全部重灌一遍，没有短路，{size}；有 {len(r.broken)} 处会断开，见转换说明", details)
+    if broken:
+        cert.notes = [*(cert.notes or []), {"note": "重新灌铜以后会断开的连接，灌完要在客户端里补上", "count": len(broken), "effect": PENDING, "objects": [["pads", k] for k in dict.fromkeys(k for pair in broken for k in pair)][:200]}]
+        return Check("repour", "重灌铺铜", "pass", f"在客户端里把铺铜全部重灌一遍，没有短路，{size}；有 {len(broken)} 处会断开，见转换说明", details)
     return Check("repour", "重灌铺铜", "pass", f"在客户端里把铺铜全部重灌一遍，连通关系不变，{size}", details)
 
 

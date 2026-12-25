@@ -246,26 +246,40 @@ def outline(font: TrueType, line: str, height: float):
 
 
 def text_shape(board: Board, text: Text):
-    """TrueType 文字在板上的形状，单位与 IR 相同。画不出来的返回 None：字体没有嵌在文件里，有好几行，
+    """TrueType 文字在板上的形状，单位与 IR 相同。画不出来的返回 None：字体没有嵌在文件里，没有文字框却有好几行，
     或者是 .Layer_Name 这样输出时才换成内容的特殊字符串。"""
-    if text.font_type != 1 or board.fonts is None or len(text.text.splitlines()) != 1 or re.match(r"\s*\.[A-Za-z_]", text.text):
+    lines = text.text.splitlines()
+    if text.font_type != 1 or board.fonts is None or not lines or len(lines) > 1 and not text.framed or any(re.match(r"\s*\.[A-Za-z_]", line) for line in lines):
         return None
     if text.index not in board.fonts.shapes:
         board.fonts.shapes[text.index] = _placed(board, text)
     return board.fonts.shapes[text.index]
 
 
-def _in_frame(text: Text, ink, length: float):
-    """固定大小的文字框里的字，按对齐方式挪到位。放不下要换行的、反白又靠下对齐的（没有见过）返回 None。"""
-    from shapely import affinity
+def _in_frame(text: Text, font: TrueType):
+    """固定大小的文字框里的字，按对齐方式摆好。有字体里没有的字，或者放不下、要换行的，返回 None。
 
-    (width, height), (_, y0, _, y1), margin = text.box, ink.bounds, text.margin if text.inverted else 0
+    一行一行按墨迹往下排：上一行墨迹的底边到下一行墨迹的顶边，隔着大写字母高度的 20%；空行也占一个大写字母的高度。
+    整块墨迹再靠上、居中或者靠下。在 5 种字体、8 块板子的原厂丝印上量出来的，差几微米（盲测 B12、B20、D22、D35，加测 X17、X30、X72、X74）。
+    """
+    from shapely import affinity
+    from shapely.ops import unary_union
+
+    (width, height), margin = text.box, text.margin if text.inverted else 0
     column, row = divmod(text.justification - 1, 3)
-    if length > width - 2 * margin + UNITS_PER_MIL or row == 2 and text.inverted:
+    lines = [outline(font, line, text.height) if line.strip() else (None, 0.0) for line in text.text.splitlines()]
+    capital = outline(font, "H", text.height) if len(lines) > 1 else (None, 0.0)
+    if capital is None or any(line is None or line[1] > width - 2 * margin + UNITS_PER_MIL for line in lines):
         return None
-    across = (margin, (width - length) / 2, width - margin - length)[column]
-    up = (height - margin - y1, (height - y0 - y1) / 2, 0.0)[row]  # 靠下时基线落在框的底边上
-    return affinity.translate(ink, across, up)
+    tall = capital[0].bounds[3] if capital[0] else 0.0
+    spans = [(ink.bounds[1], ink.bounds[3]) if ink else (0.0, tall) for ink, _ in lines]
+    total = sum(y1 - y0 for y0, y1 in spans) + 0.2 * tall * (len(lines) - 1)
+    top, placed = (height - margin, (height + total) / 2, margin + total)[row], []
+    for (ink, length), (y0, y1) in zip(lines, spans):
+        if ink:
+            placed.append(affinity.translate(ink, (margin, (width - length) / 2, width - margin - length)[column], top - y1))
+        top -= y1 - y0 + 0.2 * tall
+    return unary_union(placed) if placed else None
 
 
 def _placed(board: Board, text: Text):
@@ -273,9 +287,13 @@ def _placed(board: Board, text: Text):
     from shapely.geometry import box
 
     font = board.fonts.get(text.font, text.bold, text.italic)
-    shape, length = (outline(font, text.text, text.height) if font else None) or (None, 0.0)
-    if shape is not None and text.framed:
-        shape = _in_frame(text, shape, length)
+    length = 0.0
+    if font is None:
+        shape = None
+    elif text.framed:
+        shape = _in_frame(text, font)
+    else:
+        shape, length = outline(font, text.text, text.height) or (None, 0.0)
     if shape is None:
         return None
     if text.inverted:

@@ -228,6 +228,34 @@ def test_drill_file_repeated_inside_another_is_ignored(tmp_path):
     assert len(load_sources(tmp_path).drills) == 2  # 孔不重复的文件要保留
 
 
+def test_a_second_set_of_drill_files_with_other_digits_is_ignored(tmp_path):
+    """加测 X1：输出文件夹里有两份，一份把镀铜和不镀铜的分开，小数位也不同，坐标和孔径的末位对不上。"""
+    odd = lambda value: value + round(0.37 * MIL)
+    holes = [(odd(x), odd(y), odd(d), plated) for x, y, d, plated in SAMPLE_HOLES] + [(odd(555 * MIL), odd(444 * MIL), 125 * MIL, False)]
+    (tmp_path / "b-RoundHoles.TXT").write_text(excellon_text(holes, digits=(2, 4)), encoding="utf-8")
+    for name, plated in (("b-RoundHoles-Plated.TXT", True), ("b-RoundHoles-NonPlated.TXT", False)):
+        (tmp_path / name).write_text(excellon_text([h for h in holes if h[3] == plated]), encoding="utf-8")
+    sources = load_sources(tmp_path)
+    assert [d.name for d in sources.drills] == ["b-RoundHoles.TXT"] and len(sources.drills[0].hits) == len(holes)
+    (tmp_path / "b-RoundHoles-Plated.TXT").write_text(excellon_text([(x + round(0.5 * MIL), *rest) for x, *rest in holes if rest[-1]]), encoding="utf-8")
+    assert len(load_sources(tmp_path).drills) == 2  # 挪开 0.5 mil 就不是同一批孔
+
+
+def test_drill_files_left_over_from_an_earlier_output_are_ignored(tmp_path):
+    """加测 X1：以前输出的钻孔文件留在文件夹里，坐标原点也不同。钻孔报告里列着最后一次输出了哪几个。"""
+    folder = write_set(tmp_path / "gerber")
+    (folder / "board-RoundHoles.TXT").rename(folder / "电机-RoundHoles-Plated.TXT")
+    (folder / "电机-RoundHoles.TXT").write_text(excellon_text(SAMPLE_HOLES, (OFFSET[0] + 1000 * MIL, OFFSET[1])))
+    assert check(precheck(BOARD, load_sources(folder)), "drills").details["extra"] == len(SAMPLE_HOLES)
+    report = "Layer Pair : Top Layer to Bottom Layer\r\nASCII Plated RoundHoles File : {}\r\nEIA File   : 电机.DRL\r\n"
+    (folder / "board.DRR").write_bytes(report.format("电机-RoundHoles-Plated.TXT").encode("gbk"))
+    sources = load_sources(folder)
+    assert [d.name for d in sources.drills] == ["电机-RoundHoles-Plated.TXT"] and any("电机-RoundHoles.TXT 不在钻孔报告" in w for w in sources.warnings)
+    assert precheck(BOARD, sources).verdict == "pass"
+    (folder / "board.DRR").write_bytes(report.format("别的板子.TXT").encode("gbk"))
+    assert len(load_sources(folder).drills) == 2  # 报告列出的文件不在这里，就不知道它说的是不是这一套
+
+
 STACKED = [(700 * MIL, 300 * MIL, 4 * MIL, True)]  # 三种过孔叠在同一个位置
 
 

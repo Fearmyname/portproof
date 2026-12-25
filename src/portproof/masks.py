@@ -195,7 +195,7 @@ def grown(obj, expansion: int) -> list:
         x1, y1, x2, y2 = x1 - expansion, y1 - expansion, x2 + expansion, y2 + expansion
         return [replace(obj, x1=x1, y1=y1, x2=x2, y2=y2)] if x1 < x2 and y1 < y2 else []  # 缩过了头的不能翻过来（盲测 D38）
     try:
-        from .shapes import copper_shape
+        from .shapes import copper_shape, polygons_in
     except ImportError as exc:
         raise MaskError("放大铜皮的开窗需要 shapely：python -m pip install shapely") from exc
     if (whole := copper_shape("regions", replace(obj, kind=0))) is None:
@@ -203,4 +203,4 @@ def grown(obj, expansion: int) -> list:
     shape = whole.buffer(expansion, quad_segs=12)  # copper_shape 已经把自己交叉的轮廓理顺了，直接放大会少掉一半
     corners = lambda ring: [(round(x), round(y)) for x, y in ring.coords[:-1]]
     return [replace(obj, outline=tuple(Vertex(x, y) for x, y in corners(p.exterior)), holes=tuple(tuple(corners(h)) for h in p.interiors))
-            for p in getattr(shape, "geoms", [shape]) if p.area > 0]
+            for p in polygons_in(shape) if p.area > 0]

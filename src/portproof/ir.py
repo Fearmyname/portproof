@@ -18,6 +18,7 @@ MM_PER_UNIT = 0.0254 / UNITS_PER_MIL
 TOP_LAYER = 1
 BOTTOM_LAYER = 32
 MULTI_LAYER = 74
+NO_LAYER = 0  # 不在任何一层上：搁置的铺铜和它的铜皮
 FORBID_VIAS, FORBID_TRACKS, FORBID_COPPER, FORBID_ALL = 1, 2, 4, 31  # 禁止布线的图元具体禁什么，一位一种；8 是贴片焊盘，16 是通孔焊盘
 
 _LAYER_NAMES = {
@@ -164,6 +165,15 @@ def natural_key(text: str) -> list:
 
 
 @dataclass(frozen=True)
+class Dielectric:
+    """绝缘的一层：两层铜之间的介质，或者表面的阻焊。"""
+
+    material: str
+    thickness: int
+    permittivity: float  # 介电常数
+
+
+@dataclass(frozen=True)
 class Layer:
     id: int
     name: str
@@ -171,6 +181,7 @@ class Layer:
     copper_thickness: int
     plane_net: str = ""  # 内电层整层只有一个网络时的网络名（PLANE{n}NETNAME）；分成几块时为空，看 Polygon
     pullback: int = 0  # 内电层的铜从板边内缩多少
+    below: Dielectric | None = None  # 与下一层铜之间的介质；底层没有
 
 
 @dataclass(frozen=True)
@@ -484,7 +495,7 @@ class Region:
 
 @dataclass(frozen=True)
 class Polygon:
-    """铺铜的定义：外框、网络和灌铜设置。灌出来的铜皮是 polygon 指向它的那些 Region。"""
+    """铺铜的定义：外框、网络和灌铜设置。灌出来的铜皮是 polygon 指向它的那些 Region。搁置的（shelved）层是 None。"""
 
     index: int
     name: str
@@ -494,6 +505,11 @@ class Polygon:
     pour_index: int
     outline: tuple[Vertex, ...]
     settings: dict[str, str] = field(default_factory=dict)  # GRIDSIZE、TRACKWIDTH、REMOVEDEAD 等原文
+
+    @property
+    def shelved(self) -> bool:
+        """搁置（Altium 的 Shelve）：铜皮还存在文件里，但不显示，输出制造文件时也没有。"""
+        return self.settings.get("SHELVED", "").upper() == "TRUE"
 
 
 # SmartUnions 的 UNIONTYPE。4 已核对：C3 的 14 个都在 USB 差分线网络上，KiCad 把它们导入为等长调节图案
@@ -584,6 +600,7 @@ class Board:
     custom_mask_pads: tuple[int, ...] = ()  # 在 CustomMaskShapes 里另存了开窗形状的焊盘，含义没有核对过，未采用
     lost_dimensions: tuple[tuple[int, int, int], ...] = ()  # 画在制造层上、但没有画出来的尺寸标注：(层, x, y)
     fonts: object = field(default=None, repr=False, compare=False)  # 嵌在文件里的字体，见 fonts.FontSet
+    solder_mask: tuple[Dielectric | None, Dielectric | None] = (None, None)  # 顶面、底面阻焊的材料和厚度
 
     @property
     def copper_pads(self) -> list[Pad]:
@@ -603,6 +620,13 @@ class Board:
             return True
         owner = self.components[text.component]
         return not (text.is_designator and not owner.name_on or text.is_comment and not owner.comment_on)
+
+    @property
+    def stackup(self) -> bool | None:
+        """层压结构（铜厚、介质的厚度和介电常数）能不能用。None：两层板一直是新建时自带的 12.6 mil 芯板，设计者没有设过（159 块板子里有 72 块）。"""
+        if len(self.layers) == 2 and self.layers[0].below == Dielectric("FR-4", 126000, 4.8):
+            return None
+        return bool(self.layers) and all(l.copper_thickness > 0 for l in self.layers) and all(l.below for l in self.layers[:-1])
 
     def region_net(self, region: Region) -> int | None:
         if region.net is not None or region.polygon is None:

@@ -252,7 +252,7 @@ def solve_plane(board: Board, layer: int, notes: Notes | None = None) -> Plane:
     from shapely.strtree import STRtree
 
     from .fonts import drawn_shape
-    from .shapes import copper_shape
+    from .shapes import copper_shape, polygons_in
 
     # 内电层是负片，画在上面的线、填充、区域都表示去掉铜。分割线已经让出了位置，减不减都一样；边框线在分区以外
     drawn = [copper_shape(kind, o, segments=SEGMENTS) for kind in ("tracks", "arcs", "fills", "regions") for o in getattr(board, kind)
@@ -272,7 +272,7 @@ def solve_plane(board: Board, layer: int, notes: Notes | None = None) -> Plane:
             alone = cuts[k].relief is None and len(tree.query(shapes[k], predicate="intersects")) == 1 and area.contains_properly(shapes[k])
             (single if alone else merged).append(k)
         copper = area.difference(unary_union([shapes[k] for k in merged])) if merged else area
-        parts = [p for p in getattr(copper, "geoms", [copper]) if p.area > 0]
+        parts = [p for p in polygons_in(copper) if p.area > 0]
         holes: list[list[Ring]] = [[_ring(list(i.coords), clockwise=False) for i in p.interiors] for p in parts]
         lookup = STRtree(parts)
         for k in single:

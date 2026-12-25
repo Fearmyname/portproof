@@ -31,6 +31,7 @@ from .notes import Notes
 from .planes import solve_plane
 from .precheck import MASK_LAYERS, Sources, _iter_files, _role
 from .shapes import copper_shape
+from .shapes import polygons_in as _polygons
 
 COPPER_TOLERANCE = 0.025  # mm：一边的铜超出另一边这么多才算差异
 MASK_TOLERANCE = 0.01  # mm：阻焊、锡膏层更严
@@ -238,10 +239,6 @@ def _tiles(shape, limit: int = 150) -> list:
     return out
 
 
-def _polygons(shape) -> np.ndarray:
-    return np.array([p for p in shapely.get_parts(shape) if p.geom_type == "Polygon" and not p.is_empty], dtype=object)
-
-
 # 顶点多到 BIG 以上的图形按 CELL 见方的格子一块一块地算。网格状的铺铜，一层有两万多段走线、近二十万个小孔，整个拿去合并
 # 或者相减，要十几分钟、几 GB 内存（盲测 2 号），分块只要几秒。格子从坐标零点划起，各个图形的划法相同，算的时候一格对一格。
 # 这样得到的大图形由沿格子边紧挨着的许多块组成：面积、点在不在里面都对，但不能直接整个拿去做布尔运算，要用下面这几个函数
@@ -355,7 +352,8 @@ def _beyond(a, b, distance: float) -> tuple[object, float]:
     rest = subtract(a, b)
     if rest.is_empty or b.is_empty:
         return rest, rest.area
-    parts = np.array([p for p in shapely.get_parts(rest) if p.geom_type == "Polygon" and p.area > 0], dtype=object)
+    parts = _polygons(rest)
+    parts = parts[shapely.area(parts) > 0]
     tiles = _sound(_polygons(np.array(_tiles(b), dtype=object)))
     if not len(parts) or not len(tiles):
         return unary_union(list(parts)), rest.area
@@ -393,7 +391,7 @@ def resolution(text: str) -> float:
 
 def pieces(shape) -> list[Polygon]:
     """图形拆成一块块，大的在前，数值误差造成的碎片不要。"""
-    return sorted((p for p in getattr(shape, "geoms", [shape]) if p.geom_type == "Polygon" and p.area > NOISE), key=lambda p: -p.area)
+    return sorted((p for p in _polygons(shape) if p.area > NOISE), key=lambda p: -p.area)
 
 
 # ---- 层 ----
@@ -643,7 +641,7 @@ class Source:
         for k, piece in enumerate(solve_plane(self.board, layer, Notes()).pieces):
             rings = [[(x * 0.0254, y * 0.0254) for x, y in ring.polyline()] for ring in (piece.outline, *piece.holes)]
             shape = Polygon(rings[0], rings[1:])
-            yield Primitive("planes", k, f"内电层铜皮 #{k + 1}", piece.net, shape if shape.is_valid else make_valid(shape))
+            yield Primitive("planes", k, f"内电层铜皮 #{k + 1}", piece.net, _solid(shape))
 
     def _mask(self, layer: int) -> Iterator[Primitive]:
         b = self.board

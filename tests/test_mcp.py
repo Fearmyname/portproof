@@ -221,7 +221,7 @@ def test_one_sentence_one_call(talk, fake, c1, modern):
     assert (data["verdict"], data["reference"], data["opened"], data["outdated"]) == ("PASS", "fab", True, False) and not result["isError"]
     assert text_of(result).startswith("结论：通过（PASS）") and data["certificate"] in text_of(result) and Path(data["certificate"]).is_file()
     assert Path(data["project"]).parent == c1.resolve() / "Debugger-portproof" and fake.shown[0].parent == Path(data["project"])
-    assert {n["what"] for n in data["not_migrated"]} >= {"嘉立创EDA 没有对应的设计规则（布线拓扑、扇出、测试点等），没有迁移"} and data["next_steps"]
+    assert {n["what"] for n in data["not_migrated"]} >= {"这几种设计规则没有迁移：丝印到开窗、孔径范围、最小焊环"} and data["next_steps"]
     steps = [m["params"] for m in c.progress]
     assert [s["progress"] for s in steps] == list(range(1, len(steps) + 1)) and {s["progressToken"] for s in steps} == {"p"} and any("找到原厂制造文件" in s["message"] for s in steps)
     assert ("resultType" in result) == modern

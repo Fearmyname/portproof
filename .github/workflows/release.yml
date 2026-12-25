@@ -1,0 +1,64 @@
+name: Windows 免安装包
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]           # 打标签：试跑通过以后建一个草稿版本，要人看过、点了发布才公开
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: 组装并试跑
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: 标签与版本号一致
+        if: startsWith(github.ref, 'refs/tags/')
+        run: test "$GITHUB_REF_NAME" = "v$(python -c 'import portproof; print(portproof.__version__)')"
+      - name: 组装
+        run: python tools/bundle.py
+      - name: 准备试跑：冒充客户端的脚本要用的库，测试工程 C1
+        run: |
+          python -m pip install numpy shapely
+          python -m portproof fetch C1
+      - name: 试跑：拖放、双击、接到 AI 助手
+        run: python tools/try_bundle.py dist/*-windows.zip
+      - name: 给 uv、pip 用的安装包
+        run: python -m pip wheel . --no-deps --wheel-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portproof
+          path: dist/*
+          if-no-files-found: error
+
+  draft:
+    name: 草稿版本
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: portproof
+          path: dist
+      - name: 建草稿
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "迁证 PortProof ${GITHUB_REF_NAME#v}" --generate-notes ./*

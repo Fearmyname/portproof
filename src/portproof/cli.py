@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import signal
 import sys
 import threading
+import webbrowser
 from pathlib import Path
 
 from . import __version__
@@ -170,12 +172,23 @@ def _fab(args: argparse.Namespace, case: Case | None) -> dict:
     return {"fab": folder, "search": folder is None and case is None and not args.no_gerber}
 
 
-def _finish(result, as_json: bool) -> int:
+def _show_page(page: Path) -> None:
+    """在浏览器里打开证书。打不开不影响结果。"""
+    if os.name == "nt":
+        with contextlib.suppress(OSError):
+            os.startfile(page.resolve())  # 中文路径转成 file:// 链接，Windows 不一定认得
+    else:
+        webbrowser.open(page.resolve().as_uri())
+
+
+def _finish(result, as_json: bool, browse: bool = False) -> int:
     from .certificate import to_text
 
     data = result.data
     opened = "（已在嘉立创EDA 里打开）" if result.opened else ""
-    print(json.dumps(data, ensure_ascii=False, indent=2) if as_json else to_text(data, display(result.project) + opened, display(result.html)))
+    print(json.dumps(data, ensure_ascii=False, indent=2) if as_json else to_text(data, display(result.project) + opened, display(result.html)), flush=True)
+    if browse:
+        _show_page(result.html)
     return _EXIT[data["verdict"]]
 
 
@@ -184,7 +197,7 @@ def cmd_migrate(args: argparse.Namespace) -> int:
 
     path, case = _resolve_target(args)
     out = args.out or (Path("out/migrate") / case.id if case else None)
-    return _finish(migrate.migrate(path, out, **_fab(args, case), client=args.client, show=not args.no_open, codepage=args.codepage, progress=_progress), args.json)
+    return _finish(migrate.migrate(path, out, **_fab(args, case), client=args.client, show=not args.no_open, codepage=args.codepage, progress=_progress), args.json, args.browse)
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
@@ -246,6 +259,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("target", metavar="文件或用例", help="PcbDoc 路径；也可以给它所在的文件夹、.PrjPcb，或用例编号（如 C1）")
     p.add_argument("-o", "--out", type=Path, default=None, help="输出目录；默认在 PcbDoc 旁边新建 <文件名>-portproof")
     p.add_argument("--no-open", action="store_true", help="做完后不打开工程")
+    p.add_argument("--browse", action="store_true", help="做完后在浏览器里打开证书")
     fab_options(p)
     p.set_defaults(func=cmd_migrate)
 
@@ -300,6 +314,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--wait", type=float, default=45, metavar="秒", help="一次调用最多等多久就先答复一次，默认 45；助手的工具超时比 60 秒短时改小")
     p.set_defaults(func=cmd_mcp)
     return parser
+
+
+COMMANDS = ("migrate", "verify", "report", "cases", "fetch", "inspect", "precheck", "convert", "mcp")
 
 
 def _cut_short(number: int, _frame) -> None:

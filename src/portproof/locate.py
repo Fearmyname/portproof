@@ -77,21 +77,27 @@ def listed(boards: list[Path], root: Path) -> str:
     return "".join(lines) + (f"\n  …共 {len(boards)} 个" if len(boards) > 12 else "")
 
 
+def belonging(path: Path) -> tuple[list[Path], Path]:
+    """文件夹或 .PrjPcb 里的板子，和列出来时的起点。别的文件没有。"""
+    if path.is_dir():
+        return boards_in(path), path
+    if path.suffix.lower() == ".prjpcb" and path.is_file():
+        return _boards_of_project(path), path.parent
+    return [], path.parent
+
+
 def locate(target: str | Path) -> Path:
     """用户说的板子对应哪个 PcbDoc 文件。
 
     可以给 .PcbDoc，也可以给 .PrjPcb 或放着它们的文件夹，里面只有一块板就用它。
     """
     path = as_path(target)
-    if path.is_dir():
-        boards, root = boards_in(path), path
-    elif path.suffix.lower() == ".prjpcb" and path.is_file():
-        boards, root = _boards_of_project(path), path.parent
-    elif path.is_file():
+    boards, root = belonging(path)
+    if path.is_file() and path.suffix.lower() != ".prjpcb":
         if path.suffix.lower() == ".schdoc":
             raise LocateError(f"{path.name} 是原理图。目前只能迁移 PCB，请给 .PcbDoc 文件")
         return path
-    else:
+    if not path.exists():
         near = boards_in(path.parent) if path.parent.is_dir() and path.parent != path else []
         relative = "" if path.is_absolute() else f"（相对路径，当前目录是 {Path.cwd()}；请改用完整路径）"
         raise LocateError(f"找不到 {path}{relative}" + (f"。{path.parent} 里有这些 PcbDoc：{listed(near, path.parent)}" if near else ""))

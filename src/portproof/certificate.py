@@ -91,7 +91,7 @@ def advice(data: dict) -> list[str]:
         return [confirm, f"{recheck}，就能得出明确的结论。"]
     if verdict == "INCOMPLETE":
         return ["工程已经转换好，但没有核对过，不能当作没问题。",
-                f"先解决上面“没有做”的原因，再运行一次。电脑上没有嘉立创EDA 专业版的，到 {DOWNLOAD} 下载 4.1.70 及以上版本。"]
+                f"先解决上面说的原因，再运行一次。电脑上没有嘉立创EDA 专业版的，到 {DOWNLOAD} 下载 4.1.70 及以上版本。"]
     causes = {d["cause"] for d in data["differences"]}
     lines = ["先不要拿这份工程去制板。每处差异的局部图在 certificate.html 里。"]
     if data["project"].get("changed"):

@@ -145,12 +145,13 @@ python -m pytest
 - `tests/test_cases.py`：在 C1–C4 四个真实工程上，核对读取结果与清单里的预期值、各存储区条数与 Header 声明值、网表自洽性、文本来源、源一致性预检的结论，以及内电层上每个孔的图案与原厂文件是否一一对应、阻焊和锡膏的开窗与原厂文件相减有没有差别。没下载的用例会跳过，并提示先运行 `portproof fetch`。
 - `tests/test_verify.py`：一条命令的全流程。CI 里没有客户端，用原厂制造文件冒充它的导出，应当得出“通过”；再故意去掉一个焊盘、改错一个网络、让重建后的内电层断开，应当得出“有差异”并指到正确的源图元。证书的 JSON 按自带的 schema 检查。还包括：用户改过的结果不被覆盖，中途取消不留半成品，嘉立创EDA 自己导出的 Gerber 不能当作原厂文件，客户端自带的导入写的工程不误报。
 - `tests/test_mcp.py`、`tests/test_mcp_sdk.py`：MCP 服务的新旧两代协议、五个工具、长任务接着等、取消和排队；后者用官方 SDK 的客户端核对，要先 `pip install mcp`，没有装就跳过。
-- `tests/test_client.py`、`tests/test_turns.py`：用一个假的命令行程序核对客户端的启动和收尾，包括助手只给半秒就强行结束服务、两个助手同时用同一个客户端的情形。
+- `tests/test_client.py`、`tests/test_turns.py`：用一个假的命令行程序核对客户端的启动和收尾，包括助手只给半秒就强行结束服务、两个助手同时用同一个客户端，以及客户端太旧、没有激活、处在全在线模式的情形。
+- `tests/test_desktop.py`、`tests/test_bundle.py`：双击和拖放的用法，Windows 免安装包的组装。
 - `tests/test_try_models.py`：核对试用脚本自己的判断，说错的不能当成说对。
 - `tests/test_reference.py`、`tests/test_fonts.py`：原厂文件的各种导出选项和写法，嵌入字体的字形。盲测的板子上查出来的问题，都做成了合成数据的测试。
 - 其余测试用合成数据，覆盖损坏的 CFB 文件、越界索引、截断记录、代码页判定、Excellon 与 Gerber 解析、预检的平移与配对、内电层铜皮和开窗的计算、规则作用范围的判断、写出的各类记录、下载校验与断线重试。
 
-GitHub Actions 在 Linux、Windows 上用 Python 3.11 和 3.13、在 macOS 上用 3.13 跑全部测试，并用官方 MCP SDK 的 1.x 和 2.x 客户端各连接一遍，另有一个任务用 KiCad 10 做交叉核对，见 [.github/workflows/ci.yml](.github/workflows/ci.yml)。
+GitHub Actions 在 Linux、Windows 上用 Python 3.11 和 3.14、在 macOS 上用 3.14 跑全部测试，并用官方 MCP SDK 的 1.x 和 2.x 客户端各连接一遍，另有一个任务用 KiCad 10 做交叉核对，见 [.github/workflows/ci.yml](.github/workflows/ci.yml)。[release.yml](.github/workflows/release.yml) 组装 Windows 免安装包，再在 Windows 上照用户的做法试跑：拖放、双击、接到 AI 助手上，只有客户端是冒充的。
 
 ## 源一致性预检
 
@@ -399,6 +400,7 @@ src/portproof/
   errors.py     预料之中的错误，以及怎么对用户说
   cases.py      测试工程清单、下载与校验
   cli.py        命令行：migrate、verify、report、convert、inspect、precheck、cases、fetch、mcp
+  desktop.py    不用记命令的用法：双击启动文件，或者把板子拖上去
 skills/portproof/  给 AI 助手的 Agent Skill
 .claude-plugin/    Claude Code 插件清单，一步装好 Skill 和 MCP 服务
 tests/
@@ -408,12 +410,15 @@ tests/
   blind3.toml   验收之前加测的 83 块板子，格式相同
   synthetic.py  合成测试数据：最小 CFB 文件、PcbDoc 记录、钻孔与 Gerber 文件
   fake_client.py  冒充嘉立创EDA 客户端：读回照工程文件给，导出用原厂文件代替
+  fake_lceda.py   同上，做成单独的程序，命令和回答的格式与真的一样
   test_*.py     单元测试与用例测试
 tools/
   kicad_crosscheck.py  用 KiCad 导入同一批 PcbDoc，与读取结果逐项对照（CI 里运行）
   client_import.py     让客户端自带的导入转一遍，再用同一套办法核对；对比页的结果就是这样量的
   drc_reasons.py       在客户端里跑 DRC，按原设计的规则给每条违规找出原因
   try_models.py        让各家模型在 Qwen Code 里用 PortProof，自动核对做得对不对
+  bundle.py            组装 Windows 免安装包：Python 官方的免安装版，加上两个库和本仓库的源码
+  try_bundle.py        在 Windows 上照用户的做法试跑免安装包
 docs/
   ai-assistants.md  在 AI 助手里用：安装、五个工具、常见问题
   model-trials.md   9 家国产厂商模型的试用记录，附回答原文

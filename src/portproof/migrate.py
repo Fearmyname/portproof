@@ -122,6 +122,7 @@ def run(board: Board, source: Path, out: Path, *, fab: Path | FabSet | None, cli
         staged = Path(temp) / "result"
         draft = conversion.write(staged)
         write_record(draft, source, notes)
+        progress("连接嘉立创EDA")
         try:
             with eda.Client(client, stop) as app:
                 cert = verify(board, source, draft, fab=fab, client=app, notes=notes, exported=staged / "gerber", progress=progress)
@@ -137,8 +138,9 @@ def run(board: Board, source: Path, out: Path, *, fab: Path | FabSet | None, cli
         except eda.ClientError as exc:
             progress(f"客户端没法用：{exc}")
             cert = verify(board, source, draft, fab=fab, notes=notes)
+            cert.trouble = str(exc)
             for item in cert.checks:
-                item.summary = f"没有做：{exc}"
+                item.summary = "客户端没法用，没有做"
             return _publish(cert, staged, draft, out, client)
 
 
@@ -182,6 +184,7 @@ def check(project: Path, source: Path | None = None, out: Path | None = None, *,
     fab = _reference(source, board, fab, search, progress)
     notes = record["notes"] if record and record.get("sha256") == sha256(source) else None
     out = out or project.resolve().parent
+    progress("连接嘉立创EDA")
     with eda.Client(client, stop) as app:
         cert = verify(board, source, project, fab=fab, client=app, notes=notes, converted=record is not None, progress=progress)
     if record and record.get("digest"):

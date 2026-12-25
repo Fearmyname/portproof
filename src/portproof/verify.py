@@ -63,6 +63,7 @@ class Certificate:
     exported: Path | None = None
     gaps: list[dict] = field(default_factory=list)  # 原厂文件与从 PcbDoc 读出来的不同的地方，工程跟的是 PcbDoc 的读取结果
     changed: bool | None = None  # 工程在转换以后有没有被改动过；不是本工具转换的，不知道
+    trouble: str = ""  # 客户端为什么没法用
     created: datetime = field(default_factory=lambda: datetime.now().astimezone())
 
     @property
@@ -101,7 +102,8 @@ class Certificate:
         if self.verdict == "REVIEW":
             count = sum(n["count"] for n in self.notes or [] if n["effect"] in (LOST, ASSUMED))
             return f"各项比对都与{against}一致，但有 {count} 个对象没有迁移或按推测处理，又没有原厂制造文件可以对照，需要人工确认。"
-        return "没有验完：" + "、".join(c.title for c in self.checks if c.status == "skip" and c.key in _REQUIRED) + "没有做，不能下结论。"
+        undone = "、".join(c.title for c in self.checks if c.status == "skip" and c.key in _REQUIRED)
+        return f"没有验完：{undone}没有做，不能下结论。" + (f"原因：{self.trouble}" if self.trouble else "")
 
     def point(self, x: float, y: float) -> list[float]:
         return shown_at(self.board, x, y)

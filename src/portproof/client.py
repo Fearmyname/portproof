@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -25,10 +26,16 @@ from pathlib import Path, PurePosixPath
 MOVE = 100  # mil：保存重开检查里把器件移动多远
 _CLEANUP = {"session", "stop", "doctor"}  # 取消以后还要执行的命令：关掉自己打开的窗口
 _LET_FINISH = _CLEANUP | {"open"}  # 取消时不中断的命令：打开到一半就杀掉，会留下一个没人管的隐藏窗口
+_OLDEST = (4, 1, 70)  # 从这一版起客户端才带命令行
+_UPGRADE = "请升级到 4.1.70 及以上版本再试"
 
 
 class ClientError(RuntimeError):
     """找不到客户端，或者命令执行失败。"""
+
+
+class Silent(ClientError):
+    """客户端没有在规定的时间内回答。"""
 
 
 class WindowGone(ClientError):
@@ -56,6 +63,16 @@ def find_client(given: str | Path | None = None) -> Path:
         if path and Path(path).is_file():
             return Path(path)
     raise ClientError("找不到嘉立创EDA 专业版。请先安装 4.1.70 及以上版本；装在别处的，用 --client 或环境变量 LCEDA_PRO 指定可执行文件")
+
+
+def installed_version(executable: Path) -> tuple[int, ...] | None:
+    """安装目录里写着的客户端版本。没有写的返回 None。"""
+    folder = executable.resolve().parent
+    for place in (folder / "resources", folder.parent / "Resources"):  # 后一个是 macOS 的
+        with contextlib.suppress(OSError):
+            if found := re.match(r"(\d+)\.(\d+)\.(\d+)", (place / "app" / "version.txt").read_text(encoding="utf-8", errors="replace")):
+                return tuple(map(int, found.groups()))
+    return None
 
 
 def _environment() -> dict[str, str]:
@@ -153,7 +170,7 @@ class Client:
                         if self.stop.is_set() and args[0] not in _LET_FINISH:
                             raise Cancelled() from None
                         if time.monotonic() > deadline:
-                            raise ClientError(f"客户端没有在 {timeout:.0f} 秒内完成：{' '.join(args[:2])}") from None
+                            raise Silent(f"客户端没有在 {timeout:.0f} 秒内完成：{' '.join(args[:2])}") from None
             except BaseException:
                 process.kill()
                 raise
@@ -183,15 +200,23 @@ class Client:
     def _connect(self) -> "Client":
         if self.stop.is_set():
             raise Cancelled()
+        if (installed := installed_version(self.executable)) and installed < _OLDEST:
+            raise ClientError(f"装的嘉立创EDA 专业版是 {'.'.join(map(str, installed))}，还没有命令行。{_UPGRADE}")
         _ACTIVE.add(self)
         with self._in_turn(self.stop) as note:
-            doctor = self.call("doctor")
+            try:
+                doctor = self.call("doctor", timeout=150 if installed else 60)
+            except Silent:  # 旧版本不认识命令，只会打开图形界面
+                hint = "请手动打开它看一下，能正常用了再试" if installed else f"可能是版本太旧，还没有命令行。{_UPGRADE}"
+                raise ClientError(f"嘉立创EDA 专业版一直没有回答。{hint}") from None
             if not doctor.get("connected"):
                 self._known, self._before = [], self._running()
                 for attempt in range(4):  # 刚退出的客户端要过一会儿才退完，这时启动会失败
                     try:
                         self._window = self.call("open", "--headless", "true")["sessionId"]
                         break
+                    except Silent:
+                        raise ClientError("嘉立创EDA 专业版启动了，却一直没有准备好。请手动打开它看一下：要激活、要登录、要升级的先处理好；运行模式是“全在线”的，在设置里改成“半离线”。然后再试") from None
                     except ClientError:
                         if attempt == 3:
                             raise
@@ -201,13 +226,21 @@ class Client:
                 doctor = self.call("doctor")
                 if not doctor.get("connected"):
                     raise ClientError("嘉立创EDA 专业版没有启动成功，请手动打开它再试")
-            elif note.read():
-                known = [s["sessionId"] for s in self.sessions()]
-                if note.read()["session"] in known:  # 另一个 portproof 进程启动的，它走的时候会想关掉
+            else:
+                known = [s["sessionId"] for s in self.sessions()] if note.read() else []
+                if note.read().get("session") in known:  # 另一个 portproof 进程启动的，它走的时候会想关掉
                     self._known = known
                     self._window = self.call("open", "--headless", "true")["sessionId"]
+                elif self._online():
+                    raise ClientError("嘉立创EDA 正开着，运行模式是“全在线”。打开本地工程会把它切到“半离线”，可能影响你正开着的在线工程。请先保存好，退出嘉立创EDA，再试一次")
         self.version = doctor.get("bridgeVersion") or ""
         return self
+
+    def _online(self) -> bool:
+        """正开着的客户端是不是全在线模式。没有这个命令的版本，当作不是。"""
+        with contextlib.suppress(ClientError):
+            return self.call("mode", "query", timeout=60).get("mode") == "ONLINE"
+        return False
 
     def __exit__(self, *exc) -> None:
         try:

@@ -25,7 +25,7 @@ from .artwork import (LayerResult, Motion, Source, board_contours, compare_conto
                       layer_list, outline_shape, owner)
 from .connectivity import ConnectivityReport, compare_connectivity, connect, holes_from_board, holes_from_drills, settled_holes, unique_holes
 from .fonts import drawn_shape
-from .ir import MULTI_LAYER, TOP_LAYER, Board, is_plane, mm
+from .ir import MULTI_LAYER, TOP_LAYER, UNITS_PER_MIL, Board, is_plane, mm
 from .notes import ASSUMED, LOST
 from .precheck import Check, FabSet, PrecheckReport, _iter_files, align, load_sources, precheck
 from .project import VerifyError, project_digest, sha256
@@ -194,29 +194,63 @@ def project_files(project: Path) -> tuple[Path, Path]:
 # ---- 工程文件与客户端读到的内容 ----
 
 
+def _footprints_used(documents, pcb) -> list[str | None]:
+    """每个器件用的是哪个封装。迁证写在器件自己的 Footprint 属性里；客户端自带的导入只写了 Device，封装记在那个 DEVICE 文档里。"""
+    attributes, devices = defaultdict(dict), {}
+    for r in pcb.records:
+        if r.type == "ATTR" and r.body:
+            attributes[r.body.get("parentId")][r.body.get("key")] = r.body.get("value")
+    for d in documents:
+        for r in d.records if d.doc_type == "DEVICE" else ():
+            if r.type == "META" and r.body:
+                body = json.loads(r.body) if isinstance(r.body, str) else r.body
+                devices[d.uuid] = (body.get("attributes") or {}).get("Footprint")
+    own = [attributes[r.id] for r in pcb.records if r.type == "COMPONENT" and r.body]
+    return [a.get("Footprint") or devices.get(a.get("Device")) for a in own]
+
+
+def _system_fonts(documents) -> bool:
+    """有没有用系统字体写的文字。default 是客户端内置的。"""
+    return any(r.body.get("fontFamily") not in (None, "", "default") for d in documents for r in d.records if r.type in ("STRING", "ATTR") and r.body)
+
+
+def _is_line(path) -> bool:
+    """填充的轮廓是不是一条来回的直线。"""
+    outline = path[0] if isinstance(path, list) and len(path) == 1 and isinstance(path[0], list) else []
+    numbers = [v for v in outline if isinstance(v, (int, float))]
+    points = list(zip(numbers[::2], numbers[1::2]))
+    return len(points) > 2 and {v for v in outline if isinstance(v, str)} == {"L"} and Polygon(points).area < 1e-6
+
+
 def _expected_counts(documents) -> dict[str, int]:
-    """客户端应该读到的图元个数：板上的，加上每个器件的封装里接口会列出来的（焊盘、过孔、禁止区域）。"""
+    """客户端应该读到的图元个数：板上的，加上每个器件的封装里接口会列出来的（焊盘、过孔、禁止区域、圆弧）。
+
+    没有字的文字、围不出面积的填充，客户端不列出来。迁证不写这样的东西，客户端自带的导入会写。
+    """
     pcb = next(d for d in documents if d.doc_type == "PCB")
     footprints = {d.uuid: Counter(r.type for r in d.records) for d in documents if d.doc_type == "FOOTPRINT"}
-    used = [footprints.get(r.body["value"], Counter()) for r in pcb.records if r.type == "ATTR" and r.body and r.body.get("key") == "Footprint"]
-    on_board = Counter(r.type for r in pcb.records)
-    inside = {"PAD", "VIA", "REGION"}
+    used = [footprints.get(uuid, Counter()) for uuid in _footprints_used(documents, pcb)]
+    on_board = Counter(r.type for r in pcb.records if not (r.type == "STRING" and r.body and not r.body["text"] or r.type == "FILL" and r.body and _is_line(r.body.get("path"))))
+    inside = {"PAD", "VIA", "REGION", "ARC"}
     return {k: on_board[k] + (sum(f[k] for f in used) if k in inside else 0)
             for k in ("COMPONENT", "PAD", "LINE", "ARC", "VIA", "FILL", "REGION", "POLY", "STRING")}
 
 
-def _check_format(result: dict) -> Check:
-    """客户端的 format validate。
+def _check_format(result: dict, converted: bool = True) -> Check:
+    """客户端的 format validate。converted：工程是不是迁证转换的。
 
     客户端自己存盘时追加的几条 PRIMITIVE 记录缺 display 字段，而它的校验器说这个字段必填。那不是工程的问题，单独说明，
     否则用户只要在客户端里存过盘，再核对就一定不通过。
+    别的工具写的工程只作说明：客户端 4.1.128 自带的导入写出来的，它自己的校验器也不认（试过 40 个，个个报缺字段），却都能打开、能读全。
     """
     problems = [p for p in result.get("problems", []) if p.get("severity") == "error"]
     own = [p for p in problems if (p.get("code"), p.get("type"), p.get("field")) == ("SCHEMA_REQUIRED", "PRIMITIVE", "display")]
     errors, warnings = result["summary"].get("error", 0) - len(own), result["summary"].get("warning", 0)
     text = f"客户端的 format validate：{errors} 个错误，{warnings} 个警告" + (f"；另有 {len(own)} 条是客户端自己存盘时写的，它的校验器不认，不算" if own else "")
+    if errors and not converted:
+        text += "。没有迁证的转换记录，当作别的工具转换的，这一项只作说明：客户端自带的导入写出来的工程，也过不了它自己的校验。能不能读全，看“图元个数”"
     examples = [f"第 {p.get('fileLine', '?')} 行 {p.get('type', '')}：{p.get('message', '')}" for p in problems if p not in own][:10]
-    return Check("format", "格式校验", "fail" if errors else "pass", text, {"errors": errors, "warnings": warnings, "from_client": len(own)}, examples)
+    return Check("format", "格式校验", "fail" if errors and converted else "pass", text, {"errors": errors, "warnings": warnings, "from_client": len(own)}, examples)
 
 
 def _check_counts(documents, read: dict) -> Check:
@@ -228,6 +262,11 @@ def _check_counts(documents, read: dict) -> Check:
     return Check("counts", "图元个数", "pass", f"工程文件里的 {sum(want.values())} 个图元，客户端全部读到", details)
 
 
+def _name(designator: str | None) -> str | None:
+    """位号里看不见的字符不算。Altium 里清空了的位号，客户端自带的导入写成一个控制字符。"""
+    return designator and "".join(ch for ch in designator if ch.isprintable()).strip()
+
+
 def _place(pad) -> tuple[float, float]:
     """焊盘在客户端里的坐标，mm。客户端给的是铜皮的中心；Altium 给的是孔，铜皮偏在一边的焊盘两者不同。"""
     return tuple(map(mm, pad.centre(TOP_LAYER if pad.layer == MULTI_LAYER else pad.layer)))
@@ -235,13 +274,13 @@ def _place(pad) -> tuple[float, float]:
 
 def find_pads(board: Board, read: dict) -> dict[int, tuple[float, float]]:
     """客户端里各个焊盘的实际坐标，mm。只取位号和焊盘号都不重复的，才知道谁对谁。"""
-    names = Counter(c.designator for c in board.components)
-    designators, now, pads = {c[0]: c[1] for c in read["comps"]}, defaultdict(list), defaultdict(list)
-    for pad_id, number, x, y, _ in read["pads"]:
-        now[designators.get(pad_id[:16]), number].append((x * 0.0254, y * 0.0254))
+    names = Counter(_name(c.designator) for c in board.components)
+    designators, now, pads = {c[0]: _name(c[1]) for c in read["comps"]}, defaultdict(list), defaultdict(list)
+    for _, number, x, y, _, part in read["pads"]:
+        now[designators.get(part), number].append((x * 0.0254, y * 0.0254))
     for p in board.placed_pads:
-        if p.component is not None and names[board.components[p.component].designator] == 1:
-            pads[board.components[p.component].designator, p.name].append(p.index)
+        if p.component is not None and names[_name(board.components[p.component].designator)] == 1:
+            pads[_name(board.components[p.component].designator), p.name].append(p.index)
     return {old[0]: now[key][0] for key, old in pads.items() if len(old) == 1 and len(now.get(key, ())) == 1}
 
 
@@ -273,18 +312,22 @@ def moved_pads(board: Board, found: dict[int, tuple[float, float]], motions: dic
 
 def _check_pins(board: Board, read: dict, motions: dict[int, Motion]) -> Check:
     """逐个引脚对照：同一位号、同一焊盘号的位置和网络。对称器件转错 180° 只有这样才查得出来。"""
-    designators = {c[0]: c[1] for c in read["comps"]}
+    designators = {c[0]: _name(c[1]) for c in read["comps"]}
     source = defaultdict(list)
     pads = board.placed_pads
     for p in pads:
-        owner = board.components[p.component].designator if p.component is not None else None
+        owner = _name(board.components[p.component].designator) if p.component is not None else None
         source[(owner, p.name)].append((*(v / 0.0254 for v in _place(p)), board.net_name(p.net) or ""))
-    label = lambda key: f"{key[0] or '自由焊盘'}.{key[1]}"
-    misplaced, nets, unknown = [], [], []
-    for pad_id, number, x, y, net in read["pads"]:
-        key = (designators.get(pad_id[:16]), number)
+    label = lambda key: f"{'自由焊盘' if key[0] is None else key[0] or '没有位号的器件'}.{key[1]}"
+    via_there = lambda x, y, net: any(math.hypot(v.x / UNITS_PER_MIL - x, v.y / UNITS_PER_MIL - y) <= PIN_TOLERANCE and (board.net_name(v.net) or "") == net for v in board.vias)
+    misplaced, nets, unknown, vias = [], [], [], 0
+    for _, number, x, y, net, part in read["pads"]:
+        key = (designators.get(part), number)
         if key not in source:
-            unknown.append(f"{label(key)}：源文件里没有这个焊盘")
+            if key[0] is None and via_there(x, y, net):  # 两面大小不同的过孔，客户端自带的导入写成焊盘，编号是“1-2”
+                vias += 1
+            else:
+                unknown.append(f"{label(key)}：源文件里没有这个焊盘")
             continue
         px, py, want = min(source[key], key=lambda s: math.hypot(s[0] - x, s[1] - y))
         distance = math.hypot(px - x, py - y)
@@ -292,7 +335,7 @@ def _check_pins(board: Board, read: dict, motions: dict[int, Motion]) -> Check:
             misplaced.append(f"{label(key)}：位置差 {distance * 0.0254:.3f} mm")
         if net != want:
             nets.append(f"{label(key)}：源文件为 {want or '未连接'}，客户端为 {net or '未连接'}")
-    missing = max(0, len(pads) - len(read["pads"]))
+    missing = max(0, len(pads) - len(read["pads"]) + vias)
     moved = [f"器件 {m.designator} 整体移动了 ({round(m.dx, 2) + 0.0:.2f}, {round(m.dy, 2) + 0.0:.2f}) mm" + (f"，转了 {m.angle:.1f}°" if m.angle else "") for m in motions.values()]
     problems = nets + moved + misplaced + unknown + ([f"少了 {missing} 个焊盘"] if missing else [])
     details = {"pads": len(pads), "read": len(read["pads"]), "wrong_net": len(nets), "misplaced": len(misplaced), "unknown": len(unknown), "mismatch": len(nets) + len(misplaced) + len(unknown) + missing}
@@ -300,6 +343,7 @@ def _check_pins(board: Board, read: dict, motions: dict[int, Motion]) -> Check:
         return Check("netlist", "网表和引脚", "fail", f"{len(pads)} 个焊盘中，网络不同 {len(nets)} 个，位置不同 {len(misplaced)} 个，多出 {len(unknown)} 个，缺少 {missing} 个", details, problems[:10])
     buried = len(board.copper_pads) - len(pads)
     also = f"；另有 {buried} 个只在内层上的焊盘写成了铜皮，不在此列" if buried else ""
+    also += f"；有 {vias} 个过孔写成了没有位号的焊盘" if vias else ""
     return Check("netlist", "网表和引脚", "pass", f"{len(pads)} 个焊盘逐个核对，位号、焊盘号、网络和位置都一致{also}", details)
 
 
@@ -307,10 +351,10 @@ def _check_texts(board: Board, documents, read: dict) -> Check:
     """板上文字和器件描述逐字对照。封装里的文字接口不列出来，不在此列。"""
     pcb = next(d for d in documents if d.doc_type == "PCB")
     plain = lambda text: " ".join(text.split())  # 文字框里的字按框宽换过行，只比内容
-    written, seen = (Counter(map(plain, found)) for found in ((r.body["text"] for r in pcb.records if r.type == "STRING"), read["strings"]))
+    written, seen = (Counter(plain(t) for t in found if t.strip()) for found in ((r.body["text"] for r in pcb.records if r.type == "STRING"), read["strings"]))
     source = Counter(plain(t.text) for t in board.texts if t.component is None and t.text.strip() and not is_plane(t.layer) and drawn_shape(board, t) is None)
     differ = [f"板上文字 {t!r}" for t in (written - seen) + (seen - written) + (source - written)]
-    expected, found = Counter((c.designator, c.description) for c in board.components), Counter(map(tuple, read["descriptions"]))  # 位号可能重复，不能拿它当键
+    expected, found = (Counter((_name(d), text) for d, text in rows) for rows in (((c.designator, c.description) for c in board.components), read["descriptions"]))  # 位号可能重复，不能拿它当键
     instead = dict((found - expected).elements())
     differ += [f"{designator} 的描述是 {description!r}，客户端读到 {instead.get(designator, '')!r}" for designator, description in (expected - found).elements()]
     chinese = sum(1 for t in read["strings"] + [d for _, d in read["descriptions"]] if any("\u4e00" <= ch <= "\u9fff" for ch in t))
@@ -331,13 +375,14 @@ def touching_nets(source: Source) -> set[frozenset[str]]:
     return found
 
 
-def _check_drc(documents, drc: list, known: set[frozenset[str]] = frozenset()) -> Check:
-    """客户端 DRC 里两个不同网络的铜相碰。known：原设计里本来就碰在一起的网络，不算。
+def _check_drc(documents, drc: list, known: set[frozenset[str]] = frozenset(), converted: bool = True) -> Check:
+    """客户端 DRC 里两个不同网络的铜相碰。known：原设计里本来就碰在一起的网络，不算。converted：工程是不是迁证转换的。
 
-    没有网络的铜碰到焊盘不算，天线、异形焊盘本来就这样画。间距等规则没有迁移，不在这里判断。
+    没有网络的铜碰到焊盘不算，天线、异形焊盘本来就这样画。间距等规则迁证没有迁移，不在这里判断。
     """
     pcb = next(d for d in documents if d.doc_type == "PCB")
     names = {r.body["parentId"]: r.body["value"] for r in pcb.records if r.type == "ATTR" and r.body and r.body.get("key") == "Designator"}
+    pours = {r.id: r.body.get("netName") for r in pcb.records if r.type == "POUR" and r.body}
     net, label = {}, {}
     for r in pcb.records:
         if r.type == "PAD_NET":
@@ -346,6 +391,9 @@ def _check_drc(documents, drc: list, known: set[frozenset[str]] = frozenset()) -
         elif r.type == "LAYER_FILL":
             for f in r.body["fill"]:
                 net[f["id"]], label[f["id"]] = f["netName"], "内电层铜皮"
+        elif r.type == "POURED" and r.body:  # 灌出来的铜皮各有各的编号，网络写在 POUR 上
+            for f in r.body["pourFill"]:
+                net[f["id"]], label[f["id"]] = pours.get(json.loads(r.id)[1]), "铺铜"
         elif r.body and "netName" in r.body:
             net[r.id], label[r.id] = r.body["netName"], {"FILL": "铜皮", "VIA": "过孔", "PAD": "焊盘"}.get(r.type, "走线")
     touching = [(a, b) for kind, a, a_type, b, b_type, gap in drc
@@ -355,15 +403,15 @@ def _check_drc(documents, drc: list, known: set[frozenset[str]] = frozenset()) -
     if shorts:
         return Check("drc", "短路", "fail", f"客户端 DRC 报不同网络的铜相碰 {len(shorts)} 处", details, shorts[:10])
     also = f"；另有 {designed} 处，原设计里这两个网络本来就碰在一起，不算" if designed else ""
-    return Check("drc", "短路", "pass", f"客户端 DRC 没有报不同网络的铜相碰{also}；间距、线宽等规则还没有迁移，没有检查", details)
+    return Check("drc", "短路", "pass", f"客户端 DRC 没有报不同网络的铜相碰{also}；间距、线宽等规则" + ("还没有迁移，没有检查" if converted else "不在检查范围里"), details)
 
 
 def _check_round_trip(before: dict, after: dict) -> Check:
     moved = before["moved"]
     old, new = {c[0]: c for c in before["comps"]}, {c[0]: c for c in after["comps"]}
     old_pads, new_pads = {p[0]: p for p in before["pads"]}, {p[0]: p for p in after["pads"]}
-    shift = {(round(new_pads[k][2] - p[2], 1), round(new_pads[k][3] - p[3], 1), new_pads[k][4] == p[4]) for k, p in old_pads.items() if k.startswith(moved) and k in new_pads}
-    others = [c[1] for k, c in old.items() if k != moved and new.get(k) != c] + [k for k, p in old_pads.items() if not k.startswith(moved) and new_pads.get(k) != p]
+    shift = {(round(new_pads[k][2] - p[2], 1), round(new_pads[k][3] - p[3], 1), new_pads[k][4] == p[4]) for k, p in old_pads.items() if p[5] == moved and k in new_pads}
+    others = [c[1] for k, c in old.items() if k != moved and new.get(k) != c] + [k for k, p in old_pads.items() if p[5] != moved and new_pads.get(k) != p]
     name = old[moved][1]
     if not others and len(old) == len(new) and moved in new and abs(new[moved][2] - old[moved][2] - eda.MOVE) < 0.01 and shift <= {(float(eda.MOVE), 0.0, True)}:
         return Check("round_trip", "保存重开", "pass", f"在工程的副本里把 {name} 移动 {eda.MOVE} mil，保存、关闭、重新打开，只有它变了", {"component": name})
@@ -485,9 +533,10 @@ def _gaps(board: Board, report: PrecheckReport, source: Source) -> list[dict]:
 
 
 def verify(board: Board, source: Path, project: Path, *, fab: Path | FabSet | None = None, client: eda.Client | None = None, notes: list[dict] | None = None,
-           exported: Path | None = None, progress: Callable[[str], None] = lambda text: None) -> Certificate:
+           converted: bool | None = None, exported: Path | None = None, progress: Callable[[str], None] = lambda text: None) -> Certificate:
     """核对 project。client 为 None 时只能做不需要客户端的部分，结论为没有验完。
 
+    converted：工程是不是迁证转换的；不给时看有没有 notes（转换说明），别的工具转换的没有。
     exported：把客户端导出的制造文件放到这个目录；不给时用完就删。
     """
     index, pcb = project_files(project)
@@ -502,10 +551,10 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | FabSet | No
         return cert
     with eda.workspace() as folder:
         temp = Path(folder)
-        has_planes = any(l.plane for l in board.layers)
+        has_planes, converted = any(l.plane for l in board.layers), notes is not None if converted is None else converted
 
         def on_a_copy(name: str, work: Callable, *more):
-            """在工程的副本里做。隐藏窗口崩溃时换一份新的副本再做一次：崩溃的那份可能只存了一半。"""
+            """在工程的副本里做。隐藏窗口崩溃或者卡住时换一份新的副本再做一次：原来那份可能只存了一半。"""
             for attempt in (1, 2):
                 copy = temp / f"{name}{attempt}" / project.name
                 shutil.copytree(project, copy)
@@ -514,13 +563,13 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | FabSet | No
                 except eda.WindowGone:
                     if attempt == 2:
                         raise
-                    progress("嘉立创EDA 的隐藏窗口崩溃了，再试一次")
+                    progress("嘉立创EDA 的隐藏窗口崩溃或者卡住了，再试一次")
 
         progress("客户端打开工程、读回、导出")
         with ThreadPoolExecutor(2) as pool:
-            reading = pool.submit(on_a_copy, "read", eda.read_and_export, has_planes)
+            reading = pool.submit(on_a_copy, "read", eda.read_and_export, has_planes, _system_fonts(documents))
             editing = pool.submit(on_a_copy, "edit", eda.move_save_reopen)
-            cert.checks.append(_check_format(client.validate(pcb)))
+            cert.checks.append(_check_format(client.validate(pcb), converted))
             read = reading.result()
             try:
                 trip = _check_round_trip(*editing.result())
@@ -528,10 +577,13 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | FabSet | No
                 trip = Check("round_trip", "保存重开", "fail", "在工程的副本里移动一个器件后保存重开，没有完成", {}, [str(exc)])
         found = find_pads(board, read)
         motions = find_motions(board, found)
-        cert.checks += [_check_counts(documents, read), _check_pins(board, read, motions), _check_texts(board, documents, read), _check_drc(documents, read["drc"], touching_nets(artwork)), trip]
+        cert.checks += [_check_counts(documents, read), _check_pins(board, read, motions), _check_texts(board, documents, read), _check_drc(documents, read["drc"], touching_nets(artwork), converted), trip]
         progress("逐层比对")
         files = eda.unpack(read["gerber"], exported or temp / "gerber")
-        rebuilt = eda.unpack(read["rebuilt"]["gerber"], temp / "rebuilt") if read["rebuilt"] else None
+        again = read["rebuilt"] or {}
+        rebuilt = eda.unpack(again["gerber"], temp / "rebuilt") if "gerber" in again else None
+        if "error" in again:
+            cert.checks.append(Check("planes", "重建内电层", "fail", "在客户端里重建内电层，没有做成", {}, [again["error"]]))
         _compare_files(cert, artwork, files, rebuilt, sources, motions, moved_pads(board, found, motions))
         cert.exported = exported
         if kind != "fab" and (exported or (project.parent / "gerber").is_dir()):

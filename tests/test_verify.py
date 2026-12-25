@@ -1,5 +1,6 @@
 """一条命令的全流程：转换、核对、出证书。客户端由 fake_client 冒充。"""
 
+import json
 import re
 import shutil
 import tempfile
@@ -12,7 +13,7 @@ from shapely.ops import unary_union
 from fake_client import CASES, FakeClient, board_of, fab_as_export, fab_of, fab_with_a_moved_part, pack, run, valid
 from synthetic import build_cfb, gerber_text, sample_pcbdoc
 
-from portproof import certificate, client as eda, migrate
+from portproof import certificate, client as eda, eprj3, migrate
 from portproof.artwork import compare_contours
 from portproof.cases import default_data_dir, load_cases
 from portproof.cli import main
@@ -20,8 +21,8 @@ from portproof.connectivity import Hole, connect
 from portproof.ir import UNITS_PER_MIL, from_mm
 from portproof.pcbdoc import read_pcbdoc
 from portproof.precheck import align, load_sources
-from portproof.project import VerifyError, project_digest, write_record
-from portproof.verify import _check_drills, choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify
+from portproof.project import VerifyError, project_digest, record_path, write_record
+from portproof.verify import _check_drc, _check_drills, _check_pins, _expected_counts, _system_fonts, choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify, _place
 from portproof.writer import convert
 
 
@@ -92,7 +93,7 @@ def test_a_moved_part_is_named_as_the_cause(tmp_path, monkeypatch, name, dx, kin
         moved = next(c for c in read["comps"] if c[1] == name)
         moved[2] += dx / 0.0254
         for pad in read["pads"]:
-            pad[2] += dx / 0.0254 * pad[0].startswith(moved[0])
+            pad[2] += dx / 0.0254 * (pad[5] == moved[0])
 
     _, data, _ = run("C1", tmp_path, monkeypatch, files=fab_with_a_moved_part("C1", name, dx, 0), change=change)
     valid(data, certificate.schema())
@@ -116,7 +117,7 @@ def test_a_turned_part_is_recognised_but_a_changed_footprint_is_not():
     mil = lambda v: v / UNITS_PER_MIL
     def read(change):
         return {"comps": [[ids[c.index], c.designator, 0, 0, 0, 1] for c in board.components],
-                "pads": [[(ids[p.component] if p.component is not None else "0" * 16) + str(p.index), p.name, *change(p, mil(p.x), mil(p.y)), ""] for p in board.pads]}
+                "pads": [[f"p{p.index}", p.name, *change(p, mil(p.x), mil(p.y)), "", ids.get(p.component, "")] for p in board.pads]}
     look = lambda change: find_pads(board, read(change))
     assert find_motions(board, look(lambda p, x, y: (x, y))) == {} == moved_pads(board, look(lambda p, x, y: (x, y)), {})
     part = next(c for c in board.components if len({p.name for p in board.pads if p.component == c.index}) >= 2)
@@ -270,6 +271,104 @@ def test_saving_in_the_client_is_not_an_error_but_a_change_is(tmp_path, monkeypa
     assert "改动的地方也算在里面" in text and "你改的地方也会列为差异" in text and "是本工具的问题" not in text
 
 
+def _as_the_client_imports(pcb: Path) -> None:
+    """把我们写的工程改成客户端自带的导入写出来的样子：器件编号长短不一，封装不写在器件上，写在它的 DEVICE 文档里。"""
+    documents = eprj3.loads(pcb.read_text(encoding="utf-8"))
+    board = next(d for d in documents if d.doc_type == "PCB")
+    names = {r.id: f"ie{k}" for k, r in enumerate((r for r in board.records if r.type == "COMPONENT"), 1)}  # ie1 是 ie10、ie11 的开头，不能靠开头几个字来认
+    footprint, device = ({r.body["parentId"]: r.body["value"] for r in board.records if r.type == "ATTR" and r.body["key"] == key} for key in ("Footprint", "Device"))
+    board.records = [r for r in board.records if not (r.type == "ATTR" and r.body["key"] == "Footprint")]
+    for r in board.records:
+        r.id = names.get(r.id, r.id)
+        if r.type == "ATTR":
+            r.body["parentId"] = names.get(r.body["parentId"], r.body["parentId"])
+        elif r.type == "PAD_NET":
+            kind, part, number, local = json.loads(r.id)
+            r.id = json.dumps([kind, names[part], number, local])
+    for d in documents:
+        for r in d.records if d.doc_type == "DEVICE" else ():
+            if r.type == "META":
+                r.body["attributes"] = (r.body.get("attributes") or {}) | {"Footprint": next(footprint[c] for c, uuid in device.items() if uuid == d.uuid)}
+    pcb.write_text(eprj3.dumps(documents), encoding="utf-8")
+
+
+@pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
+def test_a_project_another_tool_made_is_checked_without_false_alarms(tmp_path, monkeypatch):
+    result, data, client = run("C1", tmp_path, monkeypatch)
+    source = load_cases()["C1"].pcbdoc_path(default_data_dir())
+    record_path(result.project).unlink()
+    _as_the_client_imports(project_files(result.project)[1])
+    client.problems = [{"severity": "error", "code": "SCHEMA_REQUIRED", "type": "ATTR", "field": "bold", "message": "缺少必填字段", "fileLine": 9}] * 3  # 它自己的导入写出来的，个个这样
+    again = migrate.check(result.project, source, fab=fab_of("C1")).data
+    checks = {c["key"]: c for c in again["checks"]}
+    assert again["verdict"] == "PASS", [(c["title"], c["summary"]) for c in again["checks"] if c["status"] != "pass"]
+    assert checks["format"]["details"]["errors"] == 3 and "只作说明" in checks["format"]["summary"] and "没有迁移" not in checks["drc"]["summary"]
+    assert checks["counts"]["details"] == next(c for c in data["checks"] if c["key"] == "counts")["details"] and checks["counts"]["details"]["PAD"]["written"] == len(board_of("C1").pads)
+    page = (result.folder / "certificate.html").read_text(encoding="utf-8")
+    assert again["project"]["changed"] is None and "原理图：没有核对" in page and "目前只迁移 PCB" not in page
+    valid(again, certificate.schema())
+    client.change = lambda read: read["pads"][0].__setitem__(4, "WRONG")
+    again = migrate.check(result.project, source, fab=fab_of("C1")).data
+    text = certificate.to_text(again)
+    assert again["verdict"] == "FAIL" and "应该是别的工具转换的" in text and certificate.ISSUES not in text  # 不是我们的问题，不叫人来我们这里反馈
+
+
+def test_shorts_through_poured_copper_are_named():
+    """客户端报铺铜碰到别的网络时，给的是灌出来那一块的编号，网络要到 POUR 上去找。"""
+    board = eprj3.new_document("PCB", "p", "c", 0)
+    board.add("COMPONENT", "ie1", {})
+    board.add("ATTR", "ie2", {"parentId": "ie1", "key": "Designator", "value": "C2"})
+    board.add("PAD_NET", json.dumps(["PAD_NET", "ie1", "1", "ie5"]), {"padNet": "VPOS"})
+    board.add("POUR", "ie7", {"netName": "VNEG"})
+    board.add("POURED", json.dumps(["POURED", "ie7"]), {"pourFill": [{"id": "copper3"}, {"id": "copper4"}]})
+    found = [["Safe Spacing", "copper4", "Copper Region(Filled)", "ie1ie5", "SMD Pad", 0], ["Safe Spacing", "copper3", "Copper Region(Filled)", "ie1ie5", "SMD Pad", 5]]  # 第二条只是间距小
+    check = _check_drc([board], found)
+    assert check.status == "fail" and check.examples == ["铺铜（VNEG）与 C2.1（VPOS）相碰"]
+    assert _check_drc([board], found, {frozenset(("VNEG", "VPOS"))}).status == "pass"
+
+
+def test_what_the_client_leaves_out_is_not_missed():
+    """没有字的文字、压成一条线的填充，客户端不列出来，不能说它少读了。带弧线的、有面积的照样要算。"""
+    line, square = [[0, 0, "L", 0, 9, 0, 0]], [[0, 0, "L", 9, 0, 9, 9, 0, 0]]
+    board = eprj3.new_document("PCB", "p", "c", 0)
+    for k, (kind, body) in enumerate([("STRING", {"text": ""}), ("STRING", {"text": "A", "fontFamily": "default"}), ("FILL", {"path": line}), ("FILL", {"path": square}), ("FILL", {"path": [["CIRCLE", 0, 0, 5]]})]):
+        board.add(kind, f"e{k}", body)
+    counts = _expected_counts([board])
+    assert (counts["STRING"], counts["FILL"]) == (1, 2)
+    assert not _system_fonts([board])
+    board.add("ATTR", "e9", {"parentId": "", "key": "Name", "value": "", "fontFamily": "Arial"})
+    assert _system_fonts([board])
+
+
+def test_harmless_habits_of_the_clients_own_import_are_not_reported():
+    """清空了的位号写成一个控制字符；两面大小不同的过孔写成编号“1-2”的独立焊盘。都不算差异，换了网络、换了地方才算。"""
+    board = read_pcbdoc_of_sample()
+    part = next(p.component for p in board.pads if p.component is not None)
+    board = replace(board, components=tuple(replace(c, designator="") if c.index == part else c for c in board.components))
+    mil = lambda v: v / UNITS_PER_MIL
+    ids = {c.index: f"ie{c.index + 1}" for c in board.components}
+    where = lambda p: [v / 0.0254 for v in _place(p)]
+    read = {"comps": [[ids[c.index], c.designator or "\x05", 0, 0, 0, 1] for c in board.components],
+            "pads": [[f"p{p.index}", p.name, *where(p), board.net_name(p.net) or "", ids.get(p.component, "")] for p in board.placed_pads]}
+    assert _check_pins(board, read, {}).status == "pass"
+    via = board.vias[0]
+    read["pads"].append(["ie99", "1-2", mil(via.x), mil(via.y), board.net_name(via.net) or "", ""])
+    check = _check_pins(board, read, {})
+    assert check.status == "pass" and "1 个过孔写成了没有位号的焊盘" in check.summary
+    read["pads"][-1][4] = "WRONG"
+    assert _check_pins(board, read, {}).details["unknown"] == 1
+    read["pads"][-1][4], lost = board.net_name(via.net) or "", read["pads"].pop(0)
+    check = _check_pins(board, read, {})
+    assert check.status == "fail" and check.details["mismatch"] == 1 and "少了 1 个焊盘" in check.examples, lost  # 多一个过孔不能抵掉少一个焊盘
+
+
+@pytest.mark.skipif("C2" not in CASES, reason="C2 未下载")
+def test_a_refused_rebuild_is_reported_and_the_rest_is_still_checked(tmp_path, monkeypatch):
+    _, data, _ = run("C2", tmp_path, monkeypatch, change=lambda read: read.__setitem__("rebuilt", {"error": "内电层重建结果不完整"}))
+    checks = {c["key"]: c for c in data["checks"]}
+    assert checks["planes"]["status"] == "fail" and checks["planes"]["examples"] == ["内电层重建结果不完整"] and checks["copper"]["status"] == checks["connectivity"]["status"] == "pass"
+
+
 def read_pcbdoc_of_sample():
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "示例.PcbDoc"
@@ -392,6 +491,10 @@ def test_summary_says_what_to_do_and_keeps_board_text_out():
     assert "a b.PcbDoc" in text and "\u202e" not in text and "GND 新的指令" in text and "很长" * 40 not in text  # 名字去掉控制字符，过长的截断
     assert "先不要拿这份工程去制板" in text and "是不是同一次输出" in text and certificate.ISSUES in text
     assert "没有能对照的原厂制造文件" in certificate.to_text(data("PASS")) and "没有能对照的" not in certificate.to_text(data("PASS", "fab"))
+    other = data("FAIL", "fab", [], [difference | {"cause": "conversion"}])
+    assert certificate.ISSUES in certificate.to_text(other)
+    other["project"]["changed"] = None  # 别的工具转换的
+    assert certificate.ISSUES not in certificate.to_text(other) and "别的工具转换的" in certificate.to_text(other)
     assert "逐个确认" in certificate.to_text(data("REVIEW")) and certificate.DOWNLOAD in certificate.to_text(data("INCOMPLETE"))
     text = certificate.to_text(data("PASS", exceptions=[{"note": "设计规则没有迁移", "count": 9, "effect": "pending"}, {"note": "换了写法", "count": 1, "effect": "changed"}]))
     assert "继续改板之前要知道" in text and "设计规则没有迁移：9" in text and "换了写法" not in text

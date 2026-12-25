@@ -30,6 +30,7 @@ NOT_COVERED = [
     "原理图：目前只迁移 PCB",
     "设计本身对不对：证书只说明转换前后一样",
 ]
+NOT_COVERED_ELSEWHERE = {"设计规则": "设计规则、网络类和差分对：没有核对", "原理图": "原理图：没有核对"}  # 工程不是迁证转换的，换成这样说
 MAX_CROPS = 24  # HTML 里最多画这么多处差异的局部图，全部差异都在 JSON 里
 MAX_HOLES = 20_000  # 一层上的小孔多到这个数，图上就不画看不见的
 ISSUES = "https://github.com/Fearmyname/portproof/issues"
@@ -50,6 +51,17 @@ def one_line(text: str, limit: int = 300) -> str:
 
 
 OUTDATED = "工程在出证书以后被改动过。下面的结论说的是改动之前的工程，要知道现在的情况，请重新核对。"
+
+
+def by_portproof(data: dict) -> bool:
+    """工程是不是迁证转换的。别的工具转换的没有转换记录，有没有改动过也就不知道。早期的证书没有这一项，那时只核对自己转换的。"""
+    return data["project"].get("changed", False) is not None
+
+
+def not_covered(data: dict) -> list[str]:
+    if by_portproof(data):
+        return NOT_COVERED
+    return [next((other for start, other in NOT_COVERED_ELSEWHERE.items() if line.startswith(start)), line) for line in NOT_COVERED]
 
 
 def causes_of(data: dict) -> dict[str, str]:
@@ -85,6 +97,8 @@ def advice(data: dict) -> list[str]:
                         f"有不是你改的差异，请到 {ISSUES} 反馈。"]
     if "source" in causes:
         lines.append("与 PcbDoc 一致、但与原厂文件不同的，先确认手上的 Gerber 和 PcbDoc 是不是同一次输出。")
+    if not by_portproof(data):
+        return lines + ["没有找到迁证的转换记录，这份工程应该是别的工具转换的，差异出在那个工具上。可以照着清单在嘉立创EDA 里改好，再核对一次；也可以用 portproof migrate 重新转换一份。"]
     if "conversion" in causes or any(c["status"] == "fail" and c["key"] not in ("copper", "openings", "silk") for c in data["checks"]):
         lines.append(f"“转换或客户端造成的”差异是本工具的问题，请到 {ISSUES} 反馈。附上 certificate.json 更容易查清（里面有位号和网络名，没有整板设计）。")
     return lines
@@ -350,7 +364,7 @@ def to_html(cert: Certificate) -> str:
             if items:
                 listed = "".join(f'<li>{escape(n["note"])}：{n["count"]}' + (f'<br><span class="muted">{escape("、".join(where(n, len(n["objects"]))))}</span>' if n.get("objects") else "") + "</li>" for n in items)
                 parts.append(f'<details{" open" if effect in (LOST, ASSUMED) else ""}><summary>{EFFECTS[effect]}（{len(items)} 类）</summary><ul class="plain">{listed}</ul></details>')
-    parts.append(f'<h2>证书不包括什么</h2><ul class="plain">{"".join(f"<li>{escape(t)}</li>" for t in NOT_COVERED)}</ul>')
+    parts.append(f'<h2>证书不包括什么</h2><ul class="plain">{"".join(f"<li>{escape(t)}</li>" for t in not_covered(data))}</ul>')
     parts.append("<h2>核对这份证书</h2><p>证书说的是下面这两份文件，改动过就不再适用。</p><dl>"
                  f'<dt>源文件 SHA-256</dt><dd>{data["source"]["sha256"]}</dd><dt>工程摘要</dt><dd>{data["project"]["digest"]}</dd></dl>')
     script = "document.querySelectorAll('figure').forEach(f=>f.addEventListener('click',()=>f.classList.toggle('big')))"

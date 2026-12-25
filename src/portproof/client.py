@@ -32,7 +32,7 @@ class ClientError(RuntimeError):
 
 
 class WindowGone(ClientError):
-    """打开的隐藏窗口自己崩溃了。电脑很忙时偶尔会这样，再开一个就好。"""
+    """打开的隐藏窗口自己崩溃了，或者卡住了一直没有回答。电脑很忙时偶尔会这样，再开一个就好。"""
 
 
 class Cancelled(Exception):
@@ -168,7 +168,7 @@ class Client:
             raise ClientError(f"客户端的回答看不懂：{' '.join(args[:2])}：{(out + err).strip()[:300]}") from exc
         if not reply.get("ok"):
             error = reply.get("error")
-            kind = WindowGone if isinstance(error, dict) and error.get("code") == "SESSION_DEAD" else ClientError
+            kind = WindowGone if isinstance(error, dict) and error.get("code") in ("SESSION_DEAD", "REQUEST_TIMEOUT") else ClientError
             raise kind(f"客户端报错：{' '.join(args[:2])}：{json.dumps(error, ensure_ascii=False)[:400]}")
         return reply["value"]
 
@@ -399,7 +399,9 @@ const count = {};
 for (const [k, p] of Object.entries({COMPONENT: 'Component', PAD: 'Pad', LINE: 'Line', ARC: 'Arc', VIA: 'Via', FILL: 'Fill', REGION: 'Region', POLY: 'Polyline', STRING: 'String'}))
   count[k] = (await eda['pcb_Primitive' + p].getAllPrimitiveId()).length;
 const comps = (await eda.pcb_PrimitiveComponent.getAll()).map(c => [c.getState_PrimitiveId(), c.getState_Designator(), c.getState_X(), c.getState_Y(), c.getState_Rotation(), c.getState_Layer()]);
-const pads = (await eda.pcb_PrimitivePad.getAll()).map(p => [p.getState_PrimitiveId(), p.getState_PadNumber(), p.getState_X(), p.getState_Y(), p.getState_Net() || '']);
+const owner = new Map();  // 焊盘是哪个器件的要问客户端。编号怎么拼，各家写的工程不一样
+for (const c of comps) for (const p of (await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(c[0])) || []) owner.set(p.getState_PrimitiveId(), c[0]);
+const pads = (await eda.pcb_PrimitivePad.getAll()).map(p => [p.getState_PrimitiveId(), p.getState_PadNumber(), p.getState_X(), p.getState_Y(), p.getState_Net() || '', owner.get(p.getState_PrimitiveId()) || '']);
 """
 _READ = _OPEN + "return { count, comps, pads };"
 _READ_AND_EXPORT = _OPEN + """
@@ -408,8 +410,18 @@ const exportGerber = async () => {
   if (!f) throw new Error('没有导出 Gerber');
   return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(f); });
 };
+const settledGerber = async () => {
+  let last = await exportGerber();
+  for (let k = 0; systemFonts && k < 12; k++) {  // 系统字体用到时才加载，没加载好就导出，用它写的文字会整个不见。等到前后两次一样大
+    await new Promise(r => setTimeout(r, 1500));
+    const next = await exportGerber(), same = Math.abs(next.length - last.length) < 150;
+    last = next;
+    if (same && k) break;
+  }
+  return last;
+};
 const runDrc = async () => (await eda.pcb_Drc.checkDetailed()).violations.map(v => [v.errorType, v.obj1, v.obj1Type, v.obj2 || '', v.obj2Type || '', v.minDistance === undefined ? null : v.minDistance]);
-const gerber = await exportGerber(), drc = await runDrc();
+const gerber = await settledGerber(), drc = await runDrc();
 const strings = (await eda.pcb_PrimitiveString.getAll()).map(t => t.getState_Text());
 let descriptions = [];
 for (let k = 0; k < 3; k++) {  // 电脑很忙时，个别器件的属性会晚一点才到
@@ -419,8 +431,10 @@ for (let k = 0; k < 3; k++) {  // 电脑很忙时，个别器件的属性会晚�
 }
 let rebuilt = null;
 if (hasPlanes) {
-  await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
-  rebuilt = { drc: await runDrc(), gerber: await exportGerber() };
+  try {
+    await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
+    rebuilt = { drc: await runDrc(), gerber: await exportGerber() };
+  } catch (e) { rebuilt = { error: String(e && e.message || e) }; }  // 有的工程客户端不肯重建，其余的照样要核对
 }
 return { count, comps, pads, drc, strings, descriptions, gerber, rebuilt };
 """
@@ -455,9 +469,12 @@ def _budget(index: Path) -> int:
     return 150 + round(size / 1e6 * 30)
 
 
-def read_and_export(client: Client, index: Path, has_planes: bool) -> dict:
-    """打开工程，读回图元和文字，跑 DRC，导出制造文件；有内电层时再重建一次，另导出一份。不保存。"""
-    return client.run(index, f"const hasPlanes = {json.dumps(has_planes)};" + _READ_AND_EXPORT)
+def read_and_export(client: Client, index: Path, has_planes: bool, system_fonts: bool = False) -> dict:
+    """打开工程，读回图元和文字，跑 DRC，导出制造文件；有内电层时再重建一次，另导出一份。不保存。
+
+    system_fonts：工程里有用系统字体写的文字，要等字体加载好再导出。迁证写的工程只用客户端内置的字体，不用等。
+    """
+    return client.run(index, f"const hasPlanes = {json.dumps(has_planes)}, systemFonts = {json.dumps(system_fonts)};" + _READ_AND_EXPORT)
 
 
 def move_save_reopen(client: Client, index: Path) -> tuple[dict, dict]:

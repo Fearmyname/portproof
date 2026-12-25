@@ -72,7 +72,8 @@ class FakeClient:
         ids = {attrs[r.id, "Designator"]: r for r in board_doc.records if r.type == "COMPONENT"}
         mil = lambda v: round(v / UNITS_PER_MIL, 1)  # 客户端的接口只给到 0.1 mil
         comps = [[r.id, d, r.body["x"], r.body["y"], r.body["angle"], r.body["layerId"]] for d, r in ids.items()]
-        pads = [[(ids[self.board.components[p.component].designator].id if p.component is not None else "0" * 16) + f"p{p.index}", p.name, mil(p.x), mil(p.y), self.board.net_name(p.net) or ""] for p in self.board.pads]
+        owner = lambda p: ids[self.board.components[p.component].designator].id if p.component is not None else ""
+        pads = [[f"{owner(p)}p{p.index}", p.name, mil(p.x), mil(p.y), self.board.net_name(p.net) or "", owner(p)] for p in self.board.pads]
         if "exportGerber" in source:
             from portproof.verify import _expected_counts
 
@@ -86,7 +87,7 @@ class FakeClient:
         if "modify(" in source:
             self.moved = True
             return {"moved": moved, "comps": comps, "pads": pads}
-        shift = lambda row: [*row[:2], row[2] + eda.MOVE, *row[3:]] if row[0].startswith(moved) else row
+        shift = lambda row: [*row[:2], row[2] + eda.MOVE, *row[3:]] if moved in (row[0], row[5]) else row
         return {"count": {}, "comps": [shift(c) for c in comps], "pads": [shift(p) for p in pads]}
 
 

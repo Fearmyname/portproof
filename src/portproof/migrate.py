@@ -183,7 +183,7 @@ def check(project: Path, source: Path | None = None, out: Path | None = None, *,
     notes = record["notes"] if record and record.get("sha256") == sha256(source) else None
     out = out or project.resolve().parent
     with eda.Client(client, stop) as app:
-        cert = verify(board, source, project, fab=fab, client=app, notes=notes, progress=progress)
+        cert = verify(board, source, project, fab=fab, client=app, notes=notes, converted=record is not None, progress=progress)
     if record and record.get("digest"):
         cert.changed = record["digest"] != project_digest(project)
     data, page = certificate.write(cert, out)

@@ -52,7 +52,7 @@ elif command == "format":
 elif command == "invoke" and now.get("crashes"):
     now["crashes"] -= 1
     state.write_text(json.dumps(now))
-    print(json.dumps({{"ok": False, "error": {{"code": "SESSION_DEAD", "message": "session render is gone: render-process-gone: crashed"}}}}))
+    print(json.dumps({{"ok": False, "error": {{"code": now.get("crash_code", "SESSION_DEAD"), "message": "session render is gone: render-process-gone: crashed"}}}}))
     raise SystemExit
 elif command == "invoke" and now.get("reply") is not None:
     code, text = Path(args[args.index("--code-file") + 1]).read_text(encoding="utf-8"), json.dumps(now["reply"])
@@ -319,13 +319,15 @@ def test_a_service_killed_while_starting_the_client_is_cleaned_up(tmp_path):
     assert not program.state["running"]
 
 
-def test_a_crashed_window_is_told_apart_from_other_errors(tmp_path):
+@pytest.mark.parametrize("code, kind", [("SESSION_DEAD", eda.WindowGone), ("REQUEST_TIMEOUT", eda.WindowGone), ("EXECUTION_ERROR", eda.ClientError)], ids=["崩溃", "卡住", "别的错误"])
+def test_a_crashed_or_stuck_window_is_told_apart_from_other_errors(tmp_path, code, kind):
+    """崩溃和卡住的，换一个窗口再试一次就好；脚本自己出的错，再试也没有用。"""
     program = Program(tmp_path)
     with eda.Client(program.path) as client:
-        (tmp_path / "state.json").write_text(json.dumps(json.loads((tmp_path / "state.json").read_text()) | {"crashes": 1}))
-        with pytest.raises(eda.WindowGone, match="SESSION_DEAD"):
+        (tmp_path / "state.json").write_text(json.dumps(json.loads((tmp_path / "state.json").read_text()) | {"crashes": 1, "crash_code": code}))
+        with pytest.raises(eda.ClientError, match=code) as caught:
             client.run(tmp_path / "工程.eprj3", "return 1")
-    assert not program.state["running"]
+    assert type(caught.value) is kind and not program.state["running"]
 
 
 def test_only_our_own_stuck_process_is_ended(tmp_path, monkeypatch):

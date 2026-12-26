@@ -4,7 +4,7 @@
 
 > 把 D:\项目\旧板子 里的板子转到嘉立创EDA
 
-助手会自己找到 PcbDoc 和旁边的原厂 Gerber，转换，在嘉立创EDA 里核对，把结论讲给你听，再打开工程。
+助手会自己找到 PcbDoc、旁边的原理图和原厂 Gerber，转换，在嘉立创EDA 里核对，把结论讲给你听，再打开工程。
 
 ## 安装
 
@@ -18,7 +18,7 @@ uv tool install git+https://github.com/Fearmyname/portproof
 
 没有 uv、但有 Python 3.11 及以上的，用 `python -m pip install git+https://github.com/Fearmyname/portproof`。
 
-Windows 上也可以什么都不装：下载[免安装包](https://github.com/Fearmyname/portproof/releases/download/v0.1.0/portproof-0.1.0-windows.zip)，全部解压出来。下面的 `portproof` 换成解压出来的 `portproof.cmd`，写完整路径。
+Windows 上也可以什么都不装：到[下载页](https://github.com/Fearmyname/portproof/releases/latest)下载免安装包，就是名字里带 `windows` 的 zip，全部解压出来。下面的 `portproof` 换成解压出来的 `portproof.cmd`，写完整路径。
 
 **第二步，接到助手上。** 有两种方式，任选一种，两种都装也不冲突：
 

@@ -18,12 +18,14 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Iterable, Sequence, TypeVar
 
 from . import __version__
 
+T = TypeVar("T")
+
 RAW_BASE = "https://raw.githubusercontent.com"
-RETRY_DELAYS = (2.0, 5.0)  # 临时性网络错误时的重试间隔（秒），即最多下载 3 次
+RETRY_DELAYS = (2.0, 5.0, 15.0, 30.0)  # 临时性网络错误时的重试间隔（秒），即最多下载 5 次。GitHub 忙的时候，会一连十来秒都回答 503
 _TRANSIENT_HTTP = {408, 425, 429, 500, 502, 503, 504}
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 
@@ -212,6 +214,20 @@ def _transient(exc: BaseException) -> bool:
     return isinstance(exc, (OSError, http.client.HTTPException))
 
 
+def patiently(action: Callable[[], T], retry_delays: Sequence[float] = RETRY_DELAYS, on_retry: Callable[[int, BaseException], None] | None = None) -> T:
+    """做一件要用网络的事。碰上临时性的错误，过一会儿再试；一直不行，把最后一次的错误原样抛出。"""
+    for attempt, delay in enumerate(retry_delays, 1):
+        try:
+            return action()
+        except (OSError, http.client.HTTPException) as exc:  # 含 URLError、超时、连接中途断开
+            if not _transient(exc):
+                raise
+            if on_retry:
+                on_retry(attempt, exc)
+        time.sleep(delay)
+    return action()
+
+
 def _download(
     url: str,
     size: int,
@@ -219,17 +235,10 @@ def _download(
     retry_delays: Sequence[float] = RETRY_DELAYS,
     on_retry: Callable[[int, BaseException], None] | None = None,
 ) -> bytes:
-    attempt = 0
-    while True:
-        try:
-            return _download_once(url, size, opener)
-        except (OSError, http.client.HTTPException) as exc:  # 含 URLError、超时、连接中途断开
-            if attempt >= len(retry_delays) or not _transient(exc):
-                raise FetchError(f"下载失败：{url}（{exc}）") from exc
-            if on_retry:
-                on_retry(attempt + 1, exc)
-            time.sleep(retry_delays[attempt])
-            attempt += 1
+    try:
+        return patiently(lambda: _download_once(url, size, opener), retry_delays, on_retry)
+    except (OSError, http.client.HTTPException) as exc:
+        raise FetchError(f"下载失败：{url}（{exc}）") from exc
 
 
 @dataclass

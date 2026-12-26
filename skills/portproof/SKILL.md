@@ -1,6 +1,6 @@
 ---
 name: portproof
-description: 把 Altium Designer（AD）的 PCB 迁移到嘉立创EDA 专业版，并核对转换前后是否等价，出具等价证书。用户手上有 .PcbDoc、.PrjPcb 或说“AD 工程”“Altium 的板子”，想转换、导入、迁移、打开到嘉立创EDA（立创EDA、LCEDA、EasyEDA Pro）时使用；想知道转换后的 .eprj3 工程与原板是否一致，或者要读懂 PortProof 的 certificate.json、certificate.html 时也使用。没有安装 Altium、用嘉立创EDA 自带的导入转出来不对或者中文变成乱码时都适用。Migrates Altium PcbDoc boards to EasyEDA Pro (LCEDA Pro) without Altium and verifies the result against the original Gerber files. 不适用于只有原理图（.SchDoc）的情况，也不适用于 KiCad、Eagle 的工程。
+description: 把 Altium Designer（AD）的 PCB，连同旁边的原理图，迁移到嘉立创EDA 专业版，并核对转换前后是否等价，出具等价证书。用户手上有 .PcbDoc、.PrjPcb 或说“AD 工程”“Altium 的板子”，想转换、导入、迁移、打开到嘉立创EDA（立创EDA、LCEDA、EasyEDA Pro）时使用；想知道转换后的 .eprj3 工程与原板是否一致，或者要读懂 PortProof 的 certificate.json、certificate.html 时也使用。没有安装 Altium、用嘉立创EDA 自带的导入转出来不对或者中文变成乱码时都适用。Migrates Altium PcbDoc boards and their schematics to EasyEDA Pro (LCEDA Pro) without Altium and verifies the result against the original Gerber files. 不适用于只有原理图（.SchDoc）的情况，也不适用于 KiCad、Eagle 的工程。
 license: MIT
 compatibility: 需要嘉立创EDA 专业版 4.1.70 及以上，以及 uv 或 Python 3.11 及以上。在 macOS 上实测过，Windows 上还没有。
 allowed-tools: Bash(portproof:*)
@@ -34,7 +34,7 @@ portproof migrate "板子的完整路径"
 - 路径可以是 .PcbDoc、.PrjPcb，也可以是放着它们的文件夹。`portproof inspect "文件夹"` 列出里面有哪些板子；不止一块时让用户选，不要替用户猜。
 - 用户说了原厂 Gerber 在哪里，加 `--gerber "文件夹或 .zip"`；没说就不用管，它会在板子附近自动找。
 - 原理图（.SchDoc）也会在板子附近自动找，靠器件的编号认，不会拿错。用户说了在哪里，加 `--schematic "文件或文件夹"`；只要 PCB 的，加 `--no-schematic`。
-- 通常 20 秒到 1 分钟，大板子更久。先告诉用户要等一会儿，把命令超时设到 10 分钟。
+- 通常 1 分钟以内，大板子要几分钟。先告诉用户要等一会儿，把命令超时设到 10 分钟。
 - 结果写在板子旁边的 `<文件名>-portproof/` 里，不改动源文件；用户改过的旧结果不会被覆盖。
 - 核对时嘉立创EDA 在后台用隐藏窗口干活，不影响用户正开着的窗口。做完会弹出窗口打开工程，用户不想要时加 `--no-open`。
 - 几块板要一块一块做，不要同时跑。最后用一张表汇总：板子、结论、需要用户做什么。

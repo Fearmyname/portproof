@@ -1,7 +1,7 @@
-"""在 Windows 上试跑免安装包：python tools/try_bundle.py dist/portproof-0.1.0-windows.zip
+"""在 Windows 上试跑免安装包：python tools/try_bundle.py dist/portproof-windows.zip
 
 照用户的做法来：解压到带中文和空格的文件夹，双击启动文件，把板子拖上去，再接到 AI 助手上。构建机上没有嘉立创EDA，用 tests/fake_lceda.py 冒充，
-它的回答由原厂制造文件和工程文件推出来，所以从读板子到出证书、打开工程，每一步都真的走过。需要先下载测试工程：portproof fetch C1。
+它的回答由原厂制造文件和工程文件推出来，所以从读板子和原理图到出证书、打开工程，每一步都真的走过。需要先下载测试工程：portproof fetch C1。
 """
 
 from __future__ import annotations
@@ -54,18 +54,24 @@ class Trial:
         return 'cmd /d /c ""' + '" "'.join(map(str, (self.home / "portproof.cmd", *arguments))) + '""'
 
     def board(self, name: str, fab: bool = True) -> Path:
-        """一份新的测试板子，旁边放着原厂制造文件。"""
+        """一份新的测试板子，旁边放着原厂制造文件和散放的原理图。包里的示例还带着 Altium 的工程文件，两种都要找得到。"""
         folder = self._make(name)
         shutil.copy(next((ROOT / "cases/C1").glob("*.PcbDoc")), folder / "旧 板子.PcbDoc")
+        for sheet in (ROOT / "cases/C1/sch").glob("*.SchDoc"):
+            shutil.copy(sheet, folder)
         if fab:
             shutil.copytree(ROOT / "cases/C1/gerber", folder / "gerber")
         return folder / "旧 板子.PcbDoc"
 
 
 def certificate(board: Path) -> dict:
+    """证书的内容。板子和 4 页原理图都要通过。"""
     folder = board.with_name(f"{board.stem}-portproof")
     assert (folder / "certificate.html").is_file()
-    return json.loads((folder / "certificate.json").read_text(encoding="utf-8"))
+    data = json.loads((folder / "certificate.json").read_text(encoding="utf-8"))
+    checks = {c["key"]: c["status"] for c in data["checks"]}
+    assert data["verdict"] == "PASS" and data["schematic"]["pages"] == 4 and checks["schematic"] == checks["sync"] == "pass", (data["conclusion"], data["schematic"], checks)
+    return data
 
 
 def assistant(trial: Trial, configuration: str) -> None:
@@ -86,7 +92,7 @@ def assistant(trial: Trial, configuration: str) -> None:
     service.stdin.close()
     assert service.wait(30) == 0
     assert answers[0]["serverInfo"]["name"] == "portproof" and {"migrate", "verify", "report"} <= {t["name"] for t in answers[1]["tools"]}
-    assert not answers[2]["isError"] and "通过（PASS）" in answers[2]["content"][0]["text"], answers[2]
+    assert not answers[2]["isError"] and all(words in answers[2]["content"][0]["text"] for words in ("通过（PASS）", "原理图：4 页")), answers[2]
     print("通过：照打印的配置接到助手上，用 migrate 工具迁移一块板", flush=True)
 
 
@@ -100,7 +106,7 @@ def main() -> None:
         dragged = trial.board("拖放 的")
         for title, target, board in (("把包里的示例文件夹拖到启动文件上", trial.home / "示例", trial.home / "示例/Debugger.PcbDoc"), ("把板子拖到启动文件上", dragged, dragged)):
             shown = trial.run(title, trial.launched(target), 0, typed="\n")
-            assert "结论：通过（PASS）" in shown and certificate(board)["verdict"] == "PASS" and certificate(board)["reference"]["kind"] == "fab", shown
+            assert "结论：通过（PASS）" in shown and certificate(board)["reference"]["kind"] == "fab", shown
             assert [s for s in trial.program.state["sessions"] if not s["headless"] and Path(s["path"]).is_relative_to(board.parent)], trial.program.state
 
         typed = trial.board("双击 以后拖进窗口的", fab=False)

@@ -10,6 +10,7 @@ import base64
 import contextlib
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -21,6 +22,7 @@ import tempfile
 import threading
 import time
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
 MOVE = 100  # mil：保存重开检查里把器件移动多远
@@ -49,20 +51,48 @@ class Cancelled(Exception):
     """用户中途取消。不是 ClientError：不能当作“客户端有问题”去出证书。"""
 
 
-def _candidates() -> list[Path]:
+_NAMES = ("lceda-pro", "easyeda-pro")  # 国内版和国际版
+_UNINSTALL = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+
+
+def _registered() -> Iterator[Path]:
+    """Windows 注册表里登记的安装目录。客户端装在别的盘上，PATH 又还没有更新时，靠它找到。"""
+    try:
+        import winreg
+    except ImportError:
+        return
+    for root, view in ((winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY), (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY), (winreg.HKEY_CURRENT_USER, 0)):
+        installed = []
+        with contextlib.suppress(OSError), winreg.OpenKey(root, _UNINSTALL, 0, winreg.KEY_READ | view) as programs:
+            for name in [winreg.EnumKey(programs, k) for k in range(winreg.QueryInfoKey(programs)[0])]:
+                with contextlib.suppress(OSError), winreg.OpenKey(programs, name) as program:
+                    installed.append({k: v for k, v, _ in (winreg.EnumValue(program, n) for n in range(winreg.QueryInfoKey(program)[1])) if isinstance(v, str)})
+        for values in installed:
+            if "EDA" not in values.get("DisplayName", "").upper():
+                continue
+            if folder := values.get("InstallLocation", "").strip('" '):
+                yield Path(folder)
+            for file in ("DisplayIcon", "UninstallString"):  # 写法是 C:\…\x.exe,0 或 "C:\…\x.exe" /选项
+                if found := re.match(r'"([^"]+)"|([^"]+?)(?:,-?\d+)?$', values.get(file, "")):
+                    yield Path(found[1] or found[2]).parent
+
+
+def _candidates() -> Iterator[Path]:
     """各系统上的默认安装位置。macOS 的核对过；Windows 的取自官方 CLI 文档，没有实际试过。"""
     if sys.platform == "darwin":
-        return sorted(Path("/Applications").glob("*EDA*.app/Contents/MacOS/LCEDA-Pro"))
-    roots = [os.environ.get(k) for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
-    folders = [Path(r) for r in roots if r] + [Path(r) / "Programs" for r in roots if r] + [Path("/opt")]
-    return [f / name / f"{name}{suffix}" for f in folders for name in ("lceda-pro", "easyeda-pro") for suffix in (".exe", "")]
+        yield from sorted(Path("/Applications").glob("*EDA*.app/Contents/MacOS/LCEDA-Pro"))
+        return
+    roots = [Path(r) for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if (r := os.environ.get(k))]
+    folders = [f / name for f in (*roots, *(r / "Programs" for r in roots), Path("/opt")) for name in _NAMES]
+    for folder in itertools.chain(folders, _registered()):
+        yield from (folder / f"{name}{suffix}" for name in _NAMES for suffix in (".exe", ""))
 
 
 def find_client(given: str | Path | None = None) -> Path:
-    """可执行文件：先看参数，再看环境变量 LCEDA_PRO、PATH，最后是默认安装位置。"""
+    """可执行文件：先看参数，再看环境变量 LCEDA_PRO、PATH，最后是默认安装位置和 Windows 注册表。"""
     if given and not Path(given).is_file():
         raise ClientError(f"指定的嘉立创EDA 客户端不存在：{given}")
-    for path in (given, os.environ.get("LCEDA_PRO"), shutil.which("lceda-pro"), shutil.which("easyeda-pro"), *_candidates()):
+    for path in itertools.chain((given, os.environ.get("LCEDA_PRO")), map(shutil.which, _NAMES), _candidates()):
         if path and Path(path).is_file():
             return Path(path)
     raise ClientError("找不到嘉立创EDA 专业版。请先安装 4.1.70 及以上版本；装在别处的，用 --client 或环境变量 LCEDA_PRO 指定可执行文件")

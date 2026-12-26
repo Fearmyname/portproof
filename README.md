@@ -4,7 +4,7 @@
 
 #嘉立创EDA AI生态热身赛 · 工具生态赛道 · MIT 协议
 
-> **当前进度（2026-12-26）：对 AI 助手说一句话，或者把板子拖到程序上，就能完成迁移。** 它把 Altium 的 PcbDoc 连同旁边的原理图转成嘉立创EDA 工程，在客户端里打开、导出、逐层核对，最后出一份等价证书。铺铜可以接着重灌，设计规则、网络类和差分对也带过去。C1–C3 与原厂制造文件逐层一致，证书结论都是“通过”。拿没见过的公开板子盲测过：留作验收的 10 块每块只测一次，通过 3 块；查出的问题都已改正，见[盲测](docs/blind-test.md)。改正以后又用另外 143 块板子测过：[最后验收的 20 块](docs/blind-test-2.md#验收的-20-块结果)每块只跑一次，**通过 14 块**；同样的 20 块，客户端自带的导入有 2 块全部一致。验收之前[加测的 83 块](docs/blind-test-3.md)里，能和原厂文件核对的有 61 块，第一轮通过 59 块，客户端自带的导入 11 块。9 家国产厂商的模型在 Qwen Code 里各做五道题，60 次做到 59 次，都如实转述了结论，见[试用记录](docs/model-trials.md)。**原理图也能一起转了**（0.1.0 里还没有）：先拿 135 块公开板子旁边的原理图[加测](docs/schematic-test.md)，第一轮通过 51 块，照查出的问题改完，通过 127 块，另外 8 块在原设计里就没有同步；[最后验收](docs/schematic-test.md#验收的结果)能算的 39 块每块只跑一次，**通过 30 块**，没通过的原因都查清、写明了。各项进度见[目标验收表](#目标验收表)。
+> **当前进度（2026-12-26）：对 AI 助手说一句话，或者把板子拖到程序上，就能完成迁移。** 它把 Altium 的 PcbDoc 连同旁边的原理图转成嘉立创EDA 工程，在客户端里打开、导出、逐层核对，最后出一份等价证书。铺铜可以接着重灌，设计规则、网络类和差分对也带过去。C1–C3 与原厂制造文件逐层一致，证书结论都是“通过”。拿没见过的公开板子盲测过：留作验收的 10 块每块只测一次，通过 3 块；查出的问题都已改正，见[盲测](docs/blind-test.md)。改正以后又用另外 143 块板子测过：[最后验收的 20 块](docs/blind-test-2.md#验收的-20-块结果)每块只跑一次，**通过 14 块**；同样的 20 块，客户端自带的导入有 2 块全部一致。验收之前[加测的 83 块](docs/blind-test-3.md)里，能和原厂文件核对的有 61 块，第一轮通过 59 块，客户端自带的导入 11 块。9 家国产厂商的模型在 Qwen Code 里各做五道题，60 次做到 59 次，都如实转述了结论，见[试用记录](docs/model-trials.md)。**原理图也能一起转了**（从 0.2.0 起）：先拿 135 块公开板子旁边的原理图[加测](docs/schematic-test.md)，第一轮通过 51 块，照查出的问题改完，通过 127 块，另外 8 块在原设计里就没有同步；[最后验收](docs/schematic-test.md#验收的结果)能算的 39 块每块只跑一次，**通过 30 块**，没通过的原因都查清、写明了。各项进度见[目标验收表](#目标验收表)。
 
 ## 对 AI 助手说一句话
 
@@ -23,12 +23,10 @@ portproof mcp --config
 
 不用装 Python，也不用记命令。要先装好嘉立创EDA 专业版 4.1.70 及以上，不需要 Altium。
 
-1. 下载 [portproof-0.1.0-windows.zip](https://github.com/Fearmyname/portproof/releases/download/v0.1.0/portproof-0.1.0-windows.zip)（约 28 MB），全部解压出来，放在哪里都行；
+1. 到[下载页](https://github.com/Fearmyname/portproof/releases/latest)下载名字里带 `windows` 的 zip（约 28 MB），全部解压出来，放在哪里都行；
 2. 把 .PcbDoc 文件，或者放着它的文件夹，拖到 `portproof.cmd` 上。手上没有板子，就拖包里的“示例”文件夹试一试。
 
-一般 20 秒到 1 分钟做完，自动打开工程和证书。第一次运行时，Windows 可能会问是否信任这个文件。
-
-0.1.0 只迁移 PCB，连原理图一起转要等下一版，或者照下面的办法装最新的。
+旁边的原理图一起转（从 0.2.0 起）。一般 1 分钟以内做完，大板子要几分钟，然后自动打开工程和证书。第一次运行时，Windows 可能会问是否信任这个文件。
 
 包里是 Python 官方的免安装版、numpy、shapely 和本仓库的源码，没有另外编译，由 GitHub Actions [组装](tools/bundle.py)，再在 Windows 上照用户的做法[试跑](tools/try_bundle.py)一遍才放出来。试跑时客户端是冒充的，真的客户端目前只在 macOS 上测过。用过以后，顺不顺利都欢迎[告诉我们](https://github.com/Fearmyname/portproof/issues/new/choose)。
 
@@ -117,7 +115,7 @@ portproof convert C1   # 只写成 .eprj3 工程，不核对，见“写入嘉�
 `portproof inspect C3` 的实际输出：
 
 ```text
-迁证 PortProof 0.1.0.dev0 · inspect · C3 · USB3.2-Hub-4Port v1.0
+迁证 PortProof 0.2.0 · inspect · C3 · USB3.2-Hub-4Port v1.0
 文件　　  cases/C3/USB3.2_Hub_4Port.PcbDoc（9.6 MB）
 格式版本  Release 24.4
 铜层　　  6 层：Top Layer → Int1 (GND)* → Int2 (Sign) → Int3 (PWR)* → Int4 (GND)* → Bottom Layer（* 为负片内电层，共 3 层）
@@ -133,7 +131,7 @@ portproof convert C1   # 只写成 .eprj3 工程，不核对，见“写入嘉�
 文本编码  文字 517/517 条取自 UTF-16 副本，器件与网络属性 98 处取自 Unicode 副本
 　　　　  8 位副本的代码页：cp1252（由 Unicode 副本与 8 位副本对照判定）
 　　　　  8 位副本有损：文字 0 条、属性 50 处，已以 Unicode 副本为准
-记录核对  21 个存储区的解析条数与 Header 声明值核对，一致 21 个；另有 34 个存储区暂不解析
+记录核对  22 个存储区的解析条数与 Header 声明值核对，一致 22 个；另有 33 个存储区暂不解析
 预期　　  与 tests/cases.toml 中 C3 的预期全部一致
 原理图　  7 页（USB3.2_Hub_4Port.PrjPcb）
 ```
@@ -464,6 +462,7 @@ docs/
   blind-test-2.md   第二次盲测的规则、名单和结果，对外的成绩在这里
   blind-test-3.md   验收之前加测的 83 块：查出了什么、每块的结果，附客户端自带导入的结果
   schematic-test.md 原理图加测：验收的成绩、规则、查出了什么、每块的结果
+  releases/         各个版本的发布说明，打标签时自动放进草稿
   comparison.md     和客户端自带的导入、别的工具比一比，每块板子的实测结果
   proposal.md       立项要点
   pcbdoc-format.md  已核对的 PcbDoc 格式笔记

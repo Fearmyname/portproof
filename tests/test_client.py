@@ -1,5 +1,6 @@
 """客户端封装：用一个假的命令行程序，记下每次调用。真正的客户端在本机上另外核对。"""
 
+import contextlib
 import json
 import os
 import shutil
@@ -320,6 +321,71 @@ def test_a_program_that_cannot_run_is_explained(tmp_path):
     (tmp_path / "lceda-pro").write_text("x")
     with pytest.raises(eda.ClientError, match="运行不了"):
         eda.Client(tmp_path / "lceda-pro").call("doctor")
+
+
+class Registry:
+    """冒充 winreg：{(根, 看哪一半): {子项: {名称: 值}}}。"""
+
+    HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER, KEY_READ, KEY_WOW64_64KEY, KEY_WOW64_32KEY = "HKLM", "HKCU", 1, 256, 512
+
+    def __init__(self, keys):
+        self.keys = keys
+
+    @contextlib.contextmanager
+    def OpenKey(self, key, name, reserved=0, access=1):
+        found = self.keys.get((key, access - 1)) if isinstance(key, str) else key[name]
+        if found is None:
+            raise OSError(f"没有 {name}")
+        yield found
+
+    def QueryInfoKey(self, key):
+        return len(key), len(key), 0
+
+    def EnumKey(self, key, k):
+        return list(key)[k]
+
+    def EnumValue(self, key, k):
+        return *list(key.items())[k], 1
+
+
+@pytest.fixture
+def nowhere(tmp_path, monkeypatch):
+    """电脑上装着的客户端，用平常的办法都找不到。"""
+    for name in ("LCEDA_PRO", "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / "空的").mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path / "空的"))
+    if sys.platform == "darwin":
+        monkeypatch.setattr(sys, "platform", "linux")
+
+
+@pytest.mark.parametrize("name, value", [("InstallLocation", "{}"), ("DisplayIcon", "{}/easyeda-pro.exe,0"), ("DisplayIcon", '"{}/easyeda-pro.exe"'), ("UninstallString", '"{}/Uninstall x.exe" /allusers')])
+@pytest.mark.parametrize("place", [("HKLM", 256), ("HKLM", 512), ("HKCU", 0)], ids=["64 位", "32 位", "只给自己装"])
+def test_a_client_on_another_drive_is_found_in_the_registry(tmp_path, monkeypatch, nowhere, place, name, value):
+    """客户端装在 D 盘，刚装完，PATH 还没有更新。"""
+    folder = tmp_path / "软件 EDA"
+    folder.mkdir()
+    (folder / "easyeda-pro.exe").write_bytes(b"")
+    others = {"a": {"DisplayName": "别的软件", "InstallLocation": str(folder)}, "b": {"DisplayName": 7}, "c": {}, "d": {"DisplayName": "Some EDA", "DisplayIcon": ""}}
+    monkeypatch.setitem(sys.modules, "winreg", Registry({place: others}))
+    with pytest.raises(eda.ClientError, match="请先安装 4.1.70"):
+        eda.find_client()
+    monkeypatch.setitem(sys.modules, "winreg", Registry({place: others | {"e": {"DisplayName": "嘉立创EDA(专业版) 4.1.128", name: value.format(folder)}}}))
+    assert eda.find_client() == folder / "easyeda-pro.exe"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="只有 Windows 有注册表")
+def test_the_real_registry_can_be_read(tmp_path):
+    import winreg
+
+    name = rf"{eda._UNINSTALL}\portproof-test-{os.getpid()}"
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, name) as key:
+        winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "嘉立创EDA(专业版) 4.1.128")
+        winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, rf"{tmp_path}\lceda-pro.exe,0")
+    try:
+        assert tmp_path in eda._registered()
+    finally:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, name)
 
 
 @pytest.mark.parametrize("place, name", [("LCEDA.app/Contents/MacOS", "LCEDA.app/Contents/Resources"), ("lceda-pro", "lceda-pro/resources")], ids=["macOS", "Windows、Linux"])

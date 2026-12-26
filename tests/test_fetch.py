@@ -131,6 +131,15 @@ def test_fetch_retries_transient_errors(tmp_path):
     assert [e.split("（")[0] for e in events] == ["重试：第 1 次下载中断", "重试：第 2 次下载中断", "已下载"]
 
 
+def test_a_busy_server_is_given_time(tmp_path, monkeypatch):
+    """GitHub 忙的时候会一连十来秒都回答 503。2026-12-26 就这样停过一次组装。"""
+    case, waited = make_case(("a.PcbDoc", HELLO, "a.PcbDoc")), []
+    monkeypatch.setattr("portproof.cases.time.sleep", waited.append)
+    busy = urllib.error.HTTPError("https://example/a.PcbDoc", 503, "Backend.max_conn reached", None, None)
+    assert fetch_case(case, tmp_path, opener=FlakyServer({"a.PcbDoc": HELLO}, failures=4, exc=busy)).downloaded == 1
+    assert sum(waited) > 30
+
+
 def test_fetch_gives_up_after_retries_and_on_http_404(tmp_path):
     case = make_case(("a.PcbDoc", HELLO, "a.PcbDoc"))
     server = FlakyServer({"a.PcbDoc": HELLO}, failures=3, exc=TimeoutError("timed out"))

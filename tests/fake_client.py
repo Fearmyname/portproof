@@ -11,6 +11,7 @@ from shapely import STRtree
 from shapely.affinity import translate
 from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
+from sheets import client_reading
 from synthetic import gerber_text
 
 from portproof import client as eda, eprj3, migrate
@@ -47,9 +48,9 @@ class FakeClient:
 
     version = "fake"
 
-    def __init__(self, board, files, change=None):
-        self.board, self.files, self.change = board, files, change or (lambda read: None)
-        self.shown, self.problems = [], []
+    def __init__(self, board, files, change=None, change_sheets=None):
+        self.board, self.files, self.change, self.change_sheets = board, files, change or (lambda read: None), change_sheets or (lambda read: None)
+        self.shown, self.problems, self.sheet_problems = [], [], []
 
     def __enter__(self):
         return self
@@ -59,7 +60,8 @@ class FakeClient:
 
     def validate(self, pcb):
         assert pcb.is_file()
-        return {"summary": {"error": len(self.problems), "warning": 0}, "problems": self.problems}
+        problems = self.problems if pcb.suffix == ".epcb2" else self.sheet_problems
+        return {"summary": {"error": len(problems), "warning": 0}, "problems": problems}
 
     def show(self, index):
         self.shown.append(index)
@@ -74,11 +76,15 @@ class FakeClient:
         comps = [[r.id, d, r.body["x"], r.body["y"], r.body["angle"], r.body["layerId"]] for d, r in ids.items()]
         owner = lambda p: ids[self.board.components[p.component].designator].id if p.component is not None else ""
         pads = [[f"{owner(p)}p{p.index}", p.name, mil(p.x), mil(p.y), self.board.net_name(p.net) or "", owner(p)] for p in self.board.pads]
+        if "importChanges" in source:
+            read = client_reading(index.parent, comps, pads)
+            self.change_sheets(read)
+            return read
         if "exportGerber" in source:
             from portproof.verify import _areas, _expected_counts, _length_groups
 
             read = {"count": _expected_counts(docs), "comps": comps, "pads": pads, "drc": [], "strings": [r.body["text"] for r in board_doc.records if r.type == "STRING"],
-                    "descriptions": [[c.designator, c.description] for c in self.board.components], "gerber": pack(self.files), "rebuilt": None}
+                    "descriptions": [[d, self._description(docs, r)] for d, r in ids.items()], "gerber": pack(self.files), "rebuilt": None}
             names = {n.index: n.name for n in self.board.nets}
             read["groups"] = {"classes": [{"name": c.name, "nets": list(c.members)} for c in self.board.classes_of("net")],
                               "pairs": [{"name": d.name, "positiveNet": names.get(d.positive), "negativeNet": names.get(d.negative)} for d in self.board.diff_pairs],
@@ -93,6 +99,12 @@ class FakeClient:
             return {"moved": moved, "comps": comps, "pads": pads}
         shift = lambda row: [*row[:2], row[2] + eda.MOVE, *row[3:]] if moved in (row[0], row[5]) else row
         return {"count": {}, "comps": [shift(c) for c in comps], "pads": [shift(p) for p in pads]}
+
+
+    def _description(self, docs, component):
+        """器件的描述：自己写了的照自己的，没有写的照器件文档。"""
+        device = next(d for d in docs if d.uuid == next(r.body["value"] for r in next(d for d in docs if d.doc_type == "PCB").records if r.type == "ATTR" and r.body["parentId"] == component.id and r.body["key"] == "Device"))
+        return component.body["attrs"].get("Description", device.records[0].body["attributes"]["Description"])
 
 
 def _drawn(area, offset):
@@ -134,13 +146,14 @@ def fab_with_a_moved_part(case_id, designator, dx, dy):
     return files
 
 
-def run(case_id, tmp_path, monkeypatch, *, files=None, change=None, fab=True, show=False):
+def run(case_id, tmp_path, monkeypatch, *, files=None, change=None, change_sheets=None, fab=True, show=False, schematic=True):
     board = board_of(case_id)
-    client = FakeClient(board, files or fab_as_export(case_id), change)
+    client = FakeClient(board, files or fab_as_export(case_id), change, change_sheets)
     monkeypatch.setattr(migrate.eda, "Client", lambda *given: client)
     monkeypatch.setattr(migrate.eda, "open_projects", lambda *given: [])
     source = load_cases()[case_id].pcbdoc_path(default_data_dir())
-    result = migrate.run(board, source, tmp_path / "out", fab=fab_of(case_id) if fab is True else fab or None, show=show)
+    drawing = migrate.nearby_schematic(source, board) if schematic else None
+    result = migrate.run(board, source, tmp_path / "out", fab=fab_of(case_id) if fab is True else fab or None, drawing=drawing, show=show)
     return result, json.loads(result.json.read_text(encoding="utf-8")), client
 
 

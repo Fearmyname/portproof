@@ -7,10 +7,10 @@ from collections.abc import Iterable
 
 LOST = "lost"  # 没有写出，可能影响制造结果
 ASSUMED = "assumed"  # 按推测处理，没有真实工程核对过，可能影响制造结果
-PENDING = "pending"  # 没有迁移，但不影响制造出来的板子，例如设计规则
+PENDING = "pending"  # 不影响制造出来的板子，但继续改板之前要知道，例如没有迁移的设计规则、原设计里没有同步的原理图
 CHANGED = "changed"  # 换了一种写法，结果等价
 
-EFFECTS = {LOST: "没有迁移，可能影响制造结果", ASSUMED: "按推测处理，没有样本核对过", PENDING: "没有迁移，不影响制造结果", CHANGED: "换了写法，结果等价"}
+EFFECTS = {LOST: "没有迁移，可能影响制造结果", ASSUMED: "按推测处理，没有样本核对过", PENDING: "不影响制造，但继续改板之前要知道", CHANGED: "换了写法，结果等价"}
 
 
 MAX_OBJECTS = 200  # 每条说明最多记这么多个图元

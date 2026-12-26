@@ -306,7 +306,7 @@ def test_a_project_another_tool_made_is_checked_without_false_alarms(tmp_path, m
     assert checks["format"]["details"]["errors"] == 3 and "只作说明" in checks["format"]["summary"]
     assert checks["counts"]["details"] == next(c for c in data["checks"] if c["key"] == "counts")["details"] and checks["counts"]["details"]["PAD"]["written"] == len(board_of("C1").pads)
     page = (result.folder / "certificate.html").read_text(encoding="utf-8")
-    assert again["project"]["changed"] is None and "原理图：没有核对" in page and "目前只迁移 PCB" not in page
+    assert again["project"]["changed"] is None and "原理图没有核对：工程里有原理图，但不知道它是从哪里来的" in page and "目前只迁移 PCB" not in page
     valid(again, certificate.schema())
     client.change = lambda read: read["pads"][0].__setitem__(4, "WRONG")
     again = migrate.check(result.project, source, fab=fab_of("C1")).data
@@ -575,7 +575,7 @@ def test_summary_says_what_to_do_and_keeps_board_text_out():
     assert "逐个确认" in certificate.to_text(data("REVIEW")) and certificate.DOWNLOAD in certificate.to_text(data("INCOMPLETE"))
     text = certificate.to_text(data("PASS", exceptions=[{"note": "设计规则没有迁移", "count": 9, "effect": "pending"}, {"note": "换了写法", "count": 1, "effect": "changed"}]))
     assert "继续改板之前要知道" in text and "设计规则没有迁移：9" in text and "换了写法" not in text
-    assert "要接着改板，先看一遍“没有迁移”的那几条" in text and "要接着改板" not in certificate.to_text(data("PASS"))  # 网页上那几条在最后，要在最上面提一句
+    assert "要接着改板，先看一遍“继续改板之前要知道”的那几条" in text and "要接着改板" not in certificate.to_text(data("PASS"))  # 网页上那几条在最后，要在最上面提一句
 
 
 @pytest.mark.skipif(not {"C1", "C2"} <= set(CASES), reason="C1、C2 未下载")

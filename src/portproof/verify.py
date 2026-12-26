@@ -29,6 +29,7 @@ from .ir import MULTI_LAYER, TOP_LAYER, UNITS_PER_MIL, Board, is_plane, mm
 from .notes import ASSUMED, LOST, PENDING
 from .precheck import Check, FabSet, PrecheckReport, _iter_files, align, load_sources, precheck
 from .project import VerifyError, project_digest, sha256
+from .schverify import SchematicReport, check_schematic, check_sync
 from .shapes import polygons_in
 
 SCHEMA = "portproof/certificate/1"
@@ -64,18 +65,26 @@ class Certificate:
     gaps: list[dict] = field(default_factory=list)  # 原厂文件与从 PcbDoc 读出来的不同的地方，工程跟的是 PcbDoc 的读取结果
     changed: bool | None = None  # 工程在转换以后有没有被改动过；不是本工具转换的，不知道
     trouble: str = ""  # 客户端为什么没法用
+    schematic: SchematicReport | None = None  # None：没有找过原理图
     created: datetime = field(default_factory=lambda: datetime.now().astimezone())
 
     @property
     def verdict(self) -> str:
         if any(c.status == "fail" for c in self.checks):
             return "FAIL"
-        if any(c.status == "skip" and c.key in _REQUIRED for c in self.checks) or not _REQUIRED <= {c.key for c in self.checks}:
+        if any(c.status == "skip" and c.key in self.required for c in self.checks) or not self.required <= {c.key for c in self.checks}:
             return "INCOMPLETE"
+        if self.schematic and self.schematic.doubts:
+            return "REVIEW"
         # 有原厂制造文件时，没迁移的东西如果影响制造，逐层比对就会露出来；没有时只能靠转换说明，要人看一眼
         if self.gaps or self.unmatched or self.reference != "fab" and any(n["effect"] in (LOST, ASSUMED) for n in self.notes or []):
             return "REVIEW"
         return "PASS"
+
+    @property
+    def required(self) -> set[str]:
+        """少了哪一项都不能算验完。"""
+        return _REQUIRED | ({"schematic", "sync"} if self.schematic and self.schematic.design else set())
 
     @property
     def unmatched(self) -> list[Check]:
@@ -86,7 +95,8 @@ class Certificate:
     def conclusion(self) -> str:
         against = "原厂制造文件" if self.reference == "fab" else "由 PcbDoc 推出的结果"
         if self.verdict == "PASS":
-            return f"转换后的工程与源文件等价：客户端导出的铜层、开窗、钻孔、板框和连通性都与{against}一致。"
+            drawn = "原理图的器件、参数和网表与 SchDoc 一致，和 PCB 对得上。" if self.schematic and self.schematic.design else ""
+            return f"转换后的工程与源文件等价：客户端导出的铜层、开窗、钻孔、板框和连通性都与{against}一致。{drawn}"
         if self.verdict == "FAIL":
             failed = "有差异：" + "、".join(c.title for c in self.checks if c.status == "fail") + "没有通过，见下面的明细。"
             return failed + ("工程在转换以后被改动过，改动的地方也算在里面。" if self.changed else "") + self._blame()
@@ -100,9 +110,13 @@ class Certificate:
             return (f"客户端导出的与从 PcbDoc 读出来的一致，但原厂制造文件与读出来的对不上（{'、'.join(c.title for c in self.unmatched)}），没有别的东西可以作证。"
                     "可能那是别的版本的文件，也可能是本工具没有读对，要先弄清是哪一种。")
         if self.verdict == "REVIEW":
-            count = sum(n["count"] for n in self.notes or [] if n["effect"] in (LOST, ASSUMED))
+            count = sum(n["count"] for n in self.notes or [] if n["effect"] in (LOST, ASSUMED)) if self.reference != "fab" else 0
+            if doubts := self.schematic.doubts if self.schematic else []:
+                also = f"另外，有 {count} 个对象没有迁移或按推测处理，又没有原厂制造文件可以对照，也要确认。" if count else ""
+                return (f"PCB 的各项比对都与{against}一致，但从原理图上读出来的接法，有 {len(doubts)} 个引脚与 PcbDoc 里的不同。"
+                        f"可能是原设计的原理图和 PCB 没有同步，也可能是本工具没有读对，请对照原设计确认。{also}")
             return f"各项比对都与{against}一致，但有 {count} 个对象没有迁移或按推测处理，又没有原厂制造文件可以对照，需要人工确认。"
-        undone = "、".join(c.title for c in self.checks if c.status == "skip" and c.key in _REQUIRED)
+        undone = "、".join(c.title for c in self.checks if c.status == "skip" and c.key in self.required)
         return f"没有验完：{undone}没有做，不能下结论。" + (f"原因：{self.trouble}" if self.trouble else "")
 
     def point(self, x: float, y: float) -> list[float]:
@@ -135,6 +149,7 @@ class Certificate:
             "reference": {"kind": self.reference, "note": self.reference_note, "files": self.fab.name if self.fab else None,
                           "precheck": [_check_dict(c) for c in self.precheck.checks] if self.precheck else None,
                           "gaps": {"count": len(self.gaps), "places": self.gaps[:200]}},
+            "schematic": self.schematic.to_dict() if self.schematic else None,
             "client": {"version": self.client_version or None},
             "netlist": {"pads": pins.details.get("pads", 0) if pins else 0, "mismatch": pins.details.get("mismatch") if pins else None},
             "drill": {"holes": drill.details.get("expected", 0) if drill else 0, "mismatch": drill.details.get("mismatch") if drill else None},
@@ -248,20 +263,21 @@ def _expected_counts(documents) -> dict[str, int]:
             for k in ("COMPONENT", "PAD", "LINE", "ARC", "VIA", "FILL", "REGION", "POLY", "STRING")}
 
 
-def _check_format(result: dict, converted: bool = True) -> Check:
-    """客户端的 format validate。converted：工程是不是迁证转换的。
+def _check_format(result: dict | list[dict], converted: bool = True) -> Check:
+    """客户端的 format validate，几个文件的合在一起。converted：工程是不是迁证转换的。
 
     客户端自己存盘时追加的几条 PRIMITIVE 记录缺 display 字段，而它的校验器说这个字段必填。那不是工程的问题，单独说明，
     否则用户只要在客户端里存过盘，再核对就一定不通过。
     别的工具写的工程只作说明：客户端 4.1.128 自带的导入写出来的，它自己的校验器也不认（试过 40 个，个个报缺字段），却都能打开、能读全。
     """
-    problems = [p for p in result.get("problems", []) if p.get("severity") == "error"]
+    results = result if isinstance(result, list) else [result]
+    problems = [p | {"in": r.get("file", "")} for r in results for p in r.get("problems", []) if p.get("severity") == "error"]
     own = [p for p in problems if (p.get("code"), p.get("type"), p.get("field")) == ("SCHEMA_REQUIRED", "PRIMITIVE", "display")]
-    errors, warnings = result["summary"].get("error", 0) - len(own), result["summary"].get("warning", 0)
+    errors, warnings = sum(r["summary"].get("error", 0) for r in results) - len(own), sum(r["summary"].get("warning", 0) for r in results)
     text = f"客户端的 format validate：{errors} 个错误，{warnings} 个警告" + (f"；另有 {len(own)} 条是客户端自己存盘时写的，它的校验器不认，不算" if own else "")
     if errors and not converted:
         text += "。没有迁证的转换记录，当作别的工具转换的，这一项只作说明：客户端自带的导入写出来的工程，也过不了它自己的校验。能不能读全，看“图元个数”"
-    examples = [f"第 {p.get('fileLine', '?')} 行 {p.get('type', '')}：{p.get('message', '')}" for p in problems if p not in own][:10]
+    examples = [f"{p['in']} 第 {p.get('fileLine', '?')} 行 {p.get('type', '')}：{p.get('message', '')}".strip() for p in problems if p not in own][:10]
     return Check("format", "格式校验", "fail" if errors and converted else "pass", text, {"errors": errors, "warnings": warnings, "from_client": len(own)}, examples)
 
 
@@ -408,21 +424,23 @@ def _check_pins(board: Board, read: dict, motions: dict[int, Motion]) -> Check:
     return Check("netlist", "网表和引脚", "pass", f"{len(pads)} 个焊盘逐个核对，位号、焊盘号、网络和位置都一致{also}", details)
 
 
-def _check_texts(board: Board, documents, read: dict) -> Check:
-    """板上文字和器件描述逐字对照。封装里的文字接口不列出来，不在此列。"""
+def _check_texts(board: Board, documents, read: dict, descriptions: dict[int, str] = {}) -> Check:
+    """板上文字和器件描述逐字对照。封装里的文字接口不列出来，不在此列。descriptions：第几个器件 → 原理图上的描述，有的话以它为准。"""
     pcb = next(d for d in documents if d.doc_type == "PCB")
     plain = lambda text: " ".join(text.split())  # 文字框里的字按框宽换过行，只比内容
     written, seen = (Counter(plain(t) for t in found if t.strip()) for found in ((r.body["text"] for r in pcb.records if r.type == "STRING"), read["strings"]))
     source = Counter(plain(t.text) for t in board.texts if t.component is None and t.text.strip() and not is_plane(t.layer) and drawn_shape(board, t) is None)
     differ = [f"板上文字 {t!r}" for t in (written - seen) + (seen - written) + (source - written)]
-    expected, found = (Counter((_name(d), text) for d, text in rows) for rows in (((c.designator, c.description) for c in board.components), read["descriptions"]))  # 位号可能重复，不能拿它当键
+    expected, found = (Counter((_name(d), text) for d, text in rows) for rows in (((c.designator, descriptions.get(c.index, c.description)) for c in board.components), read["descriptions"]))  # 位号可能重复，不能拿它当键
     instead = dict((found - expected).elements())
     differ += [f"{designator} 的描述是 {description!r}，客户端读到 {instead.get(designator, '')!r}" for designator, description in (expected - found).elements()]
     chinese = sum(1 for t in read["strings"] + [d for _, d in read["descriptions"]] if any("\u4e00" <= ch <= "\u9fff" for ch in t))
-    details = {"strings": len(read["strings"]), "descriptions": len(read["descriptions"]), "chinese": chinese, "differ": len(differ)}
+    fuller = sum(1 for c in board.components if descriptions.get(c.index, c.description) != c.description)
+    details = {"strings": len(read["strings"]), "descriptions": len(read["descriptions"]), "chinese": chinese, "differ": len(differ), "from_schematic": fuller}
     if differ:
         return Check("texts", "文字", "fail", f"{len(differ)} 处文字不同", details, differ[:10])
-    return Check("texts", "文字", "pass", f"板上文字 {len(read['strings'])} 条、器件描述 {len(read['descriptions'])} 条逐字一致" + (f"，含中文 {chinese} 条" if chinese else ""), details)
+    also = f"；有 {fuller} 条描述原理图上写得与 PcbDoc 不同，照原理图的" if fuller else ""
+    return Check("texts", "文字", "pass", f"板上文字 {len(read['strings'])} 条、器件描述 {len(read['descriptions'])} 条逐字一致" + (f"，含中文 {chinese} 条" if chinese else "") + also, details)
 
 
 def touching_nets(source: Source) -> set[frozenset[str]]:
@@ -562,9 +580,9 @@ def _check_connectivity(board: Board, r: ConnectivityReport, against: str) -> Ch
                  [f"{net(a)} 的 {name(a)} 与 {name(b)} 断开了" for a, b in r.broken[:5]] + [joined_now(a, b) for a, b in r.merged[:5]])
 
 
-def _skipped(reason: str, done: set[str]) -> list[Check]:
-    titles = {"format": "格式校验", "netlist": "网表和引脚", "drills": "钻孔", "outline": "板框", "copper": "铜层", "openings": "阻焊和锡膏开窗", "connectivity": "连通性"}
-    return [Check(key, title, "skip", reason) for key, title in titles.items() if key not in done]
+def _skipped(reason: str, required: set[str]) -> list[Check]:
+    titles = {"format": "格式校验", "netlist": "网表和引脚", "schematic": "原理图", "sync": "原理图与 PCB", "drills": "钻孔", "outline": "板框", "copper": "铜层", "openings": "阻焊和锡膏开窗", "connectivity": "连通性"}
+    return [Check(key, title, "skip", reason) for key, title in titles.items() if key in required]
 
 
 def choose_reference(board: Board, fab: Path | FabSet | None, source: Source | None = None) -> tuple[str, str, PrecheckReport | None, object]:
@@ -604,21 +622,22 @@ def _gaps(board: Board, report: PrecheckReport, source: Source) -> list[dict]:
 
 
 def verify(board: Board, source: Path, project: Path, *, fab: Path | FabSet | None = None, client: eda.Client | None = None, notes: list[dict] | None = None,
-           converted: bool | None = None, exported: Path | None = None, progress: Callable[[str], None] = lambda text: None) -> Certificate:
+           converted: bool | None = None, exported: Path | None = None, schematic: SchematicReport | None = None, progress: Callable[[str], None] = lambda text: None) -> Certificate:
     """核对 project。client 为 None 时只能做不需要客户端的部分，结论为没有验完。
 
     converted：工程是不是迁证转换的；不给时看有没有 notes（转换说明），别的工具转换的没有。
     exported：把客户端导出的制造文件放到这个目录；不给时用完就删。
+    schematic：原来的原理图；工程里没有原理图的，说明为什么没有。
     """
     index, pcb = project_files(project)
     documents = eprj3.loads(pcb.read_text(encoding="utf-8"))
     artwork = fab.source if isinstance(fab, FabSet) else Source(board)
     kind, why, report, sources = choose_reference(board, fab, artwork)
-    cert = Certificate(board, source, project, kind, why, fab.path if isinstance(fab, FabSet) else fab, report, client.version if client else "", notes=notes)
+    cert = Certificate(board, source, project, kind, why, fab.path if isinstance(fab, FabSet) else fab, report, client.version if client else "", notes=notes, schematic=schematic)
     if kind == "fab" and report.verdict == "close":
         cert.gaps = _gaps(board, report, artwork)
     if client is None:
-        cert.checks = _skipped("没有客户端，没有做", set())
+        cert.checks = _skipped("没有客户端，没有做", cert.required)
         return cert
     with eda.workspace() as folder:
         temp = Path(folder)
@@ -641,15 +660,18 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | FabSet | No
         with ThreadPoolExecutor(2) as pool:
             reading = pool.submit(on_a_copy, "read", eda.read_and_export, rebuild, _system_fonts(documents))
             editing = pool.submit(on_a_copy, "edit", eda.move_save_reopen)
-            cert.checks.append(_check_format(client.validate(pcb), converted))
+            drawing = pool.submit(on_a_copy, "sheets", eda.read_schematic) if schematic and schematic.design else None
+            cert.checks.append(_check_format([client.validate(pcb), *(client.validate(p) | {"file": p.name} for p in sorted((project / "sch").rglob("*.e*")))], converted))
             read = reading.result()
             try:
                 trip = _check_round_trip(*editing.result())
             except eda.ClientError as exc:
                 trip = Check("round_trip", "保存重开", "fail", "在工程的副本里移动一个器件后保存重开，没有完成", {}, [str(exc)])
+            if drawing:
+                _check_drawing(cert, board, drawing)
         found = find_pads(board, read)
         motions = find_motions(board, found)
-        cert.checks += [_check_counts(documents, read), _check_groups(board, read["groups"], documents), _check_pins(board, read, motions), _check_texts(board, documents, read), _check_drc(documents, read["drc"], touching_nets(artwork)), trip]
+        cert.checks += [_check_counts(documents, read), _check_groups(board, read["groups"], documents), _check_pins(board, read, motions), _check_texts(board, documents, read, schematic.design.descriptions if schematic and schematic.design else {}), _check_drc(documents, read["drc"], touching_nets(artwork)), trip]
         progress("逐层比对")
         files = eda.unpack(read["gerber"], exported or temp / "gerber")
         again = read["rebuilt"] or {}
@@ -660,9 +682,25 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | FabSet | No
         cert.exported = exported
         if kind != "fab" and (exported or (project.parent / "gerber").is_dir()):
             cert.reference_note += "。与工程放在一起的 gerber 文件夹是这份工程自己导出的，不能当参照"
-    order = ["format", "counts", "netlist", "groups", "connectivity", "copper", "openings", "drills", "outline", "silk", "planes", "repour", "texts", "drc", "round_trip"]
+    order = ["format", "counts", "netlist", "groups", "schematic", "sync", "connectivity", "copper", "openings", "drills", "outline", "silk", "planes", "repour", "texts", "drc", "round_trip"]
     cert.checks.sort(key=lambda c: order.index(c.key))
     return cert
+
+
+def _check_drawing(cert: Certificate, board: Board, reading) -> None:
+    """原理图的两项。客户端没有读出来的，不影响 PCB 的核对。"""
+    design = cert.schematic.design
+    try:
+        read = reading.result()
+    except eda.ClientError as exc:
+        cert.checks += [Check(key, title, "fail", "在客户端里读原理图，没有做成", {}, [str(exc)]) for key, title in (("schematic", "原理图"), ("sync", "原理图与 PCB"))]
+        return
+    sheet = check_schematic(design, board, read)
+    sync, reminders = check_sync(design, board, read)
+    cert.checks += [sheet, sync]
+    cert.schematic.facts = {k: sheet.details[k] for k in ("components", "pins", "parameters") if k in sheet.details}
+    if reminders:
+        cert.notes = [*(cert.notes or []), *reminders]
 
 
 def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: Path | None, fab_sources, motions: dict[int, Motion], places: dict[int, tuple[float, float]]) -> None:

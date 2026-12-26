@@ -60,6 +60,11 @@ files = [
   { path = "Debugger/gerbers/2020-08-03.TXT", size = 731, blob = "21247efea03eead1501a50691c072905dc3b614e", to = "gerber/2020-08-03.TXT" },
   { path = "Debugger/gerbers/2020-08-03.apr", size = 4350, blob = "690ebf21c36fc8060101d4a4a985d7aeb706ef5d", to = "gerber/2020-08-03.apr" },
   { path = "Debugger/gerbers/Status Report.Txt", size = 295, blob = "e3f47dbccfc5dc35a02a22fdd2276696dff0a344", to = "gerber/Status Report.Txt" },
+  { path = "Debugger/Connectors.SchDoc", size = 81920, blob = "9d32aa2686cf6cf61bed54b11b9a555d8320a7f0", to = "sch/Connectors.SchDoc" },
+  { path = "Debugger/Debugger.PrjPcb", size = 43134, blob = "37a47759754fc516388e361a6a49fe5eedbff395", to = "sch/Debugger.PrjPcb" },
+  { path = "Debugger/MCU.SchDoc", size = 164864, blob = "4174f0744305d68139696ce955046b4bd52c45b1", to = "sch/MCU.SchDoc" },
+  { path = "Debugger/Power.SchDoc", size = 71680, blob = "055688d37128ee27bcafba1734afae3c127cb618", to = "sch/Power.SchDoc" },
+  { path = "Debugger/TOP.SchDoc", size = 27136, blob = "9d24ab8c83893e9ca6cb5ab2c0d16da4b762efeb", to = "sch/TOP.SchDoc" },
 ]
 
 [case.expect]
@@ -132,6 +137,8 @@ files = [
   { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/Design Rule Check - 48V-5V Buck.drc", size = 3033, blob = "5ac7d0200bd436bb2771b7289ebe8510153f46b4", to = "gerber/Design Rule Check - 48V-5V Buck.drc" },
   { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/Design Rule Check - 48V-5V Buck.html", size = 16757, blob = "b7d580132dd9af73e64b5376b6bffaf52d7ee4f8", to = "gerber/Design Rule Check - 48V-5V Buck.html" },
   { path = "Projects/48V-5V Buck/Rev1/Project Outputs for 48V-5V Buck/JLC/Status Report.Txt", size = 284, blob = "a6cb7216259aeeb78114e4e229b6a0c5a623c8c1", to = "gerber/Status Report.Txt" },
+  { path = "Projects/48V-5V Buck/Rev1/48V-5V Buck.PrjPcb", size = 63582, blob = "6cd8664c7710c447ea9a360277bb9006320a08a0", to = "sch/48V-5V Buck.PrjPcb" },
+  { path = "Projects/48V-5V Buck/Rev1/48V-5V Buck.SchDoc", size = 398848, blob = "10cb0891837ae6cb1ebf39977a036bc90cded43e", to = "sch/48V-5V Buck.SchDoc" },
 ]
 
 [case.expect]
@@ -172,6 +179,14 @@ pcbdoc = "USB3.2_Hub_4Port.PcbDoc"
 files = [
   { path = "Hardware/Altium/USB3.2_Hub_4Port.PcbDoc", size = 10099200, blob = "a0232e39ea10e41bb17db2079be32b68a13e8882", to = "USB3.2_Hub_4Port.PcbDoc" },
   { path = "Manufacturing/Gerbers/Gerber_USB3.2_Hub_4Port_v1.0.zip", size = 216339, blob = "ebdee148af4d56224e9a3344adbc11dc6c26d1f3", to = "gerber/Gerber_USB3.2_Hub_4Port_v1.0.zip" },
+  { path = "Hardware/Altium/Downstream_Port_1.SchDoc", size = 373248, blob = "1048b8476ef9ab8dd00aa4bfa842c33bde28be34", to = "sch/Downstream_Port_1.SchDoc" },
+  { path = "Hardware/Altium/Downstream_Port_2.SchDoc", size = 282624, blob = "32da27adfd1c4a63d1a71e1cc8e01b8740229402", to = "sch/Downstream_Port_2.SchDoc" },
+  { path = "Hardware/Altium/Downstream_Ports_3-4.SchDoc", size = 379392, blob = "7b4b57a4d3d6427848442c4901bba90a4775fa6a", to = "sch/Downstream_Ports_3-4.SchDoc" },
+  { path = "Hardware/Altium/Hub_Core.SchDoc", size = 209920, blob = "07aec7b6842a7678db51d428f4b3896f7caa7e2d", to = "sch/Hub_Core.SchDoc" },
+  { path = "Hardware/Altium/Power.SchDoc", size = 419328, blob = "c50ae217982ebee04a8d34e29fb7575bdca70c16", to = "sch/Power.SchDoc" },
+  { path = "Hardware/Altium/Top_Level.SchDoc", size = 66048, blob = "a90da7f906067d423ade448c8a1d517c492674dc", to = "sch/Top_Level.SchDoc" },
+  { path = "Hardware/Altium/USB3.2_Hub_4Port.PrjPcb", size = 65703, blob = "2a7c72c879ff3de251043b21bf6f5410574c9bd1", to = "sch/USB3.2_Hub_4Port.PrjPcb" },
+  { path = "Hardware/Altium/Upstream.SchDoc", size = 317952, blob = "43218f3f42b4a26c2c740e6e1b283615fb4dd52f", to = "sch/Upstream.SchDoc" },
 ]
 
 [case.expect]
@@ -213,6 +228,8 @@ note = "仓库没有 Gerber，但带 ODB++ 输出（Project Outputs for RBCM_Cor
 pcbdoc = "PCB1.PcbDoc"
 files = [
   { path = "Hardware/RBCM_MultiBoard/RBCM_Core/PCB1.PcbDoc", size = 11180032, blob = "4494c0e0bc45893df84a27f11a7f4157a164aeba", to = "PCB1.PcbDoc" },
+  { path = "Hardware/RBCM_MultiBoard/RBCM_Core/RBCM_Core.PrjPcb", size = 87181, blob = "f12e28d3ff431ffa247cc4d5c8c53cd06e125bb5", to = "sch/RBCM_Core.PrjPcb" },
+  { path = "Hardware/RBCM_MultiBoard/RBCM_Core/Sheet1.SchDoc", size = 930304, blob = "09bff5b00478887f21d4e34e2475a0c20eb7129a", to = "sch/Sheet1.SchDoc" },
 ]
 
 [case.expect]

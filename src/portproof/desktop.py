@@ -16,7 +16,7 @@ from .locate import as_path, belonging, listed, locate
 
 WELCOME = f"""迁证 PortProof {__version__}：把 Altium 的板子转到嘉立创EDA 专业版，再逐层核对，出一份等价证书。
 
-需要先装好嘉立创EDA 专业版（4.1.70 及以上），不需要 Altium。板子旁边有原厂的 Gerber 和钻孔文件，会自动拿来核对。
+需要先装好嘉立创EDA 专业版（4.1.70 及以上），不需要 Altium。板子旁边有原理图（.SchDoc）的，一起转；有原厂的 Gerber 和钻孔文件，会自动拿来核对。
 """
 ASK = "\n把 .PcbDoc 文件，或者放着它的文件夹，拖到这个窗口里，再按回车（直接按回车退出）：\n> "
 WHICH = "\n转哪几块？输入前面的编号，几块之间用空格隔开；直接按回车是全部：\n> "

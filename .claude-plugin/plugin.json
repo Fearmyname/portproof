@@ -1,6 +1,6 @@
 {
   "name": "portproof",
-  "description": "把 Altium Designer 的 PCB 迁移到嘉立创EDA 专业版，并核对转换前后是否等价，出具等价证书。不需要 Altium。",
+  "description": "把 Altium Designer 的 PCB 和原理图迁移到嘉立创EDA 专业版，并核对转换前后是否等价，出具等价证书。不需要 Altium。",
   "author": { "name": "PortProof contributors", "url": "https://github.com/Fearmyname/portproof" },
   "homepage": "https://github.com/Fearmyname/portproof",
   "repository": "https://github.com/Fearmyname/portproof",

@@ -35,6 +35,21 @@ def test_the_second_list_is_taken_in_order():
     assert order == {2: ["验收"] * 8 + ["先测"] * 24 + ["候补"] * 5, 3: ["验收"] * 8 + ["先测"] * 12 + ["候补"] * 3, 5: ["验收"] * 4 + ["先测"] * 4}
 
 
+def test_the_schematics_kept_for_acceptance_are_the_first_of_each_group():
+    """原理图的清单：按 .SchDoc 的张数分三组，每组照 SHA-256 从小到大，前面的留作验收。板子必须是以前清单里有的那一块。"""
+    known = {k: c for name in ("cases", "blind", "blind2", "blind3") for k, c in load_cases(ROOT / "tests" / f"{name}.toml").items()}
+    groups = defaultdict(list)
+    for case in load_cases(ROOT / "tests" / "sheets.toml").values():
+        board = known[case.id]
+        assert (case.repo, case.commit, case.pcbdoc, case.license) == (board.repo, board.commit, board.pcbdoc, board.license)
+        assert case.adds and all(f.to.startswith("sch/") and f.path.lower().endswith((".schdoc", ".prjpcb")) for f in case.files)
+        path = next(f.path for f in board.files if f.to == board.pcbdoc)
+        pages = sum(f.path.lower().endswith(".schdoc") for f in case.files)
+        groups[1 if pages == 1 else 2 if pages <= 5 else 6].append((hashlib.sha256(f"{case.repo}/{path}@{case.commit}".encode()).hexdigest(), case.focus))
+    assert {g: [focus for _, focus in sorted(found)].index("先测") for g, found in groups.items()} == {1: 15, 2: 15, 6: 10}
+    assert sum(focus == "验收" for found in groups.values() for _, focus in found) == 40 and sum(map(len, groups.values())) == 177
+
+
 @pytest.mark.parametrize("name", ["blind", "blind2", "blind3"])
 def test_the_list_and_the_document_agree(name):
     cases = load_cases(ROOT / "tests" / f"{name}.toml")

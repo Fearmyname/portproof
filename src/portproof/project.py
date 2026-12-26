@@ -44,10 +44,14 @@ def record_path(project: Path) -> Path:
     return project.with_name(f"{project.name}.conversion.json")
 
 
-def write_record(project: Path, source: Path, notes: list[dict]) -> Path:
-    """记下源文件是哪个、哪些对象没有照原样迁移，以及工程此刻的摘要。单独核对这个工程、判断它有没有被改动过时要用。"""
+def write_record(project: Path, source: Path, notes: list[dict], schematic: dict | None = None) -> Path:
+    """记下源文件是哪个、哪些对象没有照原样迁移，以及工程此刻的摘要。单独核对这个工程、判断它有没有被改动过时要用。
+
+    schematic：原理图取自哪里，{"project": .PrjPcb 或 None, "files": [.SchDoc, …]}。
+    """
     path = record_path(project)
-    path.write_text(json.dumps({"tool": f"portproof {__version__}", "source": str(source.resolve()), "sha256": sha256(source), "digest": project_digest(project), "notes": notes}, ensure_ascii=False, indent=2), encoding="utf-8")
+    record = {"tool": f"portproof {__version__}", "source": str(source.resolve()), "sha256": sha256(source), "digest": project_digest(project), "notes": notes}
+    path.write_text(json.dumps(record | ({"schematic": schematic} if schematic else {}), ensure_ascii=False, indent=2), encoding="utf-8")
     return path
 
 

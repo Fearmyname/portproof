@@ -17,10 +17,12 @@ from .pcbdoc import PcbDocError
 from .planes import PlaneError
 from .precheck import PrecheckError
 from .project import VerifyError
+from .schdoc import SchDocError
+from .schematic import SchematicError
 from .scope import RuleError, ScopeError
 
 _KINDS = (CaseError, FetchError, CFBError, ClientError, Eprj3Error, ExcellonError, GerberError, LocateError, MaskError, PcbDocError, PlaneError,
-          PrecheckError, VerifyError, RuleError, ScopeError, OSError)
+          PrecheckError, VerifyError, SchDocError, SchematicError, RuleError, ScopeError, OSError)
 
 
 def is_expected(exc: BaseException) -> bool:

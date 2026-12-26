@@ -200,8 +200,8 @@ def render_precheck(report: PrecheckReport, path: Path, case: Case | None) -> st
 # ---- 转换 ----
 
 
-def conversion_report(board: Board, conv: Conversion, root: Path, template: Path | None = None) -> dict:
-    """写出工程以后的自查和回读。"""
+def conversion_report(board: Board, conv: Conversion, root: Path, template: Path | None = None, schematic: str = "") -> dict:
+    """写出工程以后的自查和回读。schematic：转换了哪些原理图，或者为什么没有。"""
     problems = eprj3.check(eprj3.loads(conv.files[f"pcb/{conv.pcb_title}.epcb2"]))
     cmp = readback.compare(board, conv.documents)
     pcb_file = root / "pcb" / f"{conv.pcb_title}.epcb2"
@@ -210,6 +210,7 @@ def conversion_report(board: Board, conv: Conversion, root: Path, template: Path
         "index": str(root / f"{conv.name}.eprj3"),
         "pcb": str(pcb_file),
         "template": str(template) if template else None,
+        "schematic": schematic,
         "documents": {"footprints": conv.footprints, "devices": conv.devices, "pcb": 1},
         "records": dict(conv.counts.most_common()),
         "footprint_variants": conv.shared_footprints,
@@ -238,6 +239,7 @@ def render_conversion(report: dict, full: bool = False) -> str:
         *([row("模板", display(Path(report["template"])))] if report["template"] else []),
         row("文档", f"封装 {docs['footprints']}、器件 {docs['devices']}、PCB 1"),
         row("记录", records),
+        *([row("原理图", report["schematic"])] if report["schematic"] else []),
     ]
     if report["footprint_variants"]:
         variants = "、".join(f"{k} {v} 种" for k, v in report["footprint_variants"].items())

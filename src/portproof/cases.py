@@ -58,6 +58,7 @@ class Case:
     files: tuple[CaseFile, ...]
     note: str = ""
     expect: dict = field(default_factory=dict)
+    adds: bool = False  # 只是往别的清单里已有的用例添文件，板子不在这份清单里
 
     @property
     def total_size(self) -> int:
@@ -141,6 +142,7 @@ def load_cases(path: str | os.PathLike[str] | None = None) -> dict[str, Case]:
                 files=files,
                 note=item.get("note", ""),
                 expect=item.get("expect", {}),
+                adds=bool(doc.get("adds")),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise CaseError(f"{path}：用例 {cid or '?'} 缺少字段或字段类型不对（{exc}）") from exc
@@ -150,7 +152,7 @@ def load_cases(path: str | os.PathLike[str] | None = None) -> dict[str, Case]:
             raise CaseError(f"{path}：用例 {cid} 的 commit 或 role 不合法")
         targets = [f.to for f in files]
         # macOS、Windows 的文件系统默认不区分大小写，所以按小写判断重名
-        if len({t.lower() for t in targets}) != len(targets) or case.pcbdoc not in targets:
+        if len({t.lower() for t in targets}) != len(targets) or case.pcbdoc not in targets and not case.adds:
             raise CaseError(f"{path}：用例 {cid} 的保存路径重复，或 pcbdoc 不在文件列表里")
         for f in files:
             if not _HEX40.fullmatch(f.blob) or f.size < 0 or not _safe_relative(f.to):
@@ -280,7 +282,7 @@ def fetch_case(
 def stale_files(case: Case, root: Path) -> list[Path]:
     """用例目录里不在清单上的文件，通常是清单改版后留下的旧文件。预检会读到它们，所以要提示。"""
     base = Path(root) / case.id
-    if not base.is_dir():
+    if case.adds or not base.is_dir():
         return []
     expected = {case.local_path(root, f.to).resolve() for f in case.files}
     return sorted(p for p in base.rglob("*") if p.is_file() and p.resolve() not in expected)

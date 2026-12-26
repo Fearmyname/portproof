@@ -28,10 +28,9 @@ NOT_COVERED = [
     "丝印文字的字形：两边字体不同，只核对了文字内容和图形",
     "设计规则：迁移了嘉立创EDA 能表示的，没有逐条核对客户端 DRC 报的间距、线宽违规与 Altium 是否相同",
     "机械层、装配层和三维模型",
-    "原理图：目前只迁移 PCB",
     "设计本身对不对：证书只说明转换前后一样",
 ]
-NOT_COVERED_ELSEWHERE = {"设计规则": "设计规则：没有核对", "原理图": "原理图：没有核对"}  # 工程不是迁证转换的，换成这样说
+NOT_COVERED_ELSEWHERE = {"设计规则": "设计规则：没有核对"}  # 工程不是迁证转换的，换成这样说
 MAX_CROPS = 24  # HTML 里最多画这么多处差异的局部图，全部差异都在 JSON 里
 MAX_HOLES = 20_000  # 一层上的小孔多到这个数，图上就不画看不见的
 ISSUES = "https://github.com/Fearmyname/portproof/issues"
@@ -60,9 +59,25 @@ def by_portproof(data: dict) -> bool:
 
 
 def not_covered(data: dict) -> list[str]:
-    if by_portproof(data):
-        return NOT_COVERED
-    return [next((other for start, other in NOT_COVERED_ELSEWHERE.items() if line.startswith(start)), line) for line in NOT_COVERED]
+    lines, found = list(NOT_COVERED), data.get("schematic")  # 0.1 的证书没有原理图这一项，那时只迁移 PCB
+    if not by_portproof(data):
+        lines = [next((other for start, other in NOT_COVERED_ELSEWHERE.items() if line.startswith(start)), line) for line in lines]
+    if found and found["files"]:
+        drawn = "原理图的样子：逐个核对了器件、参数、引脚和网络，图形、文字摆在哪里没有逐个比"
+    else:
+        drawn = f"原理图{one_line(found['trouble'])}" if found else "原理图：没有迁移" if by_portproof(data) else "原理图：没有核对"
+    return [*lines[:-1], drawn, lines[-1]]
+
+
+def schematic_line(data: dict) -> str | None:
+    """这一次迁移了哪些原理图。没有这一项的返回 None。"""
+    found = data.get("schematic")
+    if not found:
+        return None
+    if not found["files"]:
+        return one_line(found["trouble"])
+    names = "、".join(one_line(f["file"], 60) for f in found["files"][:4]) + (f" 等 {len(found['files'])} 个文件" if len(found["files"]) > 4 else "")
+    return f"{found['pages']} 页，{names}" + (f"（{one_line(found['project'], 60)}）" if found["project"] else "")
 
 
 def causes_of(data: dict) -> dict[str, str]:
@@ -75,7 +90,7 @@ def advice(data: dict) -> list[str]:
     verdict, recheck = data["verdict"], "手上有这块板的 Gerber 和钻孔文件时，拿来再核对一次"
     if verdict == "PASS":
         pending = any(n["effect"] == PENDING for n in data["exceptions"])
-        lines = ["可以在嘉立创EDA 里接着用这份工程。" + "要接着改板，先看一遍“没有迁移”的那几条。" * pending]
+        lines = ["可以在嘉立创EDA 里接着用这份工程。" + "要接着改板，先看一遍“继续改板之前要知道”的那几条。" * pending]
         if data["reference"]["kind"] != "fab":
             lines.append(f"没有能对照的原厂制造文件，结论的依据是 PcbDoc 的读取结果，读错了是看不出来的。{recheck}，更稳妥。")
         return lines
@@ -114,6 +129,7 @@ def to_text(data: dict, project: str | None = None, page: str | None = None, out
     reference = data["reference"]
     lines = ([f"注意：{OUTDATED}", ""] if outdated else []) + [f"结论：{VERDICTS[data['verdict']]}（{data['verdict']}）", one_line(data["conclusion"]), "",
              f"源文件：{one_line(data['source']['file'])}（{one_line(data['source']['format'])}）", f"工程：{project or one_line(data['project']['name'])}"]
+    lines += [f"原理图：{drawn}"] if (drawn := schematic_line(data)) else []
     causes = causes_of(data)
     lines += ([f"证书：{page}"] if page else []) + [f"参照：{one_line(reference['note'])}", f"客户端：{data['client']['version'] or '没有用到'}", "", "核对项目："]
     for c in data["checks"]:
@@ -133,7 +149,7 @@ def to_text(data: dict, project: str | None = None, page: str | None = None, out
         lines += ["", "原厂文件与从 PcbDoc 读出来的对不上的（坐标是制造文件里的，单位 mm）："]
         for c in apart:
             lines += [f"  {c['title']}：{one_line(c['summary'], 500)}"] + [f"      · {one_line(e, 160)}" for e in c["examples"][:3]]
-    for effect, title in ((LOST, EFFECTS[LOST]), (ASSUMED, EFFECTS[ASSUMED]), (PENDING, "没有迁移，不影响制造，但继续改板之前要知道")):
+    for effect, title in ((LOST, EFFECTS[LOST]), (ASSUMED, EFFECTS[ASSUMED]), (PENDING, EFFECTS[PENDING])):
         items = [n for n in data["exceptions"] if n["effect"] == effect]
         if items:
             lines += ["", f"{title}："]
@@ -335,12 +351,13 @@ def to_html(cert: Certificate) -> str:
     checks = "".join(
         f'<tr><td class="name">{escape(c["title"])}</td><td class="state {c["status"]}">{STATUS[c["status"]]}</td><td>{escape(c["summary"])}'
         + (f'<ul>{"".join(f"<li>{escape(e)}</li>" for e in c["examples"][:8])}</ul>' if c["examples"] and c["status"] == "fail" else "") + "</td></tr>" for c in data["checks"])
+    sheets = [("原理图", drawn)] if (drawn := schematic_line(data)) else []
     parts = [
         f'<h1>等价证书 · {escape(data["source"]["file"])}</h1><p class="muted">Altium Designer → 嘉立创EDA 专业版，由迁证 PortProof {escape(data["tool"]["version"])} 核对</p>',
         f'<section class="verdict {data["verdict"]}"><b>{VERDICTS[data["verdict"]]}</b><p>{escape(data["conclusion"])}</p></section>',
         "<h2>接下来</h2><ul class=\"plain\">" + "".join(f"<li>{escape(line)}</li>" for line in advice(data)) + "</ul>",
         "<dl>" + "".join(f"<dt>{k}</dt><dd>{escape(str(v))}</dd>" for k, v in [
-            ("参照", data["reference"]["note"]), ("板子", f'{b["width_mm"]:g} × {b["height_mm"]:g} mm，{b["copper_layers"]} 个铜层，{b["components"]} 个器件，{b["pads"]} 个焊盘，{b["nets"]} 个网络，{b["vias"]} 个过孔'),
+            *sheets, ("参照", data["reference"]["note"]), ("板子", f'{b["width_mm"]:g} × {b["height_mm"]:g} mm，{b["copper_layers"]} 个铜层，{b["components"]} 个器件，{b["pads"]} 个焊盘，{b["nets"]} 个网络，{b["vias"]} 个过孔'),
             ("工程", data["project"]["name"]), ("客户端", f'嘉立创EDA 专业版 {data["client"]["version"]}' if data["client"]["version"] else "没有用到"), ("时间", data["created"].replace("T", " ")),
         ]) + "</dl>",
         f"<h2>核对结果</h2><table>{checks}</table>",

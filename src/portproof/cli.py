@@ -115,7 +115,10 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             summary["case"] = {"id": case.id, "expectation_checked": bool(case.expect), "problems": problems or []}
         print(json.dumps(summary, ensure_ascii=False, indent=2))
     else:
+        from . import migrate
+
         print(render_summary(board, path, case, problems))
+        print(row("原理图", migrate.describe(migrate.nearby_schematic(path, board))))
     return 1 if problems else 0
 
 
@@ -142,13 +145,16 @@ def cmd_precheck(args: argparse.Namespace) -> int:
 
 
 def cmd_convert(args: argparse.Namespace) -> int:
+    from . import migrate
+
     path, _ = _resolve_target(args)
     board = read_pcbdoc(path, codepage=args.codepage)
     template = args.template.read_text(encoding="utf-8") if args.template else None
-    conv = convert(board, name=args.name, template=template)
+    drawing = None if args.no_schematic else migrate.nearby_schematic(path, board, _progress)
+    conv = convert(board, name=args.name, template=template, schematic=drawing.design if drawing else None)
     root = conv.write(args.out)
-    write_record(root, path, conv.notes.to_list())
-    report = conversion_report(board, conv, root, args.template)
+    write_record(root, path, conv.notes.to_list(), migrate.origin(drawing and drawing.design))
+    report = conversion_report(board, conv, root, args.template, migrate.describe(drawing) if drawing else "")
     print(json.dumps(report, ensure_ascii=False, indent=2) if args.json
           else render_conversion(report) + "\n" + row("下一步", f"这份工程还没有核对过。核对并出证书：portproof verify \"{display(root)}\""))
     return 0 if not report["self_check"] and report["readback"]["ok"] else 1
@@ -197,7 +203,8 @@ def cmd_migrate(args: argparse.Namespace) -> int:
 
     path, case = _resolve_target(args)
     out = args.out or (Path("out/migrate") / case.id if case else None)
-    return _finish(migrate.migrate(path, out, **_fab(args, case), client=args.client, show=not args.no_open, codepage=args.codepage, progress=_progress), args.json, args.browse)
+    return _finish(migrate.migrate(path, out, **_fab(args, case), schematic=args.schematic, search_schematic=not args.no_schematic, client=args.client, show=not args.no_open, codepage=args.codepage,
+                                   progress=_progress), args.json, args.browse)
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
@@ -207,7 +214,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if args.source is not None:
         args.target = args.source
         path, case = _resolve_target(args)
-    return _finish(migrate.check(args.project, path, args.out, **_fab(args, case), client=args.client, codepage=args.codepage, progress=_progress), args.json)
+    return _finish(migrate.check(args.project, path, args.out, **_fab(args, case), schematic=args.schematic, client=args.client, codepage=args.codepage, progress=_progress), args.json)
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -254,10 +261,12 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--client", type=Path, default=None, help="嘉立创EDA 专业版的可执行文件；默认自动查找")
         p.add_argument("--json", action="store_true", help="输出证书的 JSON")
         p.add_argument("--codepage", default=None, help="8 位文本的代码页，例如 gbk；默认自动判定")
+        p.add_argument("--schematic", type=as_path, default=None, metavar="原理图", help="原理图：.PrjPcb、.SchDoc，或放着它们的文件夹；默认在 PcbDoc 附近自动找")
 
     p = sub.add_parser("migrate", parents=[common], help="一条命令完成迁移：转换、在客户端里核对、出等价证书、打开工程")
     p.add_argument("target", metavar="文件或用例", help="PcbDoc 路径；也可以给它所在的文件夹、.PrjPcb，或用例编号（如 C1）")
     p.add_argument("-o", "--out", type=Path, default=None, help="输出目录；默认在 PcbDoc 旁边新建 <文件名>-portproof")
+    p.add_argument("--no-schematic", action="store_true", help="只迁移 PCB，不找原理图")
     p.add_argument("--no-open", action="store_true", help="做完后不打开工程")
     p.add_argument("--browse", action="store_true", help="做完后在浏览器里打开证书")
     fab_options(p)
@@ -304,6 +313,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--out", type=Path, default=Path("out/eprj3"), help="输出目录，工程写在其下的 <工程名>/ 里；默认 out/eprj3")
     p.add_argument("--template", type=Path, default=None, help="客户端新建空工程里的 PCB 文件（.epcb2），沿用其中的层、规则等模板记录")
     p.add_argument("--name", default=None, help="工程名（小写字母、数字、连字符）；默认取 PcbDoc 文件名")
+    p.add_argument("--no-schematic", action="store_true", help="只转换 PCB，不找原理图")
     p.add_argument("--json", action="store_true", help="输出 JSON")
     p.add_argument("--codepage", default=None, help="8 位文本的代码页，例如 gbk；默认自动判定")
     p.set_defaults(func=cmd_convert)

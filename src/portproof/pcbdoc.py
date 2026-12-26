@@ -880,6 +880,7 @@ def read_compound(cf: CompoundFile, path: str = "", codepage: str | None = None)
             source_designator=p.text("SOURCEDESIGNATOR", cp),
             name_on=p.bool("NAMEON", True),
             comment_on=p.bool("COMMENTON", False),
+            source_id=p.text("SOURCEUNIQUEID", cp),
         )
         for i, p in enumerate(comp_props)
     ]

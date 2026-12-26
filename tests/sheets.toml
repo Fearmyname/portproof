@@ -1,0 +1,3181 @@
+# 原理图加测的清单：177 块板子旁边的 .SchDoc 和 .PrjPcb。说明和规则见 docs/schematic-test.md。
+#
+# 板子就是以前盲测、加测用过的那些，编号、仓库和提交都不变，这里只列原理图，下载到同一个目录的 sch/ 下面。
+# role：core 是先测的 137 块；stretch 是留作验收的 40 块，用到时才下载。
+#
+#   portproof fetch --cases-file tests/sheets.toml          # 只下载先测的，约 191 MB
+
+schema = 1
+adds = true  # 只是往已有的用例里添文件，板子和制造文件在原来的清单里
+
+[[case]]
+id = "B1"
+title = "L-ink 电子墨水屏 NFC 卡片"
+repo = "peng-zhihui/L-ink_Card"
+commit = "e564ff6e246ad2e57836813481b42121a3032d55"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "L-ink.PcbDoc"
+files = [
+  { path = "Hardware/source/L-ink.PrjPCB", size = 53596, blob = "98c9d1cb1e80a6d3c195a0e582447ddbf5dfc4b2", to = "sch/L-ink.PrjPCB" },
+  { path = "Hardware/source/L-ink.SchDoc", size = 162304, blob = "bf540eaa1df84ca9c504791ea666ec8804917d79", to = "sch/L-ink.SchDoc" },
+]
+
+[[case]]
+id = "B2"
+title = "Dream 96 无线键盘"
+repo = "Moxu0212/Wireless-Keyboard"
+commit = "5b2cde191701c60038b038f7f7b05e589d9cca5f"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Dream_96_V2.0.PcbDoc"
+files = [
+  { path = "HW/Dream_96.SchDoc", size = 415232, blob = "1cf1e019ad09a803cc5a74e73984a5931cbf9ba8", to = "sch/Dream_96.SchDoc" },
+]
+
+[[case]]
+id = "B3"
+title = "声音采集器（课程项目）"
+repo = "siyouluo/SoundCollector"
+commit = "5969cdf3316200b89dc493844d62cf18fc13ec1e"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "soundcollector.PcbDoc"
+files = [
+  { path = "AltiumDesignerProject/SoundCollector.PrjPcb", size = 45808, blob = "80a1c206c7ceffc6b3c98df3b2227b50fa0fcccb", to = "sch/SoundCollector.PrjPcb" },
+  { path = "AltiumDesignerProject/soundcollector.SchDoc", size = 249856, blob = "9cefeff064d70d474d77026a8b8c5288153271b3", to = "sch/soundcollector.SchDoc" },
+]
+
+[[case]]
+id = "B4"
+title = "四位辉光钟"
+repo = "kmakise/NixieX4V1"
+commit = "dc4166f00542cd0341babcf9fc3b09f44bef5f9c"
+license = "BSD-3-Clause"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "NixiePCB_V1.00.PcbDoc"
+files = [
+  { path = "PCBproject/NixieProject/Controller.SchDoc", size = 220160, blob = "d7e7e9ad2d67ed1eb37bc4ab36c30defefcd6002", to = "sch/Controller.SchDoc" },
+  { path = "PCBproject/NixieProject/Nixie.SchDoc", size = 550912, blob = "55ff385cf77bca68ca8faaa0d42e75f34e320dd3", to = "sch/Nixie.SchDoc" },
+  { path = "PCBproject/NixieProject/NixieProject.PrjPcb", size = 45282, blob = "4dff46977496d7b0538a752de1238449301b2df5", to = "sch/NixieProject.PrjPcb" },
+  { path = "PCBproject/NixieProject/PowerTree.SchDoc", size = 143872, blob = "279c611b17ba4f3514f32d67a6e0c27a31b56caf", to = "sch/PowerTree.SchDoc" },
+]
+
+[[case]]
+id = "B5"
+title = "100 路售货机电机驱动板"
+repo = "RenBuyi-code/vending-machine-100ch"
+commit = "c55243cbbc695788bde7e73f6f8764eebf393e1d"
+license = "Apache-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "货道电机驱动板.PcbDoc"
+files = [
+  { path = "HW/弹簧货道电机驱动板V0816/Project/电机驱动.PrjPcb", size = 59244, blob = "7d7b66583e17a05328c51096a17886d7b4090804", to = "sch/Project/电机驱动.PrjPcb" },
+  { path = "HW/弹簧货道电机驱动板V0816/SCH/Drive.SchDoc", size = 72704, blob = "f3aded90928f7e5c41543a438876333c8fb8eddb", to = "sch/SCH/Drive.SchDoc" },
+  { path = "HW/弹簧货道电机驱动板V0816/SCH/Drive_X.SchDoc", size = 72704, blob = "4071ec368040508d8484ce084c0fc812c9d6127f", to = "sch/SCH/Drive_X.SchDoc" },
+  { path = "HW/弹簧货道电机驱动板V0816/SCH/Drive_Y.SchDoc", size = 63488, blob = "895ea4ec6ae4efa6eba1a77bdc6104c972fb4954", to = "sch/SCH/Drive_Y.SchDoc" },
+  { path = "HW/弹簧货道电机驱动板V0816/SCH/SIG_IN.SchDoc", size = 47104, blob = "657af1c1dab9e0fdda907234430149c9d198a9a2", to = "sch/SCH/SIG_IN.SchDoc" },
+  { path = "HW/弹簧货道电机驱动板V0816/SCH/主控制器.SchDoc", size = 397312, blob = "33e511a2433dab87df73d3fd61b40e356e006b16", to = "sch/SCH/主控制器.SchDoc" },
+  { path = "HW/弹簧货道电机驱动板V0816/SCH/传感器接口.SchDoc", size = 21504, blob = "f1f5ce01789bdba2d0d4ba5ac468272a0f275c4f", to = "sch/SCH/传感器接口.SchDoc" },
+  { path = "HW/弹簧货道电机驱动板V0816/SCH/电源.SchDoc", size = 155136, blob = "99d602f358d8dc3d3a6bda6367f436acf86e64db", to = "sch/SCH/电源.SchDoc" },
+  { path = "HW/弹簧货道电机驱动板V0816/SCH/通信接口.SchDoc", size = 120320, blob = "f6cc30434f2304cbb2d8c598375e51a2682e7734", to = "sch/SCH/通信接口.SchDoc" },
+  { path = "HW/弹簧货道电机驱动板V0816/SCH/顶层设计.SchDoc", size = 26112, blob = "6239c23e1e045f67980a07720309c0309f5795bf", to = "sch/SCH/顶层设计.SchDoc" },
+]
+
+[[case]]
+id = "B6"
+title = "K001 三键键盘（量产产品）"
+repo = "SonicloudTech/sonicloud-open-hardware"
+commit = "51b6f28ff5f2b1dc65ccbf602ea2a2c287f19aab"
+license = "CERN-OHL-P-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "K001_3K_3M_ARGB V1.0三键键盘.PcbDoc"
+files = [
+  { path = "K001_FR2012/K001三键键盘-B85_打板/K001_3K_3M_ARGB V1.0三键键盘/K001_3K_3M_ARGB V1.0三键键盘.PrjPcb", size = 51713, blob = "ed6716caa972a124a55564267660eb80551f24dc", to = "sch/K001_3K_3M_ARGB V1.0三键键盘.PrjPcb" },
+  { path = "K001_FR2012/K001三键键盘-B85_打板/K001_3K_3M_ARGB V1.0三键键盘/K001_3K_3M_ARGB V1.0三键键盘.SchDoc", size = 435712, blob = "1183e03b0d4baea2b94c1dea7d635c1313566a08", to = "sch/K001_3K_3M_ARGB V1.0三键键盘.SchDoc" },
+]
+
+[[case]]
+id = "B7"
+title = "HoloSpin 旋转 LED 显示屏"
+repo = "zhupingqi/HoloSpin"
+commit = "f2ac7d8d0a87c38471b5964bb483e2048605162e"
+license = "Apache-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "3208屏幕x8.PcbDoc"
+files = [
+  { path = "hardware/3208led2层板/2层板屏幕.PrjPcb", size = 40230, blob = "87b6623e30affa3dd2d9b14d8b5d475fd96b9416", to = "sch/2层板屏幕.PrjPcb" },
+  { path = "hardware/3208led2层板/3208屏幕.SchDoc", size = 912896, blob = "a39d80eaf414126e2f27bcd11ba977649cf358f4", to = "sch/3208屏幕.SchDoc" },
+  { path = "hardware/3208led2层板/3208屏幕x8.SchDoc", size = 70144, blob = "d3d059f4974e9e092126bad23fda7dfd61397039", to = "sch/3208屏幕x8.SchDoc" },
+]
+
+[[case]]
+id = "B8"
+title = "BitDogLab V7 教学板"
+repo = "BitDogLab/BitDogLab"
+commit = "2e8317f3d0a103579e7ed7ee13387519c898c074"
+license = "CERN-OHL-S-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "BitDogLab V7.PcbDoc"
+files = [
+  { path = "pcb-prototyping/BitDogLab V7/BitDogLab V7.PrjPcb", size = 87947, blob = "9820b0a258b9e7ed66f375312f6e05fca1433996", to = "sch/BitDogLab V7.PrjPcb" },
+  { path = "pcb-prototyping/BitDogLab V7/BitDogLab V7.SchDoc", size = 676864, blob = "3573a6caf699c4eaead65c97583577d1952bff64", to = "sch/BitDogLab V7.SchDoc" },
+]
+
+[[case]]
+id = "B9"
+title = "USB 转 DMX512 适配器（俄文文件名）"
+repo = "S-LABc/Adapter-USB-DMX512"
+commit = "2867ab45717f86db3869f83caa4c801c8767e2ac"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Адаптер_USB-DMX512.PcbDoc"
+files = [
+  { path = "Altium_Designer_Project/Адаптер_USB-DMX512.PrjPcb", size = 44355, blob = "eaae246278c8a0b09713c3e694a49e15fbd90fa8", to = "sch/Адаптер_USB-DMX512.PrjPcb" },
+  { path = "Altium_Designer_Project/Адаптер_USB-DMX512.SchDoc", size = 35328, blob = "98f65aed3f0afb3ffd8731a7214e11979cc72080", to = "sch/Адаптер_USB-DMX512.SchDoc" },
+  { path = "Altium_Designer_Project/Коммутация.SchDoc", size = 71168, blob = "91423ebc2965195cf4b2e4f8134821f83c6d6592", to = "sch/Коммутация.SchDoc" },
+  { path = "Altium_Designer_Project/Преобразователь.SchDoc", size = 98304, blob = "8cbf1d6c095c28272a15f19c3306de5631673671", to = "sch/Преобразователь.SchDoc" },
+]
+
+[[case]]
+id = "B10"
+title = "以太网转 CAN 转换板"
+repo = "MikhailBerezhanov/CNCU-01"
+commit = "38aca4e3e0b9030017653cf75c057f95de9694cc"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "ETH_CAN.PcbDoc"
+files = [
+  { path = "pcb/ETH_CAN_Sheet1.SchDoc", size = 915968, blob = "31dc1b0a54a7ed8dad84a14045bbe4cf26449862", to = "sch/ETH_CAN_Sheet1.SchDoc" },
+  { path = "pcb/ETH_CAN_converter.PrjPcb", size = 76215, blob = "77f95739f93ac194d8803bf5b103bea4f18dfa40", to = "sch/ETH_CAN_converter.PrjPcb" },
+]
+
+[[case]]
+id = "B11"
+title = "水下机器人声呐板"
+repo = "cheehieu/usc-auv-passive-sonar"
+commit = "f0b1bf64e74dd17d6ca36cb65259e7c69c0f6a5b"
+license = "GPL-2.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "sonar.PcbDoc"
+files = [
+  { path = "hw/Altium/sonar.PrjPCB", size = 51759, blob = "a72f5f8fd437b5d43df4c51bdeb38150312ddf6f", to = "sch/sonar.PrjPCB" },
+  { path = "hw/Altium/sonar.SchDoc", size = 634880, blob = "73428507aeae5149c499d26909cd5080d4310b91", to = "sch/sonar.SchDoc" },
+]
+
+[[case]]
+id = "B12"
+title = "19×19 超声相控阵的放大器板"
+repo = "ultrasonic-phased-array/hardware"
+commit = "dbfc3d3d0eec2a1b173f12a997998f27d9cd7326"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "amp.PcbDoc"
+files = [
+  { path = "amp.PrjPCB", size = 43708, blob = "95ff47da102f8e2155a8025995cd1e8bd59f0f29", to = "sch/amp.PrjPCB" },
+  { path = "amp.SchDoc", size = 204800, blob = "3b850eb637c334cb13b8b2ee10e8c5e535856433", to = "sch/amp.SchDoc" },
+  { path = "fpga.SchDoc", size = 14265344, blob = "0f3f06ec28110c62ffb7bce6a88adc0fcde52ecf", to = "sch/fpga.SchDoc" },
+  { path = "shift.PrjPCB", size = 45559, blob = "f0eb4b31b015a29246b24f9c752334e025f0cf08", to = "sch/shift.PrjPCB" },
+  { path = "shift.SchDoc", size = 801280, blob = "7f9856255aed9edc1202e611df0f5721a57ac3bb", to = "sch/shift.SchDoc" },
+  { path = "transmitter.SchDoc", size = 8430592, blob = "ccf55eaaf7b8bb2383a4c0935799f8cf98001fb3", to = "sch/transmitter.SchDoc" },
+  { path = "ultra.PrjPCB", size = 43733, blob = "9197056cdef8957eddb667af79cd1c708c2be55b", to = "sch/ultra.PrjPCB" },
+  { path = "ultra.SchDoc", size = 12800, blob = "6a14bb5aad3aca209f2b55d61a68043f947134c3", to = "sch/ultra.SchDoc" },
+]
+
+[[case]]
+id = "B13"
+title = "超声成像开发套件的 ADC 板"
+repo = "kelu124/murgen-dev-kit"
+commit = "61cf772e4a7915d606a14c878e415dbfab5014b2"
+license = "TAPR OHL 1.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "echOpen_ADC_Card.PcbDoc"
+files = [
+  { path = "hardware/Altium/Schematics/1.SchDoc", size = 465408, blob = "a8c90a2dc8b97d55fc7d36a5fa1e12afdbecf921", to = "sch/Schematics/1.SchDoc" },
+  { path = "hardware/Altium/Schematics/2.SchDoc", size = 609792, blob = "167c702ca3599aa1f5355bed21b3a3073929b193", to = "sch/Schematics/2.SchDoc" },
+  { path = "hardware/Altium/Schematics/BBB_Connection.SchDoc", size = 304640, blob = "a674e8cfdb0ca7d08d77f85060995a61843806e1", to = "sch/Schematics/BBB_Connection.SchDoc" },
+  { path = "hardware/Altium/echOpen_ADC_Card.PrjPcb", size = 86428, blob = "5aa342a6f1e124f91ed499b27c2240dc8072c443", to = "sch/echOpen_ADC_Card.PrjPcb" },
+]
+
+[[case]]
+id = "B14"
+title = "Battman 锂电池管理板"
+repo = "raphaelchang/battman-hardware"
+commit = "04a6c9663a0b5401d90a234c7c3801d88d8ed309"
+license = "LGPL-3.0"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "BMS.PcbDoc"
+files = [
+  { path = "BMS/3V3.SchDoc", size = 87552, blob = "133c91f416995d0a94f011677a0ebb1769e18ce5", to = "sch/3V3.SchDoc" },
+  { path = "BMS/BMS.SchDoc", size = 23040, blob = "2c383929e8850897a641afee2cfbd7352b704e1f", to = "sch/BMS.SchDoc" },
+  { path = "BMS/Battman.PrjPcb", size = 60907, blob = "c2ee0a55a4cec435a46d2cac65e471ec1c1b59a2", to = "sch/Battman.PrjPcb" },
+  { path = "BMS/Buzzer.SchDoc", size = 19968, blob = "f562e5dd60ae9541588b5353d771757238d0b9b5", to = "sch/Buzzer.SchDoc" },
+  { path = "BMS/CAN.SchDoc", size = 23552, blob = "310354242e63f217499349f583a997a8c9afff36", to = "sch/CAN.SchDoc" },
+  { path = "BMS/Cell.SchDoc", size = 37888, blob = "559fe4ae6c24f8c6d7e8547022a659b9c41626f5", to = "sch/Cell.SchDoc" },
+  { path = "BMS/Charging.SchDoc", size = 118784, blob = "f1f75e17fdd4239f405fa3506e9c44eb71b1a89a", to = "sch/Charging.SchDoc" },
+  { path = "BMS/Connectors.SchDoc", size = 52224, blob = "00bb2da6692760bf3118fea236f56bdf1e9619db", to = "sch/Connectors.SchDoc" },
+  { path = "BMS/CurrentSense.SchDoc", size = 28672, blob = "4f51a9e9b91280eb451cc5730f356b9a52921449", to = "sch/CurrentSense.SchDoc" },
+  { path = "BMS/Flash.SchDoc", size = 23040, blob = "ec5133bb9b5ec0cca8b7ead3eb399f078e030b95", to = "sch/Flash.SchDoc" },
+  { path = "BMS/LTC6803.SchDoc", size = 151552, blob = "5b64752200ead7de09e87bea447a3b145cb4721b", to = "sch/LTC6803.SchDoc" },
+  { path = "BMS/MCU.SchDoc", size = 210432, blob = "54f40eb166a962a02ce8f0a8e67e8a92fd457681", to = "sch/MCU.SchDoc" },
+  { path = "BMS/Power.SchDoc", size = 17920, blob = "7735e8d7ded0f51219c7492e77f1d54600cadc35", to = "sch/Power.SchDoc" },
+  { path = "BMS/RTCC.SchDoc", size = 25600, blob = "933752bf9329ceef76088eeaefd1faaf06684707", to = "sch/RTCC.SchDoc" },
+  { path = "BMS/Switches.SchDoc", size = 212480, blob = "263038f0422b509e444360b68dc41392f65c2198", to = "sch/Switches.SchDoc" },
+]
+
+[[case]]
+id = "B15"
+title = "NetLoc UWB 定位扩展板"
+repo = "BerndBaumann/NetLoc"
+commit = "5ebe292abec3d42ba367a888483c9b2bfd6853f0"
+license = "GPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "PCB2.PcbDoc"
+files = [
+  { path = "hardware/altium_project/Imported DWM1000.PrjPcb/DWM1000.PrjPcb", size = 37277, blob = "bffc9469ae069fc3fd5846b930f4143773a4f78f", to = "sch/Imported DWM1000.PrjPcb/DWM1000.PrjPcb" },
+  { path = "hardware/altium_project/dw1000.SchDoc", size = 369152, blob = "170ede5fc793bb277520d2fe74f59d6238093d6e", to = "sch/dw1000.SchDoc" },
+  { path = "hardware/altium_project/dwm1000_optional.SchDoc", size = 27136, blob = "81f6966f1b5935af28ff1ab44931626286ff4502", to = "sch/dwm1000_optional.SchDoc" },
+  { path = "hardware/altium_project/extension_shield.PrjPcb", size = 111823, blob = "0ff36b8ec39547b54e02ac880684b9b718258375", to = "sch/extension_shield.PrjPcb" },
+  { path = "hardware/altium_project/pinheader.SchDoc", size = 115200, blob = "c8e5a90b521a4546cb094ae89d05161c3d8a909d", to = "sch/pinheader.SchDoc" },
+]
+
+[[case]]
+id = "B16"
+title = "IRIS-2 成像仪的 CPU 板"
+repo = "bultza/IRIS2-hardware"
+commit = "1f6fd6500413d8342d47f82c2771fda27092832a"
+license = "CERN-OHL-W-2.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "IRIS2_PCB_CPU.PcbDoc"
+files = [
+  { path = "IRIS2_PCB_CPU/IRIS2_PCB_CPU.PrjPcb", size = 64152, blob = "d003791f5fb189924898676955f706d54dae0646", to = "sch/IRIS2_PCB_CPU.PrjPcb" },
+  { path = "IRIS2_PCB_CPU/IRIS2_PCB_CPU.SchDoc", size = 734720, blob = "62788d329d38da9c7f1e20c740546c29efcf8ece", to = "sch/IRIS2_PCB_CPU.SchDoc" },
+]
+
+[[case]]
+id = "B17"
+title = "6502 电脑的 CPU 板 V1.2"
+repo = "TerryAbs/ABSDataSystems"
+commit = "6f6c2ea544874621265399182abdb39df3e4d08c"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "6502_CPU_MainBoard_PCB_V1_2.PcbDoc"
+files = [
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/CPU_Board.SchDoc", size = 361984, blob = "1f5e173e63a8a64184274ed922f31315ad80087e", to = "sch/CPU_Board.SchDoc" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/CPU_Board_V1_2.PrjPcb", size = 42983, blob = "40d51c48b04813346f675402c1d38b10266e1428", to = "sch/CPU_Board_V1_2.PrjPcb" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/LED_Monitor.SchDoc", size = 859136, blob = "66439cfdd093eef32c0f44bdf1940e74dda5a2f9", to = "sch/LED_Monitor.SchDoc" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/LED_Monitor_2.SchDoc", size = 507392, blob = "10d8785537c316f82df0d27b5ca87508349dbff6", to = "sch/LED_Monitor_2.SchDoc" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Peripherial_Bus.SchDoc", size = 348160, blob = "3a4f79b4e9d77b25102f51e609b89a4f4ae101d5", to = "sch/Peripherial_Bus.SchDoc" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/PowerSupply.SchDoc", size = 351232, blob = "bc660d661eab09905b17f15ba996aca223403816", to = "sch/PowerSupply.SchDoc" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Programmer_Interface.SchDoc", size = 104960, blob = "e5124f9cf38c8e80733763cf679e4fa6bdd0ca49", to = "sch/Programmer_Interface.SchDoc" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/TestPoints.SchDoc", size = 166912, blob = "14035bbaeb462093cfa5e1c7ef901eee414c63f8", to = "sch/TestPoints.SchDoc" },
+  { path = "Altium/ProjectFiles/CPU_Board_V1_2/Z80_Interface.SchDoc", size = 156160, blob = "16176feb0a185259e88e1f0c73d4fe1145d60e53", to = "sch/Z80_Interface.SchDoc" },
+]
+
+[[case]]
+id = "B18"
+title = "PW-Sat2 卫星的 RadFET 辐射测量板"
+repo = "PW-Sat2/hardware"
+commit = "a2742a9148948ea3165d61e52f095e15a023c17d"
+license = "AGPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "pcb.PcbDoc"
+files = [
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/AVR.SchDoc", size = 122131, blob = "db50e3ab769a0e90255afb4868e96d4d98c3fa1a", to = "sch/AVR.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/I2C-Repeater.SchDoc", size = 81920, blob = "3320cb2ab240b84d3140ac4bb74c2792592b84f1", to = "sch/I2C-Repeater.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/LCL.SchDoc", size = 40960, blob = "35a022309cf8a35051cb92265f129a0809cc928f", to = "sch/LCL.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/RadFET.SchDoc", size = 39936, blob = "92961cedf4079e7607566a471ddb3cd411d79552", to = "sch/RadFET.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/adc.SchDoc", size = 115200, blob = "970c5bf198d15447c92998b06f5f4b03ca329dc1", to = "sch/adc.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/connectors.SchDoc", size = 60928, blob = "c1367b20e7abb36e6e03748ebf0c865c1f70d9b0", to = "sch/connectors.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/current_source.SchDoc", size = 63488, blob = "e4737ef81f970f1f36567a0bfa99aea916a12f1b", to = "sch/current_source.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/differential_lowpass.SchDoc", size = 49152, blob = "9b6d4a8550ee30e287b28642d0bb94a078103004", to = "sch/differential_lowpass.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/mux.SchDoc", size = 49152, blob = "03efae8c5027ae2255ce57a9edc3c4e3d2204eb7", to = "sch/mux.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/radFET-EM1.PrjPcb", size = 69084, blob = "946b4477a71108ff74f188205f8e9e372ec1661e", to = "sch/radFET-EM1.PrjPcb" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/radfet_supply.SchDoc", size = 97792, blob = "2ced16d28ba8380d72bfba5156e2d1c90eaa1e34", to = "sch/radfet_supply.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/sensor.SchDoc", size = 386048, blob = "be6c2b94dd2cf320ad746101652eea13777e6415", to = "sch/sensor.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/supply.SchDoc", size = 66048, blob = "e9577a28997fbcc73adbb12dacc4d2397921105e", to = "sch/supply.SchDoc" },
+  { path = "RadFET-EM/RadFET_EM1/tags/2016-12-12_technoservice_manufactured/top.SchDoc", size = 33280, blob = "dc190cf8aa41165914836b2b8c3d0686cd2757a0", to = "sch/top.SchDoc" },
+]
+
+[[case]]
+id = "B19"
+title = "OVT13 开源笔记本的键盘板"
+repo = "OV-Tech-GmbH/OVT13"
+commit = "ec9f51d904c814e3c11d6047c5246116b7554162"
+license = "CERN-OHL-S-2.0"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "KB-PCB-R02.PcbDoc"
+files = [
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/KB-PCB-R02.PrjPcb", size = 58418, blob = "7ffaa63058bbc34fb5d4f7138d41c530218b41b0", to = "sch/KB-PCB-R02.PrjPcb" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/SCH/Input_MCU.SchDoc", size = 337920, blob = "3b13a7d59c757f8fb3f81d9f40f2eeb21f948428", to = "sch/SCH/Input_MCU.SchDoc" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/SCH/Keymatrix_switches.SchDoc", size = 762880, blob = "776b2147c5e1797f4e6e97db27e69608668d2269", to = "sch/SCH/Keymatrix_switches.SchDoc" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/SCH/backlight_RGB.SchDoc", size = 1129984, blob = "3db130eb87359283bdffd6630d131f70ef99940e", to = "sch/SCH/backlight_RGB.SchDoc" },
+  { path = "01_Electronics/01_Keyboard/KB-PCB-R02/SCH/backlight_W.SchDoc", size = 650240, blob = "2fe670590de6b24f154c62406307d7a2b4170e98", to = "sch/SCH/backlight_W.SchDoc" },
+]
+
+[[case]]
+id = "B20"
+title = "立方星电源板"
+repo = "Dominik-Workshop/cube-sat-eps"
+commit = "dda97a1e6d9d0d365c1fea1a4fddc5343510604a"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "EPS.PcbDoc"
+files = [
+  { path = "pcb/EPS.SchDoc", size = 29696, blob = "3c8024d2d70f335544c72ef5b24fa14bf18d9233", to = "sch/EPS.SchDoc" },
+  { path = "pcb/EPS_board.PrjPcb", size = 65598, blob = "001984ec82e080a44c25c411eefcb3252987d12e", to = "sch/EPS_board.PrjPcb" },
+  { path = "pcb/MPPT_charger.SchDoc", size = 178688, blob = "e42c9fef23e1baf95d0a6067279f283e0ca501d8", to = "sch/MPPT_charger.SchDoc" },
+  { path = "pcb/buck_boost.SchDoc", size = 106496, blob = "7b1b3b5a768ba6d8284fdb4c20754746c6b2aeb5", to = "sch/buck_boost.SchDoc" },
+  { path = "pcb/ideal_diode.SchDoc", size = 44544, blob = "71bb2b7126366b4965349f6020ac7d63d8befa26", to = "sch/ideal_diode.SchDoc" },
+  { path = "pcb/main_connector.SchDoc", size = 34304, blob = "acd53bd0634f8e66a778b8548aa63086801835d0", to = "sch/main_connector.SchDoc" },
+  { path = "pcb/peripherals.SchDoc", size = 123904, blob = "9134e6384b9fbc336972d0fabe9f151dc91020ff", to = "sch/peripherals.SchDoc" },
+  { path = "pcb/uC.SchDoc", size = 378368, blob = "0b9a8a6d8926ba68e40106cfa006572fca90fec5", to = "sch/uC.SchDoc" },
+]
+
+[[case]]
+id = "B21"
+title = "USB4 固态硬盘盒（40 Gbps）"
+repo = "Leaves232/2230-USB4-SSD-Enclosure-Design"
+commit = "f2046fded8612ea35b2329aab6dbffcf927054f3"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "ASM2464PD - B2 Sample.PcbDoc"
+files = [
+  { path = "ASM2464PD DEMO Board B2 [Altium Designer]/ASM2464PD.PrjPcb", size = 56911, blob = "99d5731c4f8fee9678fba5dced673349e41c4593", to = "sch/ASM2464PD.PrjPcb" },
+  { path = "ASM2464PD DEMO Board B2 [Altium Designer]/ASM2464PD.SchDoc", size = 1414144, blob = "ca9111bec251ddc902aa1377081f2549536f6e3c", to = "sch/ASM2464PD.SchDoc" },
+]
+
+[[case]]
+id = "B22"
+title = "TK8620 ExpressLRS 接收模块"
+repo = "Taolink-Tech/TK8620-ELRS"
+commit = "abb490c5d2b7808f3ef1e58eebeb1f2f67eb123e"
+license = "CERN-OHL-P-2.0"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "ELRS-RX-MODULE-V11-20260204.PcbDoc"
+files = [
+  { path = "hardware/boards/tk8620-elrs-rx/eda/altium/01_SOC.SchDoc", size = 246272, blob = "aa5ddfa6eae9baa146cc72a0dd0fcfa2c465371a", to = "sch/01_SOC.SchDoc" },
+  { path = "hardware/boards/tk8620-elrs-rx/eda/altium/02_RF.SchDoc", size = 294400, blob = "b2c0a4d0f713192dfa15fa860a00d8e66802e8d1", to = "sch/02_RF.SchDoc" },
+  { path = "hardware/boards/tk8620-elrs-rx/eda/altium/03_Power.SchDoc", size = 317440, blob = "081274915f2c5f3f13bf1ff99e3300159811ccad", to = "sch/03_Power.SchDoc" },
+  { path = "hardware/boards/tk8620-elrs-rx/eda/altium/04_UART.SchDoc", size = 186880, blob = "6323533746d16fe8592e2b5120d2d72037df99e6", to = "sch/04_UART.SchDoc" },
+  { path = "hardware/boards/tk8620-elrs-rx/eda/altium/05_Notes.SchDoc", size = 300032, blob = "56b03628ab2901e474aa6eb718e82ef14cf2ccde", to = "sch/05_Notes.SchDoc" },
+  { path = "hardware/boards/tk8620-elrs-rx/eda/altium/ELRS-RX-MODULE-V11-20260127.PrjPcb", size = 31388, blob = "f1ec9ed09cba7da8b571d0ca70c75651db7d60f4", to = "sch/ELRS-RX-MODULE-V11-20260127.PrjPcb" },
+]
+
+[[case]]
+id = "B23"
+title = "RocketLogger 数据记录仪"
+repo = "ETHZ-TEC/RocketLogger"
+commit = "3a12ee21a657a34693f50e0c35b2aa22782c5740"
+license = "BSD-3-Clause"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "PCB.PcbDoc"
+files = [
+  { path = "hardware/pcb/Cape/Cape.PrjPcb", size = 98141, blob = "bf601582668e2b1bdb33107e6e70819c0d94d815", to = "sch/Cape.PrjPcb" },
+  { path = "hardware/pcb/Cape/adc.SchDoc", size = 441856, blob = "56fa261118b05ed7a51a15ae8e74a8a26577aa21", to = "sch/adc.SchDoc" },
+  { path = "hardware/pcb/Cape/cape.SchDoc", size = 275456, blob = "37c625995885f31e9f331538e8de95598c9aed18", to = "sch/cape.SchDoc" },
+  { path = "hardware/pcb/Cape/current_channel.SchDoc", size = 664576, blob = "8f2bc3310f7534dd148123e69effa239b58c2dbe", to = "sch/current_channel.SchDoc" },
+  { path = "hardware/pcb/Cape/digital_voltage_channel.SchDoc", size = 102912, blob = "2d3728cbff642ecfd61e3c7fd94500bf954519fb", to = "sch/digital_voltage_channel.SchDoc" },
+  { path = "hardware/pcb/Cape/psu.SchDoc", size = 722944, blob = "cc8637f774b0c487c853289d605ae9c395fea60d", to = "sch/psu.SchDoc" },
+  { path = "hardware/pcb/Cape/range_valid_stretching.SchDoc", size = 195072, blob = "c1b54f88d11ac0c17296f9b952b36f78312b8cb2", to = "sch/range_valid_stretching.SchDoc" },
+  { path = "hardware/pcb/Cape/top.SchDoc", size = 421888, blob = "1d2720b1d3f114e97b473423532b98ce8c805efb", to = "sch/top.SchDoc" },
+  { path = "hardware/pcb/Cape/voltage_channel.SchDoc", size = 189952, blob = "c0209467aabe3aeb0c7ccb31c171a3d16a61f252", to = "sch/voltage_channel.SchDoc" },
+]
+
+[[case]]
+id = "B24"
+title = "OAK-D-LR 深度相机"
+repo = "luxonis/oak-hardware"
+commit = "51fee507ca16bb3d5e9372b01820c4d44ac665b7"
+license = "MIT"
+role = "stretch"
+layers = 6
+focus = "验收"
+pcbdoc = "BC2087.PcbDoc"
+files = [
+  { path = "BC2087_OAK-D-LR/PCB/BC2087.PrjPcb", size = 158018, blob = "77a063e905ba0ec92f6a078a189198456c2d45bf", to = "sch/BC2087.PrjPcb" },
+  { path = "BC2087_OAK-D-LR/PCB/BOOT_JTAG_AUX.SchDoc", size = 329728, blob = "3baec83b17c4b351a4360332967e1b412cf83426", to = "sch/BOOT_JTAG_AUX.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/CONNECTOR_A.SchDoc", size = 171008, blob = "64a9b5ba895dd3230375f54c55d9aa8e1c62a448", to = "sch/CONNECTOR_A.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/CONNECTOR_B.SchDoc", size = 382464, blob = "38e219edabb482f735b60533b07842b132c0b96e", to = "sch/CONNECTOR_B.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/EEPROM.SchDoc", size = 133632, blob = "b95e715f7aee013d2c5bd33c2b40d6e3975e4d8f", to = "sch/EEPROM.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/ETH_PCIE_PHY.SchDoc", size = 467456, blob = "0a0a9ccbb717ce7ca75659f1e08e34d954d8cff7", to = "sch/ETH_PCIE_PHY.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/IMU.SchDoc", size = 222720, blob = "7ec37a578f255427947724ddac3a36559f2e8191", to = "sch/IMU.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/LEFT_AR0234.SchDoc", size = 303104, blob = "d517aa8ea9999b6921f4710b53a8081c248cda33", to = "sch/LEFT_AR0234.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/MID_AR0234.SchDoc", size = 227328, blob = "de61de5a7332b637a9366516ba42bead22ebeee0", to = "sch/MID_AR0234.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/POWER_GEN.SchDoc", size = 343040, blob = "591b02c7a54686fd4620c03a396665873db3ad0a", to = "sch/POWER_GEN.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/PoE_Si3404.SchDoc", size = 561664, blob = "4d1d35aee7d97a2f8915f288a9542a3230ecf5e1", to = "sch/PoE_Si3404.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/Project_Information.SchDoc", size = 19456, blob = "5990554f467d8f044a6f6fd93f819f65d32d6081", to = "sch/Project_Information.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/RIGHT_AR0234.SchDoc", size = 243712, blob = "b2ca38ed2bff19eaa8278eee134f059b15254cf6", to = "sch/RIGHT_AR0234.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/RJ45.SchDoc", size = 353792, blob = "aec7ea784cba9e58393888401dca563a42e84010", to = "sch/RJ45.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/TopLevel.SchDoc", size = 98816, blob = "491cb4382364cf8efd1eed5319cd12e1346c50db", to = "sch/TopLevel.SchDoc" },
+  { path = "BC2087_OAK-D-LR/PCB/USB.SchDoc", size = 440832, blob = "e778cc4d41eb0a06645443474b9de16309e44220", to = "sch/USB.SchDoc" },
+]
+
+[[case]]
+id = "B25"
+title = "6 通道生理信号采集板"
+repo = "ETH-PBL/QVar_VitalPack"
+commit = "f268acf9a3d78bf0de99f11a4877ba2461c3a040"
+license = "SHL-0.51"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "QVAR6_VC_Backpack.PcbDoc"
+files = [
+  { path = "hardware/PCB/Interface.SchDoc", size = 361984, blob = "e2cc68cf430e94d42bda56c57ca1d0e9120f91aa", to = "sch/Interface.SchDoc" },
+  { path = "hardware/PCB/QVAR.SchDoc", size = 243200, blob = "cebc734470e9827ee32bb44c69425254986e611b", to = "sch/QVAR.SchDoc" },
+  { path = "hardware/PCB/main.SchDoc", size = 210432, blob = "012adfaef44064ed698b30a3d3310cc8a18269bd", to = "sch/main.SchDoc" },
+]
+
+[[case]]
+id = "B26"
+title = "Biocoin 可穿戴电化学检测板 v1.3"
+repo = "ProfDrewHall/Biocoin"
+commit = "a2ca2af3df8ed2fd671d08deb3beeeaf3d2394bf"
+license = "CERN-OHL-W-2.0"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "Biocoin_v1.3.PcbDoc"
+files = [
+  { path = "PCB/Biocoin/design/AFE.SchDoc", size = 303616, blob = "741df92bd8d39f4acc786ba2ae9006ea446954c5", to = "sch/AFE.SchDoc" },
+  { path = "PCB/Biocoin/design/Biocoin_v1.3.PrjPcb", size = 49138, blob = "603b2239fa3df9adc8a9f2f5fad4625614d9a03c", to = "sch/Biocoin_v1.3.PrjPcb" },
+  { path = "PCB/Biocoin/design/Current_Source.SchDoc", size = 115712, blob = "3e7c5c28b6d708cfc3f75e31d8b06fe4f2a68ecd", to = "sch/Current_Source.SchDoc" },
+  { path = "PCB/Biocoin/design/MCU_BLE_Module.SchDoc", size = 146944, blob = "10b14ecf1d3b4f8a3faf0ed36e53c39a5722fe5a", to = "sch/MCU_BLE_Module.SchDoc" },
+  { path = "PCB/Biocoin/design/Power Management.SchDoc", size = 200192, blob = "ced0fb7e216b9ce44a4d40be21aacb2e258078ba", to = "sch/Power Management.SchDoc" },
+]
+
+[[case]]
+id = "B27"
+title = "五路 GaN MPPT 控制器"
+repo = "a-m-a-c/gan_mppt"
+commit = "a0334f028740111e33e9701eca4839558614befd"
+license = "MIT"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "mppt.PcbDoc"
+files = [
+  { path = "hardware/SR8_MPPT.PrjPcb", size = 97421, blob = "b4392539c6057bc67647c2be184a48a38ee70f37", to = "sch/SR8_MPPT.PrjPcb" },
+  { path = "hardware/auxilliary.SchDoc", size = 674304, blob = "52446e2bc7425d1825fb2a1340e3fd80e0c12b8c", to = "sch/auxilliary.SchDoc" },
+  { path = "hardware/boost_stage_HP.SchDoc", size = 552960, blob = "866a8b02131c5e0118e7b6c4640d30df09bf7283", to = "sch/boost_stage_HP.SchDoc" },
+  { path = "hardware/microcontroller.SchDoc", size = 933888, blob = "8d7c9fd97322a925541e7b0cb4087807b84ddc96", to = "sch/microcontroller.SchDoc" },
+  { path = "hardware/st_link.SchDoc", size = 293888, blob = "cda7457899de1c6f2ff20825833d15c8227c9fde", to = "sch/st_link.SchDoc" },
+  { path = "hardware/top_level.SchDoc", size = 279552, blob = "5cdb7220f64db3f4d41142e4151325f7c6932d20", to = "sch/top_level.SchDoc" },
+]
+
+[[case]]
+id = "B28"
+title = "14 串锂电池管理从板"
+repo = "Kubranur-code/bms-slave-14s-mc33771c"
+commit = "3a7a248cca5b6605ad43235b2fa6e224594a2524"
+license = "CERN-OHL-P-2.0"
+role = "stretch"
+layers = 6
+focus = "验收"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "hardware/MC33771C.SchDoc", size = 618496, blob = "7211cae2fa31c6545c03f3bd1ff601c8bf9b03dd", to = "sch/MC33771C.SchDoc" },
+  { path = "hardware/bms-slave-mc33771c-design.PrjPcb", size = 45024, blob = "43fae460d8f0cbfa15fb5d4837bfd98302b61563", to = "sch/bms-slave-mc33771c-design.PrjPcb" },
+  { path = "hardware/cell_filter.SchDoc", size = 747008, blob = "19fd4b28ccbf3e575746c67925bdc8ad42c6bcc2", to = "sch/cell_filter.SchDoc" },
+]
+
+[[case]]
+id = "B29"
+title = "Sonata XL FPGA 开发板"
+repo = "newaetech/sonata-pcb"
+commit = "cfb1feba3422b14baf347856af13f230ba7856f2"
+license = "Apache-2.0，部分 PCB 文件 CC BY-SA 4.0"
+role = "stretch"
+layers = 8
+focus = "验收"
+pcbdoc = "cheriot-test.PcbDoc"
+files = [
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-analoginput.SchDoc", size = 503296, blob = "c6811e58c24976c61c785022e0accb4d8fe577dc", to = "sch/sb-sonata-analoginput.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-debug.SchDoc", size = 414720, blob = "d0039d03bc0601b0d08046c3d35bed1795075767", to = "sch/sb-sonata-debug.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-ethmac.SchDoc", size = 177152, blob = "a92c0ac21cc5a137fff114803d26f8bd5d68ccaa", to = "sch/sb-sonata-ethmac.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-expandheader.SchDoc", size = 709120, blob = "c70460947c00c5aa382ec89674ee6057062bd5ad", to = "sch/sb-sonata-expandheader.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-expandheader2.SchDoc", size = 311808, blob = "13ef35953bfc8ffd3bad2edb7c3fc8fb6942b8b4", to = "sch/sb-sonata-expandheader2.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-fpga.SchDoc", size = 400384, blob = "1046aa799aa2f0e2f7e75dfda01f27caa566c18b", to = "sch/sb-sonata-fpga.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-fpgaio1.SchDoc", size = 1124864, blob = "f8997783cc07af420ed6c25a041ce14ffc0e6eb2", to = "sch/sb-sonata-fpgaio1.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-fpgaio2.SchDoc", size = 765440, blob = "45d64a197c47f5cbc7386e18d9da9c4be0a23bac", to = "sch/sb-sonata-fpgaio2.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-fpganaalog.SchDoc", size = 417280, blob = "3f120ec86201c4212363167bc0803693cddf682f", to = "sch/sb-sonata-fpganaalog.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-fpgapwr.SchDoc", size = 778240, blob = "37272f11408ae32d46c965514827b94efcb126f8", to = "sch/sb-sonata-fpgapwr.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-fpgapwr2.SchDoc", size = 859136, blob = "4f1b7dc693ed03039c69ee7de71804d52b70c235", to = "sch/sb-sonata-fpgapwr2.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-headers1.SchDoc", size = 207872, blob = "b0abb3ae41bdb469215788d584492096a51f2d76", to = "sch/sb-sonata-headers1.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-industriaal.SchDoc", size = 265728, blob = "4618cfac245bd0233fcccd4d1211bdbbbd11481e", to = "sch/sb-sonata-industriaal.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-lcd.SchDoc", size = 105472, blob = "4f23ac297c8f64afca69a29da8d2b714f294642f", to = "sch/sb-sonata-lcd.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-led.SchDoc", size = 395776, blob = "b634f9d4326dac35437d2f01ad7b62ad2891315d", to = "sch/sb-sonata-led.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-mech.SchDoc", size = 84480, blob = "a061092efe0ab8b3135595ac91a6e20d046a82e2", to = "sch/sb-sonata-mech.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-microsd.SchDoc", size = 114688, blob = "13c338062a71b1cff0af2aeece0bf1d84b6ef0ad", to = "sch/sb-sonata-microsd.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-psu.SchDoc", size = 295936, blob = "4ce96d9fb79268f0ae4a89c494d1ce40fce48e0e", to = "sch/sb-sonata-psu.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-usb.SchDoc", size = 162304, blob = "da9f24a066481ea10315e857d980493acf9620ca", to = "sch/sb-sonata-usb.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-usbhub.SchDoc", size = 619520, blob = "7824fd8046ce41d2bdd0de19395a4a81f52d2396", to = "sch/sb-sonata-usbhub.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-usbphy.SchDoc", size = 211968, blob = "4d0fc2fbc23e777d453c5216ea6bddf8efed39e2", to = "sch/sb-sonata-usbphy.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sb-sonata-usbrp.SchDoc", size = 419840, blob = "3b20923d891ceb2c52f5ed47f6b2f19e4e57220b", to = "sch/sb-sonata-usbrp.SchDoc" },
+  { path = "sonata-xl/sonata_altium_project/sonata-board.PrjPcb", size = 87943, blob = "f47a9a2d926ebddc6d2d0d83e79c2feccd44c860", to = "sch/sonata-board.PrjPcb" },
+]
+
+[[case]]
+id = "B30"
+title = "AM625 核心模块，带 DDR4"
+repo = "joshbrew/PunyPi"
+commit = "20b1b6f8dccf2864d15ebe0183c7b5cb0b4a6cbf"
+license = "GPL-3.0"
+role = "core"
+layers = 10
+focus = "先测"
+pcbdoc = "PCB MODULE AM625.PcbDoc"
+files = [
+  { path = "AM625_Chiplet_Altium/Project/Project Board Module AM625.PrjPCB", size = 50527, blob = "7da25b8bab05674c49e5168e450eadc5e6f54352", to = "sch/Project/Project Board Module AM625.PrjPCB" },
+  { path = "AM625_Chiplet_Altium/Schematic/BLOCK DIAGRAM.SchDoc", size = 115712, blob = "f66ef186ff2c0a147c420644acf57db33d71ef13", to = "sch/Schematic/BLOCK DIAGRAM.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/DDR4 Interface.SchDoc", size = 588288, blob = "6ac34af6d318a10e92ca7cfad32866d1806fb133", to = "sch/Schematic/DDR4 Interface.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/Demo.SchDoc", size = 10752, blob = "051c34b1f3f8c265f08637ed3d5ce2fcd2c41fc6", to = "sch/Schematic/Demo.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/JTAG BUFFER.SchDoc", size = 221184, blob = "a94f5cf192856c9e20400c916f5fdf6f17f740c6", to = "sch/Schematic/JTAG BUFFER.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/OLDI DISPLAY INTERFACE.SchDoc", size = 220160, blob = "454b2f22a140fd33a07743e973d2468c328bbc53", to = "sch/Schematic/OLDI DISPLAY INTERFACE.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/Power Manager.SchDoc", size = 461824, blob = "6cc7a0fffb6d5cc1ddd0f9f7261566b7e5fa0572", to = "sch/Schematic/Power Manager.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/SOC - MCU DOMAIN.SchDoc", size = 722944, blob = "6791b21c7f6634f9c760816e39adc0a5850b84e8", to = "sch/Schematic/SOC - MCU DOMAIN.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/SOC CSI Camera.SchDoc", size = 206848, blob = "3209092a460cba8b6795c196eb849eb27e7afdeb", to = "sch/Schematic/SOC CSI Camera.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/SOC POWER CAPS & SOC VSS.SchDoc", size = 641536, blob = "853f3c37e93b3b79117943ee634151cb3ca16aa4", to = "sch/Schematic/SOC POWER CAPS & SOC VSS.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/SOC PinOut.SchDoc", size = 134144, blob = "03da3124e3b31d739ebb03633aed116a42680211", to = "sch/Schematic/SOC PinOut.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/SOC Power.SchDoc", size = 964096, blob = "f6c0da3c10551d4f6f91e75b7b3e1f504c0b8d74", to = "sch/Schematic/SOC Power.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/SOC-Bootstrap.SchDoc", size = 239616, blob = "ce0232ae7948bae609db768340529e9e3a53602d", to = "sch/Schematic/SOC-Bootstrap.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/SoC GPIO 3.3V.SchDoc", size = 657408, blob = "28766cdafe30e1281b9397fa6828f3d2acbac26e", to = "sch/Schematic/SoC GPIO 3.3V.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/SoC RGMII.SchDoc", size = 235008, blob = "1c4a77db42477a015bc6d50c53f3d1f936668f5c", to = "sch/Schematic/SoC RGMII.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/USB_A & USB_C.SchDoc", size = 261632, blob = "9acadd7431b73b4d7e6cbc0bd4e2ccceacb82a5b", to = "sch/Schematic/USB_A & USB_C.SchDoc" },
+  { path = "AM625_Chiplet_Altium/Schematic/eMMC FLASH INTERFACE.SchDoc", size = 236032, blob = "b0e39316967d85c565ec95b03f0f6b2107223bc1", to = "sch/Schematic/eMMC FLASH INTERFACE.SchDoc" },
+]
+
+[[case]]
+id = "D1"
+title = "发动机排气温度表"
+repo = "IvayloSotirov/EGT_V2"
+commit = "a1c0b141389cf2efaf493af2592899cd06b2d495"
+license = "GPL-3.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "EGT_V1.PcbDoc"
+files = [
+  { path = "pcb/EGT_V1.SchDoc", size = 258560, blob = "5143bd431d2443cce5637e7fc0ee9921dd3f61d2", to = "sch/EGT_V1.SchDoc" },
+  { path = "pcb/EGT_V2.PrjPCB", size = 52394, blob = "2e154234413cbdb032ce4dff7d76a4c05cfb13cf", to = "sch/EGT_V2.PrjPCB" },
+]
+
+[[case]]
+id = "D2"
+title = "树莓派用的 nRF24L01+ 无线板"
+repo = "DM6JM/PaHoy"
+commit = "2fd455c5c8125dc77b4bbd3022e6353805a76516"
+license = "Apache-2.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "PaHoy.PcbDoc"
+files = [
+  { path = "PaHoy/Connector.SchDoc", size = 101888, blob = "b8c5221e8dbad1017a3cc54725ccc5b179d2d6e6", to = "sch/Connector.SchDoc" },
+  { path = "PaHoy/PaHoy.PrjPcb", size = 37057, blob = "0900a749845ba580db92b1bf98fc9bf1357f0593", to = "sch/PaHoy.PrjPcb" },
+  { path = "PaHoy/RF.SchDoc", size = 196608, blob = "3bf574f1c13789ca2270398d12b6964894ddda3b", to = "sch/RF.SchDoc" },
+]
+
+[[case]]
+id = "D3"
+title = "ThinkPad 701C 改装用的音频转接板"
+repo = "basketofkittens/framework701c"
+commit = "2154dccfa194081d790f3466403ee8b33b0652fc"
+license = "MIT"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "Audio Board Breakout.PcbDoc"
+files = [
+  { path = "PCB/Breakout Boards/Audio board breakout/Audio Board Breakout.PrjPCB", size = 41618, blob = "98da5110172718591ab054e58c1114f83efb2120", to = "sch/Audio Board Breakout.PrjPCB" },
+  { path = "PCB/Breakout Boards/Audio board breakout/Audio Board Breakout.SchDoc", size = 23552, blob = "2e626ca8c216b4cca89fa019fb38d83b3e6e7450", to = "sch/Audio Board Breakout.SchDoc" },
+]
+
+[[case]]
+id = "D5"
+title = "RyuBoard v2.0"
+repo = "nikolas-sturm/ryuboard"
+commit = "a333e357f5ef7b8138ad9ac35ed90c931b787306"
+license = "MIT"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "Ryu.PcbDoc"
+files = [
+  { path = "RyuBoard v2.0/Project Outputs for RyuBoard v2.0/Sources/Ryu.SchDoc", size = 259072, blob = "1af2c48dd004df744af346e298cb99e5b71c116a", to = "sch/Project Outputs for RyuBoard v2.0/Sources/Ryu.SchDoc" },
+  { path = "RyuBoard v2.0/Project Outputs for RyuBoard v2.0/Sources/RyuBoard v2.0.PrjPcb", size = 38757, blob = "221216d92324f084c6fa8d750b70cea734152209", to = "sch/Project Outputs for RyuBoard v2.0/Sources/RyuBoard v2.0.PrjPcb" },
+  { path = "RyuBoard v2.0/Ryu.SchDoc", size = 259072, blob = "1af2c48dd004df744af346e298cb99e5b71c116a", to = "sch/Ryu.SchDoc" },
+  { path = "RyuBoard v2.0/RyuBoard v2.0.PrjPcb", size = 38757, blob = "221216d92324f084c6fa8d750b70cea734152209", to = "sch/RyuBoard v2.0.PrjPcb" },
+]
+
+[[case]]
+id = "D6"
+title = "心形 LED 灯板"
+repo = "stanislawq/Heart-Shaped-LED-PCB"
+commit = "2ae2f3fb503c9c0d921f549bcaa5a084fd0944eb"
+license = "MIT"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "PCB3.PcbDoc"
+files = [
+  { path = "Heart-Shaped-LED-PCB/FullProject/Sheet3.SchDoc", size = 378880, blob = "1c80855e432182d143f65163494f3bf741699822", to = "sch/Sheet3.SchDoc" },
+  { path = "Heart-Shaped-LED-PCB/FullProject/present_pcb.PrjPcb", size = 54540, blob = "62c8a0461dff742f64011415b2a3558ac05086fe", to = "sch/present_pcb.PrjPcb" },
+]
+
+[[case]]
+id = "D7"
+title = "MT6305B 电源芯片测试板"
+repo = "Bresenham/AltiumProjects"
+commit = "ca5167c206d99e70d05dff8538c0e50b2188c224"
+license = "GPL-3.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "MT6305B_TestCircuit.PcbDoc"
+files = [
+  { path = "MT6305B/MT6305B_TestCircuit.PrjPcb", size = 0, blob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", to = "sch/MT6305B_TestCircuit.PrjPcb" },
+  { path = "MT6305B/MT6305B_TestCircuit.SchDoc", size = 190464, blob = "b5284cb4586393be58174213ca494c19b7b64a28", to = "sch/MT6305B_TestCircuit.SchDoc" },
+]
+
+[[case]]
+id = "D8"
+title = "TTL 八位计算机的程序计数器板"
+repo = "ericsims/8B"
+commit = "7a62cef0fe960fbd20ecf2f0adb12b04bbf20939"
+license = "MIT"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "Program_Counter.PcbDoc"
+files = [
+  { path = "Hardware/Program_Counter/Instruction Register.SchDoc", size = 168960, blob = "018a41b564b180ef762718c170756ef3b6953d7e", to = "sch/Instruction Register.SchDoc" },
+  { path = "Hardware/Program_Counter/Program_Counter.PrjPcb", size = 37216, blob = "92803bd55942ee4f12ee8ea240f01bc244dab9c7", to = "sch/Program_Counter.PrjPcb" },
+  { path = "Hardware/Program_Counter/Program_Counter.SchDoc", size = 433664, blob = "8d4c6fa248674cb2f91f2895cfe754f67eeff09b", to = "sch/Program_Counter.SchDoc" },
+  { path = "Hardware/Program_Counter/Top.SchDoc", size = 207872, blob = "9e02e32e17304a8e158782247d639560a1cea8ad", to = "sch/Top.SchDoc" },
+]
+
+[[case]]
+id = "D9"
+title = "STM32F103C8T6 核心板"
+repo = "Ntelhon/PCB-Stm32F103C8T6"
+commit = "ae64e839deed2377e38f039f099380ffdacdf182"
+license = "MIT"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "PCB_Project_0/PCB_Project_0.PrjPcb", size = 36609, blob = "ced3cb44b72265f8c8e37a4f920ae016334253d6", to = "sch/PCB_Project_0.PrjPcb" },
+  { path = "PCB_Project_0/Sheet1.SchDoc", size = 156672, blob = "34cce34267ea0088b158eeb0cc40fb424aa4a356", to = "sch/Sheet1.SchDoc" },
+]
+
+[[case]]
+id = "D10"
+title = "RFID 门禁控制板"
+repo = "aytacdilek/RFID_DACS-01"
+commit = "3d478671d4a46b8702069ffa08e46020979054bc"
+license = "GPL-3.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "RFID_DACS-01.PcbDoc"
+files = [
+  { path = "0. COVER_PAGE.SchDoc", size = 27136, blob = "e8fa27e510d4f02964b558f74f4bad7dac770684", to = "sch/0. COVER_PAGE.SchDoc" },
+  { path = "0.COVER.SchDoc", size = 20992, blob = "f4cf7d7403dee7fb22fa1098fa5c5ab9f1476dbe", to = "sch/0.COVER.SchDoc" },
+  { path = "1.POWER.SchDoc", size = 166400, blob = "27f9060c3209f288000616be43a157631778b925", to = "sch/1.POWER.SchDoc" },
+  { path = "10.RELAY.SchDoc", size = 82944, blob = "83cd3a18f878a81e9b963e9feca66e5e91aa3210", to = "sch/10.RELAY.SchDoc" },
+  { path = "11.MICROSD.SchDoc", size = 62976, blob = "2f443ed095ef4587d938ee414d49b1f25cff429b", to = "sch/11.MICROSD.SchDoc" },
+  { path = "12.SPI_FLASH.SchDoc", size = 34816, blob = "3e7a2e4ff63c4d4d65821bfc6fe805b538dcd772", to = "sch/12.SPI_FLASH.SchDoc" },
+  { path = "13.LIGHT.SchDoc", size = 32768, blob = "5a9e5afe279e8bf14529c2154bd5b4af9233e976", to = "sch/13.LIGHT.SchDoc" },
+  { path = "14.BUZZER.SchDoc", size = 33280, blob = "e1abc295c1c184cd41dc3729b5ef953713905ad0", to = "sch/14.BUZZER.SchDoc" },
+  { path = "15.RS485.SchDoc", size = 115712, blob = "b18cebeea07abc902eeb45a37f5d5f53b655a4aa", to = "sch/15.RS485.SchDoc" },
+  { path = "2.MCU.SchDoc", size = 412672, blob = "7756b6db81fd7ca8d4b8c37fa4f5b9b1af496b1a", to = "sch/2.MCU.SchDoc" },
+  { path = "3.RFID.SchDoc", size = 214528, blob = "58a84cba99610e1565484c96cd655e059780ed00", to = "sch/3.RFID.SchDoc" },
+  { path = "4.ETHERNET.SchDoc", size = 361984, blob = "83af97eb732d38394a6eab34e5bad1987940b3d9", to = "sch/4.ETHERNET.SchDoc" },
+  { path = "5.WIFI.SchDoc", size = 10752, blob = "c1a2cada4db55c708cde61b84d6ae552de0f5163", to = "sch/5.WIFI.SchDoc" },
+  { path = "6.CLCD.SchDoc", size = 115200, blob = "de1acc9ddc347a4d371d9f63ae7c4aaed5a9f25c", to = "sch/6.CLCD.SchDoc" },
+  { path = "7.EEPROM.SchDoc", size = 45568, blob = "82982ff5fb200354aeb256adc0874393e963040b", to = "sch/7.EEPROM.SchDoc" },
+  { path = "8.RTC.SchDoc", size = 73728, blob = "d4012750f264b159277e15e36eebbeed033c3e3c", to = "sch/8.RTC.SchDoc" },
+  { path = "9.TEMP.SchDoc", size = 44544, blob = "a76f2e778619fc082db8ca6f22ce5c5d893f1d41", to = "sch/9.TEMP.SchDoc" },
+  { path = "RFID_DACS-01.PrjPcb", size = 120466, blob = "dd492079f3c7ccdb9a565f876e95b20bfce6f247", to = "sch/RFID_DACS-01.PrjPcb" },
+  { path = "RFID_DACS-01.SchDoc", size = 37376, blob = "9a67df65f48319f74148d132ff5338084f35b2d1", to = "sch/RFID_DACS-01.SchDoc" },
+]
+
+[[case]]
+id = "D11"
+title = "RX5808 图传接收机"
+repo = "Ft-Available/RX5808-Div"
+commit = "83eea92511a82b08e6d8a7ad2e8e9676595d4f55"
+license = "GPL-3.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "RX5808_TOP.PcbDoc"
+files = [
+  { path = "Hardware/TOP/STM32/RX5808_TOP.PrjPcb", size = 38734, blob = "6de0d4c7cf97ca703c3803b47eabfc86623aa43b", to = "sch/RX5808_TOP.PrjPcb" },
+  { path = "Hardware/TOP/STM32/RX5808_TOP.SchDoc", size = 483840, blob = "d78bea5115e41f82c3d8c483605afc87b96fe9cc", to = "sch/RX5808_TOP.SchDoc" },
+]
+
+[[case]]
+id = "D12"
+title = "ATmega8 混合 PWM 驱动板"
+repo = "MicrochipTech/avrfreaks-projects"
+commit = "777ce2e170c03c094832405d0a6f1fcacc61afd7"
+license = "Apache-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "HHO_DRIVE_V1.PcbDoc"
+files = [
+  { path = "projects/pwm-mixed-drive-using-atmega8/_MIXED_PWM_DRIVE/_ELETRONICA/HHO_DRIVE_V1.PrjPCB", size = 57129, blob = "967b3f3fcbabb3eb388c6a73c76c262dc1d05705", to = "sch/HHO_DRIVE_V1.PrjPCB" },
+  { path = "projects/pwm-mixed-drive-using-atmega8/_MIXED_PWM_DRIVE/_ELETRONICA/HHO_DRIVE_V1.SchDoc", size = 225792, blob = "9271381a25e7385e29d3257f8eda69975bee6bb9", to = "sch/HHO_DRIVE_V1.SchDoc" },
+]
+
+[[case]]
+id = "D13"
+title = "ESP32 桌面小站"
+repo = "edtpui/ESP32_Smart_Station"
+commit = "4a9a950263536eb4a3dc3e808f16f36d6ae3ea6f"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Smart_Station.PcbDoc"
+files = [
+  { path = "hardware/Smart_Station/Smart_Station.PrjPcb", size = 52243, blob = "11a55fb44b7b4267525817fea60da1d88886128a", to = "sch/Smart_Station.PrjPcb" },
+  { path = "hardware/Smart_Station/Smart_Station.SchDoc", size = 252928, blob = "cf456fc8a77d3d1663fa1cc927d36c681085e4ec", to = "sch/Smart_Station.SchDoc" },
+]
+
+[[case]]
+id = "D14"
+title = "六足机器人控制扩展板"
+repo = "Quantum-Robotics/Hexapod-PCB"
+commit = "1a43cfe0edc719fa8fc8549ff994d604b6ec932b"
+license = "Apache-2.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "Shield Control.pcbdoc"
+files = [
+  { path = "Controlador Robot/Alimentacion.SchDoc", size = 91136, blob = "c167f5fdd147ebc80bf15359586d87cdb695e1be", to = "sch/Alimentacion.SchDoc" },
+  { path = "Controlador Robot/Controlador Robot.PrjPcb", size = 44011, blob = "df9fa77a22a2d07c7c36a308afa5cd311cdaa8fb", to = "sch/Controlador Robot.PrjPcb" },
+  { path = "Controlador Robot/Controlador Robot.SchDoc", size = 109568, blob = "e147a97dc4de8de83b4104ab81cac2c99248f238", to = "sch/Controlador Robot.SchDoc" },
+  { path = "Controlador Robot/Controlador SD.SchDoc", size = 51200, blob = "182ea28670800a3b0eed1b269922e00e5b204b3e", to = "sch/Controlador SD.SchDoc" },
+  { path = "Controlador Robot/Servos bus.SchDoc", size = 43008, blob = "b2ffc259cff8fdcb06e008306ede6711b1637304", to = "sch/Servos bus.SchDoc" },
+]
+
+[[case]]
+id = "D15"
+title = "面包板用的电位器模块"
+repo = "romhunter/breadboard-pot"
+commit = "6875d825f2f8c88f1c127370409fc84831654a66"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Breadboard_Pot.PcbDoc"
+files = [
+  { path = "Breadboard_Pot.PrjPcb", size = 47848, blob = "3e395b20cb8910ad94a0c642a41ab90082141a7d", to = "sch/Breadboard_Pot.PrjPcb" },
+  { path = "Breadboard_Pot.SchDoc", size = 26112, blob = "ce8490dd9f8dbd9891ece5d2ef5781a3a3105beb", to = "sch/Breadboard_Pot.SchDoc" },
+]
+
+[[case]]
+id = "D16"
+title = "ATmega328P 温湿度板"
+repo = "yusufunal3/TempDetector-PCB"
+commit = "48e4cc0b2caba3b39f2b0da3e13c2511045d3d5a"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "hardware/Sheet1.SchDoc", size = 131072, blob = "a2e877bb356c9113a1d8d4fd2623de236dec9e4a", to = "sch/Sheet1.SchDoc" },
+  { path = "hardware/TemperatureDetector.PrjPcb", size = 114195, blob = "586814affad4e4dcff09cca07e1a8b5fdd2abd82", to = "sch/TemperatureDetector.PrjPcb" },
+]
+
+[[case]]
+id = "D17"
+title = "颜色感应音乐盒"
+repo = "joel05reyes/Color-Sensing-Music-Box"
+commit = "d417b3783ef45c10736563eb77738d9c033e75b8"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "pcb.PcbDoc"
+files = [
+  { path = "hardware/altium/Caja_musical.PrjPcb", size = 35654, blob = "b104da63dfdb891ca26584bac661ab170d1d15a4", to = "sch/Caja_musical.PrjPcb" },
+  { path = "hardware/altium/Esquema.SchDoc", size = 187904, blob = "1ae75025306064ec88ed0e2bf6b4880f7b36ba83", to = "sch/Esquema.SchDoc" },
+]
+
+[[case]]
+id = "D18"
+title = "3D 打印机的风扇扩展板"
+repo = "Aus3D/TinyFan"
+commit = "532d80497891fe957774795640938a685738dd0e"
+license = "GPL-3.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "tinyFan.PcbDoc"
+files = [
+  { path = "PCB Source/old/automaticFanControl/AFC.PrjPCB", size = 45603, blob = "19a60ebc339c57be1d4211a6e2b8aa7c70505e27", to = "sch/old/automaticFanControl/AFC.PrjPCB" },
+  { path = "PCB Source/old/automaticFanControl/AFC1.SchDoc", size = 95744, blob = "de396fb86a4453351d9f152013ea7ac3cdd538b3", to = "sch/old/automaticFanControl/AFC1.SchDoc" },
+  { path = "PCB Source/old/fanExpansionBoard/1.1/fab.PrjPCB", size = 37462, blob = "0d0618934785797810656335912bd18edf1cd708", to = "sch/old/fanExpansionBoard/1.1/fab.PrjPCB" },
+  { path = "PCB Source/old/fanExpansionBoard/1.1/fab.SchDoc", size = 145408, blob = "63505601c94f31cec636cd02b363811caa8dd2d8", to = "sch/old/fanExpansionBoard/1.1/fab.SchDoc" },
+  { path = "PCB Source/old/fanExpansionBoard/1.2/fab.PrjPCB", size = 37462, blob = "0d0618934785797810656335912bd18edf1cd708", to = "sch/old/fanExpansionBoard/1.2/fab.PrjPCB" },
+  { path = "PCB Source/old/fanExpansionBoard/1.2/fab.SchDoc", size = 119296, blob = "e0ebd7055a997c65010ec33a76b3d42b90fc1990", to = "sch/old/fanExpansionBoard/1.2/fab.SchDoc" },
+  { path = "PCB Source/tinyFan.PrjPCB", size = 42879, blob = "e199e7abad6b34f1425c2b890f82ddb564729e46", to = "sch/tinyFan.PrjPCB" },
+  { path = "PCB Source/tinyFan.SchDoc", size = 78336, blob = "91e2b7afcb9cc5ea2b5c3939ea97e8a7d37e1325", to = "sch/tinyFan.SchDoc" },
+]
+
+[[case]]
+id = "D19"
+title = "铅酸电池管理系统的从板"
+repo = "giahuy-hcmut/BMS-Lead-acid-battery"
+commit = "10f5dfa646e8403e0de66e01f6bb07cff4b48675"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Slave.PcbDoc"
+files = [
+  { path = "hardware/BMS_Slave/altium/Salve.SchDoc", size = 117248, blob = "da0604acede5cddc4bbc7cefa31b68bc4289b6ce", to = "sch/Salve.SchDoc" },
+  { path = "hardware/BMS_Slave/altium/Slave_BMS.PrjPcb", size = 43749, blob = "881ab8c7048597c0d43b45cc21a4fe25bdc6811e", to = "sch/Slave_BMS.PrjPcb" },
+]
+
+[[case]]
+id = "D20"
+title = "ATmega16 颜色计数器"
+repo = "nqhung119/atmega16-tcs3200-project"
+commit = "9e9e0f924d00a96e7261f1340ad44572f404de5b"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "pcb.PcbDoc"
+files = [
+  { path = "hardware/atmega16-hw-001/atmega16-hw-001.PrjPcb", size = 40122, blob = "0ebc67473a246373e513bb19a28256981529db09", to = "sch/atmega16-hw-001.PrjPcb" },
+  { path = "hardware/atmega16-hw-001/schematic.SchDoc", size = 167936, blob = "5b35ee82a5bb73ef26ec3c0f5af4c10c37fa4af0", to = "sch/schematic.SchDoc" },
+]
+
+[[case]]
+id = "D21"
+title = "模块合成器的四路折波器"
+repo = "auxren/TripsQuad"
+commit = "afee5654083ca92d48c7694e624561a555f344a2"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "TripsQuad.PcbDoc"
+files = [
+  { path = "Altium Project/Wavefolder.PrjPcb", size = 52213, blob = "c6ef10baa1edf73fcc5cbf8c8ea8e3dbaaf2f3cb", to = "sch/Wavefolder.PrjPcb" },
+  { path = "Altium Project/Wavefolder.SchDoc", size = 552448, blob = "824d83cd9851ba3b1a17567957700e2db12a3dc3", to = "sch/Wavefolder.SchDoc" },
+]
+
+[[case]]
+id = "D23"
+title = "新生儿监护仪"
+repo = "Masimba249/AI-Enabled-NICU-Monitor-Design"
+commit = "866a40b194fb55a4a010458d4ecdc3a6874337dd"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Smart_NICU_PCB.PcbDoc"
+files = [
+  { path = "Smart_NICU/Smart_NICU.PrjPcb", size = 175562, blob = "e0335d0c050abf090c224e61011352b1bf02731c", to = "sch/Smart_NICU.PrjPcb" },
+  { path = "Smart_NICU/Smart_Schema.SchDoc", size = 357376, blob = "5ce9e4f37d8098041306b0db9ab327696a615b7b", to = "sch/Smart_Schema.SchDoc" },
+]
+
+[[case]]
+id = "D24"
+title = "PCB 名片"
+repo = "SummerFalls/PCB_BusinessCard"
+commit = "a54fa5ce0daabbe959d08c74eb9ff23bf46eb44a"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB_PatternDesignReference.PcbDoc"
+files = [
+  { path = "PCB_PatternDesignReference.PrjPcb", size = 37765, blob = "64e4191cee0b327d808574e97d5df5117e297c03", to = "sch/PCB_PatternDesignReference.PrjPcb" },
+  { path = "PCB_PatternDesignReference.SchDoc", size = 35840, blob = "52e244648012da80c8665d04b27c3d8153810b63", to = "sch/PCB_PatternDesignReference.SchDoc" },
+]
+
+[[case]]
+id = "D25"
+title = "可穿戴传感平台的调试板"
+repo = "Sens-Wear/hardware"
+commit = "38ca486f9c11d28f2237f2dba5ff28e7f0918d4d"
+license = "MIT"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "SensWear-V1R1-Debug.PcbDoc"
+files = [
+  { path = "SensWear-V1R1-Debug/Sch/SensWear_Debug_DEBUG.SchDoc", size = 185344, blob = "11039200ea046b51c3150b5b275e28e888f92a9a", to = "sch/Sch/SensWear_Debug_DEBUG.SchDoc" },
+  { path = "SensWear-V1R1-Debug/Sch/SensWear_Debug_Main.SchDoc", size = 136192, blob = "050a985bd3257fde7c97521ca2703861219eb574", to = "sch/Sch/SensWear_Debug_Main.SchDoc" },
+  { path = "SensWear-V1R1-Debug/Sch/SensWear_Debug_UART2USB_1.SchDoc", size = 355840, blob = "45b1127c89e3d1ca83af124b875c826d7dfa8d81", to = "sch/Sch/SensWear_Debug_UART2USB_1.SchDoc" },
+  { path = "SensWear-V1R1-Debug/Sch/SensWear_SWD.SchDoc", size = 190464, blob = "c6e65cd6884e744e06cb645ed77657f9259de322", to = "sch/Sch/SensWear_SWD.SchDoc" },
+  { path = "SensWear-V1R1-Debug/SensWear-V1R1-Debug.PrjPcb", size = 40634, blob = "72e6266b207f4e31a8b3728e83e8c2dbe7d68ba5", to = "sch/SensWear-V1R1-Debug.PrjPcb" },
+]
+
+[[case]]
+id = "D26"
+title = "滑翔伞用的升降速度表"
+repo = "nico-malkov/variometer"
+commit = "db31fb3be93e7843abe2c180493bf5a333cd3089"
+license = "GPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "v1.5 PCB.PcbDoc"
+files = [
+  { path = "hardware/PCB/v1.5 Flash & Buzzer.SchDoc", size = 57344, blob = "38a229ce0f5715d4720d204ccb70a79d1d42efe1", to = "sch/v1.5 Flash & Buzzer.SchDoc" },
+  { path = "hardware/PCB/v1.5 GPS.SchDoc", size = 26112, blob = "5838556c93f915aab5eeae9113385cbf8816ca20", to = "sch/v1.5 GPS.SchDoc" },
+  { path = "hardware/PCB/v1.5 IMU & Baro.SchDoc", size = 45568, blob = "6b2093eb2e13310e636e4f6cc4bf435bb8f47e75", to = "sch/v1.5 IMU & Baro.SchDoc" },
+  { path = "hardware/PCB/v1.5 MCU.SchDoc", size = 115200, blob = "797a211c6bf546deea9c135c98fadff8bf5773cc", to = "sch/v1.5 MCU.SchDoc" },
+  { path = "hardware/PCB/v1.5 Power.SchDoc", size = 67072, blob = "8510ae3cea6f53ff11c0f9a386497b1bce426064", to = "sch/v1.5 Power.SchDoc" },
+  { path = "hardware/PCB/v1.5 Project.PrjPcb", size = 54117, blob = "973bd0febc7d1f8f434b2001a894c164015c1ebf", to = "sch/v1.5 Project.PrjPcb" },
+  { path = "hardware/PCB/v1.5 Solar.SchDoc", size = 100352, blob = "7235761c648211c3bc7becee0af9568d9f92441c", to = "sch/v1.5 Solar.SchDoc" },
+  { path = "hardware/PCB/v1.5 Touch & USB.SchDoc", size = 51712, blob = "b6be6701eb3b5fdc73cf2b61df84dd01abf9a749", to = "sch/v1.5 Touch & USB.SchDoc" },
+]
+
+[[case]]
+id = "D27"
+title = "微功耗 1.23 V 带隙基准板"
+repo = "TechBlueprint-V/Micropower-1.23V-Bandgap-Reference"
+commit = "d245d2c3e77bba44af9ec7b014232bf9614f5130"
+license = "Apache-2.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "Bandgap Reference.PcbDoc"
+files = [
+  { path = "Design Files/Bandgap Reference.PrjPcb", size = 41163, blob = "9618b57f7aa80f84b6b783396ec3fd13a079c382", to = "sch/Bandgap Reference.PrjPcb" },
+  { path = "Design Files/Bandgap Reference.SchDoc", size = 489984, blob = "6eae930807729e7bf177e8faaf2375d35e72bd59", to = "sch/Bandgap Reference.SchDoc" },
+]
+
+[[case]]
+id = "D28"
+title = "脑电有源传感板（Google X 的 Amber 项目）"
+repo = "ep-infosec/50_google_x-amber"
+commit = "8c61ee67c41ce66d47570ee9cf6b28499b7a3da5"
+license = "CC-BY-4.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "Active Sensor BB.PcbDoc"
+files = [
+  { path = "hardware/electronic/schematics_and_pcb_files/Active Sensor BB Rev 3.1/Active Sensor BB Rev 3.1.PrjPcb", size = 43426, blob = "8261689064c6bc63e0cfc28238f5a3231a67a4e4", to = "sch/Active Sensor BB Rev 3.1.PrjPcb" },
+  { path = "hardware/electronic/schematics_and_pcb_files/Active Sensor BB Rev 3.1/Active Sensor BB Rev 3.1old.PrjPcb", size = 39235, blob = "3b220769e864ce40ff0b3fb6378904da79465e9e", to = "sch/Active Sensor BB Rev 3.1old.PrjPcb" },
+  { path = "hardware/electronic/schematics_and_pcb_files/Active Sensor BB Rev 3.1/Active Sensor BB.SchDoc", size = 670720, blob = "76a5edf4bb3ba8f38600458d686a7f6b9f9b4bf7", to = "sch/Active Sensor BB.SchDoc" },
+  { path = "hardware/electronic/schematics_and_pcb_files/Active Sensor BB Rev 3.1/CC CHANNEL.SchDoc", size = 306176, blob = "78ff7163420027e3fbc34f16dd39171afcdc5bbc", to = "sch/CC CHANNEL.SchDoc" },
+]
+
+[[case]]
+id = "D29"
+title = "交通信号机柜的接口板"
+repo = "DiamondFire11/Vision-Integrated-Signal-Cabinet-Controller"
+commit = "fa840dde0c79d3ff393fe62aa162fc26a5b64793"
+license = "GPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "CALTRANS Signal Interface.PcbDoc"
+files = [
+  { path = "hardware/CALTRANS Signal Interface.PrjPcb", size = 35431, blob = "476d8b2a206b27dbe943846b52a2f454337a60ee", to = "sch/CALTRANS Signal Interface.PrjPcb" },
+  { path = "hardware/Control.SchDoc", size = 205312, blob = "08e697b5f1db1da97080aaf7667ad3a036e5e2c1", to = "sch/Control.SchDoc" },
+  { path = "hardware/USB and LEDs.SchDoc", size = 133120, blob = "99282423fe5395f7f912604155b7103c364b1502", to = "sch/USB and LEDs.SchDoc" },
+]
+
+[[case]]
+id = "D30"
+title = "ESP32 载荷板 BEAR4"
+repo = "xieliwei/BEAR4-hardware"
+commit = "ed2f099582b0719cfeaa188bf38e0cf77b40ec04"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "BEAR4.PcbDoc"
+files = [
+  { path = "BEAR4.PrjPcb", size = 42161, blob = "1a6ccddbb5b6ce6880ad59782588bdb0b76adaae", to = "sch/BEAR4.PrjPcb" },
+  { path = "GPS.SchDoc", size = 157696, blob = "888d838bd13af2c6984156267f4d4c86e8145b13", to = "sch/GPS.SchDoc" },
+  { path = "Microcontroller.SchDoc", size = 252928, blob = "942eb72ae61b2734aa56156aa61079de03b3c85e", to = "sch/Microcontroller.SchDoc" },
+  { path = "Power.SchDoc", size = 345600, blob = "9f22717348d091d2453d6d91ad0245413829f148", to = "sch/Power.SchDoc" },
+  { path = "Radio.SchDoc", size = 172544, blob = "707d1a4c28d49dd4617a575bbca9180b518da21f", to = "sch/Radio.SchDoc" },
+  { path = "SensorSuite.SchDoc", size = 156672, blob = "838f06fd4440fe4941dcd8b251090f88e62fc38a", to = "sch/SensorSuite.SchDoc" },
+]
+
+[[case]]
+id = "D31"
+title = "ESP32 智能时钟的主板"
+repo = "noelvissers/esp32-smart-clock"
+commit = "4903ad981f47bcbb2dc219d3bfea6a10e034f43d"
+license = "BSD-2-Clause"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "smart-clock-main-board.PcbDoc"
+files = [
+  { path = "hardware/smart-clock/smart-clock-main-board/buttons.SchDoc", size = 51712, blob = "13e05449023b7b086888cbe29d565ee8799afa96", to = "sch/buttons.SchDoc" },
+  { path = "hardware/smart-clock/smart-clock-main-board/esp32.SchDoc", size = 43520, blob = "ee467e915e5cd7d45a549632eacd07ecce392946", to = "sch/esp32.SchDoc" },
+  { path = "hardware/smart-clock/smart-clock-main-board/ldr.SchDoc", size = 22016, blob = "ff5e02df0b0ce5c591feb40de02d6dbc7dc2bd66", to = "sch/ldr.SchDoc" },
+  { path = "hardware/smart-clock/smart-clock-main-board/main-board.SchDoc", size = 46080, blob = "1dfd352b9ef5aee60b4542e4e39ac9cd88ea48f3", to = "sch/main-board.SchDoc" },
+  { path = "hardware/smart-clock/smart-clock-main-board/rtc.SchDoc", size = 17408, blob = "8fe512555f28d2644b8eac7f98eabbcac610065b", to = "sch/rtc.SchDoc" },
+  { path = "hardware/smart-clock/smart-clock-main-board/smart-clock-main-board.PrjPcb", size = 46642, blob = "65e45f11f11cf03ab62192d16a5b6034c8e70eb6", to = "sch/smart-clock-main-board.PrjPcb" },
+]
+
+[[case]]
+id = "D32"
+title = "Dionysus FPGA 板的液晶扩展板"
+repo = "CospanDesign/dionysus"
+commit = "aaffaf39bfb5ea62369d3e54fb1b3a323479a160"
+license = "GPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "Dionysus LCD PMOD.PcbDoc"
+files = [
+  { path = "Dionysus LCD PMOD/Rev A/Dionysus LCD PMOD Rev A.PrjPCB", size = 47276, blob = "f2f31f4f7909379e0ee8584a98978665833961b2", to = "sch/Dionysus LCD PMOD Rev A.PrjPCB" },
+  { path = "Dionysus LCD PMOD/Rev A/Schematics/Block Diagram.SchDoc", size = 104448, blob = "32fb2d6e8bcbe33b697f7fb7081bc5d552444eeb", to = "sch/Schematics/Block Diagram.SchDoc" },
+  { path = "Dionysus LCD PMOD/Rev A/Schematics/LCD Connector.SchDoc", size = 260096, blob = "8652f3c4d836153c508527f92f5388a9a29f8c10", to = "sch/Schematics/LCD Connector.SchDoc" },
+  { path = "Dionysus LCD PMOD/Rev A/Schematics/LCD Controller.SchDoc", size = 460800, blob = "5538f7292a7f075da1e35acfb52f7ca2f9942438", to = "sch/Schematics/LCD Controller.SchDoc" },
+  { path = "Dionysus LCD PMOD/Rev A/Schematics/Power.SchDoc", size = 141312, blob = "5e2be02e97117bed905384f222b8ddae0c3e19c5", to = "sch/Schematics/Power.SchDoc" },
+]
+
+[[case]]
+id = "D33"
+title = "STM32H723 USB 示波器"
+repo = "jx2014/USB_Oscope_STM32_H7232ZG"
+commit = "325b93459a370a919e7a926f8310d1d10644bc64"
+license = "GPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "USB_Oscilloscope.PcbDoc"
+files = [
+  { path = "Altium/USB_Oscilloscope_Project/H723ZG_Interface.SchDoc", size = 135168, blob = "b9220853c91b43eaa59eec5db312e1ebede76f0f", to = "sch/H723ZG_Interface.SchDoc" },
+  { path = "Altium/USB_Oscilloscope_Project/LPF.SchDoc", size = 467456, blob = "3023668828cc04b53b0afe604d07120796ed0042", to = "sch/LPF.SchDoc" },
+  { path = "Altium/USB_Oscilloscope_Project/PGA.SchDoc", size = 190976, blob = "27c179481298d9bc1ce288d908628c9d31ec9f7e", to = "sch/PGA.SchDoc" },
+  { path = "Altium/USB_Oscilloscope_Project/REF_VOLTAGE_RELAY_DRIVER.SchDoc", size = 169984, blob = "dcb30e335aa35109968221a9d1f67cabff8c7b13", to = "sch/REF_VOLTAGE_RELAY_DRIVER.SchDoc" },
+  { path = "Altium/USB_Oscilloscope_Project/Trigger.SchDoc", size = 166912, blob = "eebd4b1c7e9ad0ad62862ad4096d2465be9062d4", to = "sch/Trigger.SchDoc" },
+  { path = "Altium/USB_Oscilloscope_Project/USB_Oscilloscope.PrjPcb", size = 70058, blob = "88e6938c5672ea691244417011de3467d691a60e", to = "sch/USB_Oscilloscope.PrjPcb" },
+  { path = "Altium/USB_Oscilloscope_Project/analog_input.SchDoc", size = 448000, blob = "3a87202e00c9a26bfe869cabae8182603eefc5c2", to = "sch/analog_input.SchDoc" },
+]
+
+[[case]]
+id = "D34"
+title = "DW1000 超宽带定位锚点"
+repo = "lab11/polypoint"
+commit = "d69775909944c410983e4889bbe6ba58c6c2d205"
+license = "Apache-2.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "anchor_sdl.PcbDoc"
+files = [
+  { path = "pcb/sdl-dw1000/anchor_sdl.PrjPcb", size = 40995, blob = "f053ea7f6ba1c6f53d6c92bbbdae97562c99ee03", to = "sch/anchor_sdl.PrjPcb" },
+  { path = "pcb/sdl-dw1000/decawave-power.SchDoc", size = 54272, blob = "e186ad96b3f2250ed4f6795a3e1163b0fdb97282", to = "sch/decawave-power.SchDoc" },
+  { path = "pcb/sdl-dw1000/decawave-rf.SchDoc", size = 267264, blob = "59ef667cdbfacefc80c3b3599f617dffdd94de5e", to = "sch/decawave-rf.SchDoc" },
+]
+
+[[case]]
+id = "D35"
+title = "无刷电机三相逆变板"
+repo = "g-rahul/Nucleo-G431RB-Custom_inverter-V1"
+commit = "824677dac63d41741dda05c7cd076060717d86ed"
+license = "GPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "NUCLEOG431RB-Custom-IN-A2212.PcbDoc"
+files = [
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/Analog_Sense.SchDoc", size = 416768, blob = "e256f9830b4d422f6d7b2674590ba5a41496fc53", to = "sch/Analog_Sense.SchDoc" },
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/Auxillary_Supply.SchDoc", size = 645120, blob = "34cae96542fdc224b1537138c16fd87f90721e32", to = "sch/Auxillary_Supply.SchDoc" },
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/Connector.SchDoc", size = 708096, blob = "0ad4d7bd072ef0f42ad512442e765b71e1bfc91b", to = "sch/Connector.SchDoc" },
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/Current Sense.SchDoc", size = 856576, blob = "e6021fba35dee8957b959927f97f67c5b7234e9d", to = "sch/Current Sense.SchDoc" },
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/Gate_Driver.SchDoc", size = 794624, blob = "041f1b930a8b774e7f06b88340e5c01bcd380098", to = "sch/Gate_Driver.SchDoc" },
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/Hall_Input.SchDoc", size = 361984, blob = "5afe179cbc39d3d18b3ff47abce8599a8ba0e7a5", to = "sch/Hall_Input.SchDoc" },
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/Isolated_Bias.SchDoc", size = 513024, blob = "adfe5365d4de2c415505ffa04ca562906631ca24", to = "sch/Isolated_Bias.SchDoc" },
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/NUCLEOG431RB-Custom-IN-A2212.PrjPcb", size = 74469, blob = "ac21598fd2d46373582b4abd852d8efb8e525e77", to = "sch/NUCLEOG431RB-Custom-IN-A2212.PrjPcb" },
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/NUCLEOG431RB-Custom-IN-A2212.SchDoc", size = 228352, blob = "c7b780e13c900563cb540a91f81b2ac05e31fdae", to = "sch/NUCLEOG431RB-Custom-IN-A2212.SchDoc" },
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/Power_Section.SchDoc", size = 1143296, blob = "87fa8d893c47f54778b02d02f2ae250c92f8198c", to = "sch/Power_Section.SchDoc" },
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/Sheet2.SchDoc", size = 7168, blob = "b77a7d93b4b896ec60306d8bfa33e2ccbc5315f4", to = "sch/Sheet2.SchDoc" },
+  { path = "PCB Design/CUSTOM-INVERTER-A2212/Thermal_Sense.SchDoc", size = 296448, blob = "0d305b345ec99c55c662e309afeb0f71de28aeaa", to = "sch/Thermal_Sense.SchDoc" },
+]
+
+[[case]]
+id = "D36"
+title = "任意波形发生器模块"
+repo = "benjaminpaik/WaveSketchHW"
+commit = "f0c4156e17daba4243c8632f1cd49dd6cab1a7e3"
+license = "BSD-3-Clause"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "Analog.SchDoc", size = 157696, blob = "8dfda35df4369a39eda637e44c15ada60f92eae2", to = "sch/Analog.SchDoc" },
+  { path = "Audio.SchDoc", size = 82432, blob = "0eaeb5cddc1c4fbd516e03c58e726bf1d38688a8", to = "sch/Audio.SchDoc" },
+  { path = "Communications.SchDoc", size = 75264, blob = "a857db68cac0cfd8f30ad6c360ccd215ff2d364f", to = "sch/Communications.SchDoc" },
+  { path = "Encoders.SchDoc", size = 39424, blob = "25806fc06785312b746247cd61c4d5aab0c62957", to = "sch/Encoders.SchDoc" },
+  { path = "EtchaSound.PrjPcb", size = 73530, blob = "24742952c62cf70033598189a86e4ea2034b9ba4", to = "sch/EtchaSound.PrjPcb" },
+  { path = "Power Supplies.SchDoc", size = 123904, blob = "49a383d26819dadb4b4e921e509af323ddb8b8b3", to = "sch/Power Supplies.SchDoc" },
+  { path = "Processor.SchDoc", size = 319488, blob = "3dae4ee003816b373641e73249badd252b6192d6", to = "sch/Processor.SchDoc" },
+  { path = "Top Level.SchDoc", size = 26624, blob = "2b09e752fbbbc80208d02fa7444c39cb2beffc96", to = "sch/Top Level.SchDoc" },
+]
+
+[[case]]
+id = "D37"
+title = "全志 H3 核心板的调试板"
+repo = "KonataDev/LuckyStar-H3"
+commit = "41956720236488954e45819c2d4d3dd5c0d1126c"
+license = "MIT"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "Board.PcbDoc"
+files = [
+  { path = "hardware/Boards/DebugBoard/DebugBoard.PrjPcb", size = 36091, blob = "98aafe861272e90967addef793dc0b3e22505e02", to = "sch/DebugBoard.PrjPcb" },
+  { path = "hardware/Boards/DebugBoard/Schematics/00_COREBOARD.SchDoc", size = 399360, blob = "70961867efb76d5d3b6c532eabec5aa2c41fca19", to = "sch/Schematics/00_COREBOARD.SchDoc" },
+  { path = "hardware/Boards/DebugBoard/Schematics/01_DEBUG.SchDoc", size = 84992, blob = "af6a066e41a782d99a875d079a4f752ce282748b", to = "sch/Schematics/01_DEBUG.SchDoc" },
+]
+
+[[case]]
+id = "D38"
+title = "助听器开发板 Tiresias"
+repo = "joaocolombari/Tiresias_HW"
+commit = "29d84e49efd18dfd8c144a1309f34bdf7b9c2074"
+license = "CERN-OHL-S-2.0"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "Tiresias_PCB.PcbDoc"
+files = [
+  { path = "Gagabiro_power_supply.SchDoc", size = 312320, blob = "8279eeab63bc5693ef41a0e52c4df15fde284193", to = "sch/Gagabiro_power_supply.SchDoc" },
+  { path = "Tiresias.PrjPcb", size = 60917, blob = "177a0ece297591a405c19d5d15c12673bb511ef2", to = "sch/Tiresias.PrjPcb" },
+  { path = "Tiresias_Cover_letter.SchDoc", size = 130048, blob = "7421e265d1f7303b05cecac96bb5c318f4d884cc", to = "sch/Tiresias_Cover_letter.SchDoc" },
+  { path = "Tiresias_MCU.SchDoc", size = 510976, blob = "c631cdf3cff6a18e20ea75416b824206c1fd6b93", to = "sch/Tiresias_MCU.SchDoc" },
+  { path = "Tiresias_PMIC.SchDoc", size = 452608, blob = "0a040cd16ce0b23ee5c1730f710e0f6f1fff22a9", to = "sch/Tiresias_PMIC.SchDoc" },
+  { path = "Tiresias_audio_codec.SchDoc", size = 477696, blob = "7212d4e947071e00f609de622c4982daecc87cd5", to = "sch/Tiresias_audio_codec.SchDoc" },
+  { path = "Tiresias_logic.SchDoc", size = 227328, blob = "dc413c58e18a304c444a06829e2711bfb79ec2d2", to = "sch/Tiresias_logic.SchDoc" },
+  { path = "Tiresias_main.SchDoc", size = 109568, blob = "bcc81bfff7632f70a23a74acb694d9f6be764aff", to = "sch/Tiresias_main.SchDoc" },
+  { path = "Tiresias_misc.SchDoc", size = 467968, blob = "e2cd00ed6b4b41a72a314ad6129715275910dbe2", to = "sch/Tiresias_misc.SchDoc" },
+  { path = "components/XCL232D091KR-G/CircuitStudio/Imported XCL232D091KR-G.Library.PrjPcb/XCL232D091KR-G.Library.PrjPcb", size = 28863, blob = "13231f7114d2a69631d0041e022f2532bc50101c", to = "sch/components/XCL232D091KR-G/CircuitStudio/Imported XCL232D091KR-G.Library.PrjPcb/XCL232D091KR-G.Library.PrjPcb" },
+]
+
+[[case]]
+id = "D39"
+title = "EtherCAT 六口模块"
+repo = "haroonismailbasha/H4_EtherCAT_6-Port_Module"
+commit = "e78d075928ec91eb349c7c548fb4f5c98218c558"
+license = "BSD-3-Clause"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "H4_6-port_EtherCAT_Junction_Module.PcbDoc"
+files = [
+  { path = "BlockDiagram.SchDoc", size = 150016, blob = "831ee25263e2d55b14908a5b43db4db16489c847", to = "sch/BlockDiagram.SchDoc" },
+  { path = "ECAT SWITCH.SchDoc", size = 529408, blob = "4ef481ffa8333f90b41f8443040e63a376c5d76d", to = "sch/ECAT SWITCH.SchDoc" },
+  { path = "H4_6-port_EtherCAT_Junction_Module.PrjPcb", size = 121445, blob = "b7976adf52139828236cbac8302a37273d71835d", to = "sch/H4_6-port_EtherCAT_Junction_Module.PrjPcb" },
+  { path = "LAN9254_A_P1.SchDoc", size = 642560, blob = "b18b647dfa837b60d2f20387394ebe01bea17b85", to = "sch/LAN9254_A_P1.SchDoc" },
+  { path = "LAN9254_A_P2.SchDoc", size = 297472, blob = "50a3e6d55e335b357733f22aa10241000a62bb92", to = "sch/LAN9254_A_P2.SchDoc" },
+  { path = "LAN9254_B_P1.SchDoc", size = 553472, blob = "0acf5f379eb22e3f3fe0a7ce39bc0d86c3968ee9", to = "sch/LAN9254_B_P1.SchDoc" },
+  { path = "LAN9254_B_P2.SchDoc", size = 297984, blob = "87bfa648f409813b2318637b5f794cf1a469bf7d", to = "sch/LAN9254_B_P2.SchDoc" },
+  { path = "LAN9254_C_P1.SchDoc", size = 553472, blob = "a4770ea75178a15354274e2464446919e28889da", to = "sch/LAN9254_C_P1.SchDoc" },
+  { path = "LAN9254_C_P2.SchDoc", size = 297472, blob = "677ca42117bc7fc65ac283d82929f09d0e41b032", to = "sch/LAN9254_C_P2.SchDoc" },
+  { path = "LAN9254_D_P1.SchDoc", size = 643072, blob = "646f20faffad6c9172fefe4d07a352d9fb82ebf9", to = "sch/LAN9254_D_P1.SchDoc" },
+  { path = "LAN9254_D_P2.SchDoc", size = 297472, blob = "5703b79ce77da8bb7fdc5f54f07429d8b69d400c", to = "sch/LAN9254_D_P2.SchDoc" },
+  { path = "MECH.SchDoc", size = 127488, blob = "53773887a3689838842c5b06c6367677c3091382", to = "sch/MECH.SchDoc" },
+  { path = "Overview.SchDoc", size = 6913536, blob = "60bcb1b61cdca25aaf5a867f48ec613972f84623", to = "sch/Overview.SchDoc" },
+  { path = "POWER.SchDoc", size = 403968, blob = "79be73193bb0a9b7eb8046628c468cba2c9eb121", to = "sch/POWER.SchDoc" },
+]
+
+[[case]]
+id = "D40"
+title = "EtherCAT 从站板 EtherSNACKS"
+repo = "ihmcrobotics/ihmc-ethersnacks-board-hardware"
+commit = "a7d481b6f5250f87be61150b4664cefb6e18cdd9"
+license = "BSD-3-Clause"
+role = "core"
+layers = 8
+focus = "先测"
+pcbdoc = "PCB_F2838_Node.PcbDoc"
+files = [
+  { path = "PCB_F2838_Node.PrjPcb", size = 50439, blob = "c4fc3ef5e167351c0d2b94129019f3b3664937a9", to = "sch/PCB_F2838_Node.PrjPcb" },
+  { path = "[0] COVER PAGE.SchDoc", size = 701440, blob = "293a4c4fe8f46aa174607ce07b53ffb29c2ac79d", to = "sch/[0] COVER PAGE.SchDoc" },
+  { path = "[1] BLOCK DIAGRAM.SchDoc", size = 264192, blob = "fff309e63f980a278e3e032a2cae0e52a631561e", to = "sch/[1] BLOCK DIAGRAM.SchDoc" },
+  { path = "[2] POWER.SchDoc", size = 960512, blob = "d4d366a369d7619cdc786faea0119a490a439c65", to = "sch/[2] POWER.SchDoc" },
+  { path = "[3] F2838 GPIO.SchDoc", size = 780800, blob = "88a68b9c51a8fa6168ddf3f902cc41bc56dde94e", to = "sch/[3] F2838 GPIO.SchDoc" },
+  { path = "[4] CAN RS4XX INTERFACES.SchDoc", size = 356864, blob = "e276ca1fd76a437fc0416d76c4eaa4ae83e9ea30", to = "sch/[4] CAN RS4XX INTERFACES.SchDoc" },
+  { path = "[4] F2838 JTAG CLOCK SUP.SchDoc", size = 746496, blob = "04100a219611d04112cd456bff27bb364365d66d", to = "sch/[4] F2838 JTAG CLOCK SUP.SchDoc" },
+  { path = "[5] F2838 ADC.SchDoc", size = 672256, blob = "de8458809270e03045343e61d12d36a2cfe31662", to = "sch/[5] F2838 ADC.SchDoc" },
+  { path = "[6] ETHERCAT.SchDoc", size = 1144320, blob = "33020be2f5f5333673e17fff9302e32bc30634d3", to = "sch/[6] ETHERCAT.SchDoc" },
+  { path = "[7] SENSORS.SchDoc", size = 265216, blob = "8936dd6ca135d01a7f423e9e7ae81baa60b387d4", to = "sch/[7] SENSORS.SchDoc" },
+  { path = "[8] CONNECTORS MECH.SchDoc", size = 451072, blob = "6e087f4bfe40935aede8ca6fe84cdecd78ef706a", to = "sch/[8] CONNECTORS MECH.SchDoc" },
+]
+
+[[case]]
+id = "R1"
+title = "USB 转 CAN 适配器"
+repo = "rm-controls/rm_usb2can"
+commit = "02185f038d7b4555801dbbf6ebae11517dd4ad42"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "USB2CAN.PcbDoc"
+files = [
+  { path = "circuit/USB2CAN.PrjPcb", size = 39713, blob = "f1925563c806e502cf250d2aa06d43193fb30590", to = "sch/USB2CAN.PrjPcb" },
+  { path = "circuit/USB2CAN.SchDoc", size = 460288, blob = "13ab19cc19fb4c0b9649ff9d287dd05f0eb9ac26", to = "sch/USB2CAN.SchDoc" },
+]
+
+[[case]]
+id = "R2"
+title = "空气质量监测器"
+repo = "SergeiSOficial/icaRUS"
+commit = "dae979b5c862ebc8de28936129a81c242fb041ee"
+license = "CC0-1.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "icaRUSv0.2.PcbDoc"
+files = [
+  { path = "hardware/icaRUSv0.2/icaRUSv0.2.PrjPcb", size = 56360, blob = "fcdc4b43e50d16903638a5d30e705ed0f4d03ebc", to = "sch/icaRUSv0.2.PrjPcb" },
+  { path = "hardware/icaRUSv0.2/icaRUSv0.2.SchDoc", size = 522752, blob = "d5921e04630413a868e90ce3f28ea331d0ba73a2", to = "sch/icaRUSv0.2.SchDoc" },
+]
+
+[[case]]
+id = "R3"
+title = "Open Speech Platform 载板 V8"
+repo = "nihospr01/OpenSpeechPlatform-2020B"
+commit = "a4f0420bb6b02443be49eb8803c3143ccf09e5f9"
+license = "BSD-2-Clause"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "OSP_Carrier_V8.PcbDoc"
+files = [
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/OSP_Carrier_V8.PrjPcb", size = 70928, blob = "4f9e48882430b26b00df17a445e803129db73358", to = "sch/OSP_Carrier_V8.PrjPcb" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/OSP_Carrier_V8_DJB.SchDoc", size = 1146368, blob = "07088801c18aaceb1be241d7459a4f56b9dd69dd", to = "sch/OSP_Carrier_V8_DJB.SchDoc" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/OSP_Carrier_V8_Display.SchDoc", size = 102400, blob = "c51bcd571ad07bfcde6a97b6fc7e0749806a8ea3", to = "sch/OSP_Carrier_V8_Display.SchDoc" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/OSP_Carrier_V8_FM-ExG.SchDoc", size = 432128, blob = "057314e7b12a0c627b7e6ed64bedb2ff1feb8abd", to = "sch/OSP_Carrier_V8_FM-ExG.SchDoc" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/OSP_Carrier_V8_Misc.SchDoc", size = 780288, blob = "9f399a0b1ea614eb9b886b7936148e6080d5f77e", to = "sch/OSP_Carrier_V8_Misc.SchDoc" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/OSP_Carrier_V8_PMIC_Audio.SchDoc", size = 274432, blob = "c3acf683e3ff47eba0238296a54756cc32d4e919", to = "sch/OSP_Carrier_V8_PMIC_Audio.SchDoc" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/OSP_Carrier_V8_Power.SchDoc", size = 486400, blob = "4e49c5620b339ed35ff205ea9498c5751fc21f05", to = "sch/OSP_Carrier_V8_Power.SchDoc" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/OSP_Carrier_V8_SD.SchDoc", size = 236544, blob = "12729889efd2edee1f4c61422229c89e6456527a", to = "sch/OSP_Carrier_V8_SD.SchDoc" },
+  { path = "Hardware/Carrier (PCD)/OSP_Carrier_V8/OSP_Carrier_V8_USB.SchDoc", size = 370688, blob = "e0cd4d5e428ef3a7ead91cc17d1269b646e25fa5", to = "sch/OSP_Carrier_V8_USB.SchDoc" },
+]
+
+[[case]]
+id = "V1"
+title = "吉他效果器 Sexy Rodent"
+repo = "yann-ygn/altium-projects"
+commit = "8f109698ac549b24b157d06e9fb76782efcf26ef"
+license = "MIT"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "Sexy Rodent.PcbDoc"
+files = [
+  { path = "Sexy Rodent/# - v1.1/Sexy Rodent.PrjPCB", size = 67977, blob = "35e18a138922f444d4933a91fd22fd75db2754db", to = "sch/Sexy Rodent.PrjPCB" },
+  { path = "Sexy Rodent/# - v1.1/Sexy Rodent.SchDoc", size = 321024, blob = "70382977049aa7f21f4af9a0ba827a31f03e1dbf", to = "sch/Sexy Rodent.SchDoc" },
+]
+
+[[case]]
+id = "V2"
+title = "IRIS 红外成像机的限位开关板"
+repo = "bunnie/iris-hw"
+commit = "45bbdd2888d0ea957c6bedfb6ece6f35fc7339dd"
+license = "CERN-OHL-S-2.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "limit-sw1u.PcbDoc"
+files = [
+  { path = "imager-tool/elec/limit-sw-upper/limit-sw1u.PrjPcb", size = 46054, blob = "42bf5c51e379bbedee0fc1addec198744f0a4c74", to = "sch/limit-sw1u.PrjPcb" },
+  { path = "imager-tool/elec/limit-sw-upper/switches.SchDoc", size = 16896, blob = "7e6e65d7e2b83019f3968a99f512dfa4ed9793b4", to = "sch/switches.SchDoc" },
+]
+
+[[case]]
+id = "V3"
+title = "TSSOP-32 转接板（立方星项目）"
+repo = "RossPorter506/APSS-Reference-PCBs"
+commit = "341c8bcc27c8a320d65a7d7565b67291671c271c"
+license = "GPL-3.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "PCB.PcbDoc"
+files = [
+  { path = "Breadboard Adapters/TSSOP-32,VSSOP-32,MSOP-32/Schematic.SchDoc", size = 73728, blob = "9e79771a19769d9c79adc70608d164452006bf75", to = "sch/Schematic.SchDoc" },
+  { path = "Breadboard Adapters/TSSOP-32,VSSOP-32,MSOP-32/TSSOP-32,VSSOP-32,MSOP-32.PrjPcb", size = 36202, blob = "1012e601da46026b20b1eca79a41d4ff95a909c6", to = "sch/TSSOP-32,VSSOP-32,MSOP-32.PrjPcb" },
+]
+
+[[case]]
+id = "V4"
+title = "开源超声模块 alt.tbo"
+repo = "kelu124/echomods"
+commit = "e91946e55b228b284eb8245305a021adbe655ebf"
+license = "TAPR-OHL-1.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "retired/alt.tbo/source/altium/v2/Pulser.PrjPcb", size = 61480, blob = "0bc1849842a862af92de4555079c8a1e6c1d9894", to = "sch/Pulser.PrjPcb" },
+  { path = "retired/alt.tbo/source/altium/v2/Sheet1.SchDoc", size = 276992, blob = "2ade826a6463b85911e6f9ff633e6661eb8def20", to = "sch/Sheet1.SchDoc" },
+]
+
+[[case]]
+id = "V5"
+title = "平衡机器人控制板"
+repo = "pedrojbm/Balancing-Robot"
+commit = "e9d3f42ebb73d9aefc7fbf0e979f4cb7a03c2406"
+license = "GPL-2.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "ControlBoardV1.PcbDoc"
+files = [
+  { path = "AltiumProject/ControlBoard/ControlBoard.PrjPcb", size = 69624, blob = "b157efdb4380ae5a2639df443768304bcd6c63e9", to = "sch/ControlBoard.PrjPcb" },
+  { path = "AltiumProject/ControlBoard/SCH/ButtonsBuzzerLeds.SchDoc", size = 520704, blob = "96489a87b669408ebc67adf7132c1876c469246f", to = "sch/SCH/ButtonsBuzzerLeds.SchDoc" },
+  { path = "AltiumProject/ControlBoard/SCH/ControlBoard.SchDoc", size = 103424, blob = "f2cd57fe151e29b8dae72a2ff3f3d67ce8fe0035", to = "sch/SCH/ControlBoard.SchDoc" },
+  { path = "AltiumProject/ControlBoard/SCH/Esp32.SchDoc", size = 245760, blob = "fc1e86029069bebee96818fd26f04b2d4fd66aa1", to = "sch/SCH/Esp32.SchDoc" },
+  { path = "AltiumProject/ControlBoard/SCH/Modules.SchDoc", size = 4443136, blob = "79f672f8a0c4baf0d0f5987cc13114e56a03d1c7", to = "sch/SCH/Modules.SchDoc" },
+  { path = "AltiumProject/ControlBoard/SCH/MotorDrivers.SchDoc", size = 144896, blob = "e5e0fac3eac601eae37910959a302b9df7781659", to = "sch/SCH/MotorDrivers.SchDoc" },
+  { path = "AltiumProject/ControlBoard/SCH/Power.SchDoc", size = 104960, blob = "3fbd67dbf4904dbdeb4bd83747a9a18108144350", to = "sch/SCH/Power.SchDoc" },
+  { path = "AltiumProject/ControlBoard/SCH/USBToTTL.SchDoc", size = 200704, blob = "4a8d9be49e79bd59d33c8ddc1e13d42f880fbc9e", to = "sch/SCH/USBToTTL.SchDoc" },
+]
+
+[[case]]
+id = "V6"
+title = "3D 打印机的供电板"
+repo = "Fake-Oxygen/3D-PRINTER"
+commit = "088cbb75586e87d4f07ac9c8f69427f68ac32ea0"
+license = "GPL-3.0"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "PCB.PcbDoc"
+files = [
+  { path = "MOTHERBOARD V2/Power_Delivery/Converters.SchDoc", size = 180736, blob = "54b63fa6ca06d7f5d6dedf078057ddc8b325b7c2", to = "sch/Converters.SchDoc" },
+  { path = "MOTHERBOARD V2/Power_Delivery/Power_Delivery.PrjPcb", size = 42141, blob = "3640c9f8d708af72510b095cdde6726ef6a32100", to = "sch/Power_Delivery.PrjPcb" },
+]
+
+[[case]]
+id = "V7"
+title = "车载音乐控制器"
+repo = "milkrusk/BootlegSC"
+commit = "5fdc98610c54d85de94590e466275f4066282a34"
+license = "MIT"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "SP_Bootleg.PcbDoc"
+files = [
+  { path = "pcb/BootlegCarThing.PrjPcb", size = 37195, blob = "65ae29068530f4ffcd687b25a4fed78466635ac6", to = "sch/BootlegCarThing.PrjPcb" },
+  { path = "pcb/FTDI_USB_UART.SchDoc", size = 729088, blob = "2d31b7af3fb97da586ad9fe59f97bfb2e8d8070a", to = "sch/FTDI_USB_UART.SchDoc" },
+  { path = "pcb/MainSch.SchDoc", size = 772096, blob = "e8351957289dec1685a824847bcac8f8f23b6c34", to = "sch/MainSch.SchDoc" },
+]
+
+[[case]]
+id = "V8"
+title = "电机驱动测量系统的电流传感器板"
+repo = "Severson-Group/AMDS"
+commit = "28ed66d749346c143f852caa7be29abf77e829ef"
+license = "BSD-3-Clause"
+role = "stretch"
+layers = 2
+focus = "验收"
+pcbdoc = "CurrentSensorBoard.PcbDoc"
+files = [
+  { path = "CurrentCard/altium/CurrentSensorBoard.PrjPCB", size = 83686, blob = "a626de1d7d74407b7c390c92b57245cc5cf737b4", to = "sch/CurrentSensorBoard.PrjPCB" },
+  { path = "CurrentCard/altium/CurrentSensorBoard.SchDoc", size = 681472, blob = "dd5ab968e80cf94eff69221c73117eea2ae6c7c3", to = "sch/CurrentSensorBoard.SchDoc" },
+]
+
+[[case]]
+id = "V9"
+title = "nRF52832 蓝牙开发板"
+repo = "aferodeveloper/Modulo-1B-TY"
+commit = "9b2cdf01aea7da41e64cc559eb01118baca80538"
+license = "Apache-2.0"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "Modulo-1B-TY.PcbDoc"
+files = [
+  { path = "Modulo-1B-TY.PrjPcb", size = 210242, blob = "66b3a28451617ac39cc00304b14dc74b1070b73b", to = "sch/Modulo-1B-TY.PrjPcb" },
+  { path = "Modulo-1B-TY.SchDoc", size = 594944, blob = "aa9d5a2b6dd4843bdfdcbed874ac8f50ee39e8b1", to = "sch/Modulo-1B-TY.SchDoc" },
+]
+
+[[case]]
+id = "V10"
+title = "PCB 设计教程的示例板"
+repo = "bakerboy908/PCB_Design_Tutorial"
+commit = "718d3975b32d4d1214bda35ab086506072fc0c1a"
+license = "MIT"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "AltiumHandbook.PcbDoc"
+files = [
+  { path = "Capstone_Altium_Guide.PrjPcb", size = 42796, blob = "100adf572839dd15d52166a3827548db0466f7f9", to = "sch/Capstone_Altium_Guide.PrjPcb" },
+  { path = "I_O.SchDoc", size = 39936, blob = "c358603d584b307496296f1308f54b6693a8e3d3", to = "sch/I_O.SchDoc" },
+  { path = "MCU.SchDoc", size = 251392, blob = "cdb6f36ba3d5e0d42fc4111e8247d694aeec78fb", to = "sch/MCU.SchDoc" },
+  { path = "Ports.SchDoc", size = 22016, blob = "ea84157ac5de856a40eaa0e53fd0f1c2aa24db02", to = "sch/Ports.SchDoc" },
+  { path = "Power.SchDoc", size = 32768, blob = "a8a768643c09d4e0eb01a050be0b2784f03560e1", to = "sch/Power.SchDoc" },
+  { path = "Sheet1.SchDoc", size = 187904, blob = "d652d1d49f0331c6d86d3e9a127a91904ff9005e", to = "sch/Sheet1.SchDoc" },
+  { path = "Top_Level.SchDoc", size = 11264, blob = "4b532a8e092816c600141521b328bd2ba06a8c49", to = "sch/Top_Level.SchDoc" },
+]
+
+[[case]]
+id = "V11"
+title = "HERON 立方星的载荷 LED 板"
+repo = "utat-ss/HERON-pcbs"
+commit = "b28de666b58a7e2dc5f23bdd2aa433e5118e18f0"
+license = "CERN-OHL-P-2.0"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "pay-led-1-v3.PcbDoc"
+files = [
+  { path = "payload/pay-led/LED Bank.SchDoc", size = 16896, blob = "6f087fc6838126d63af38d30d55e00d7ee189ab6", to = "sch/LED Bank.SchDoc" },
+  { path = "payload/pay-led/Port Expander.SchDoc", size = 148480, blob = "220b8abf31304814c8ef20d0d17f73d3159aeb32", to = "sch/Port Expander.SchDoc" },
+  { path = "payload/pay-led/Power.SchDoc", size = 71168, blob = "f4eb16e6773dc52feb4ed35ac17037269b2a19d2", to = "sch/Power.SchDoc" },
+  { path = "payload/pay-led/TOP.SchDoc", size = 51712, blob = "da711523eacd72c2bc38aae10bc241d9c5a14a01", to = "sch/TOP.SchDoc" },
+  { path = "payload/pay-led/pay-led-v3.PrjPCB", size = 42006, blob = "7696aadfa37be0f58d3d005ceac69a6b57fc4dd5", to = "sch/pay-led-v3.PrjPCB" },
+]
+
+[[case]]
+id = "V12"
+title = "开源婴儿保温箱的主板"
+repo = "medicalopenworld/IncuNest"
+commit = "2a3b992a9174fb4dc6378d322acd0026725e2805"
+license = "MIT"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "Motherboard.PcbDoc"
+files = [
+  { path = "Hardware/Electronics/Motherboard/Project Outputs for in3ator/V15.1/Sources/Schematic/AFE.SchDoc", size = 210944, blob = "d7eff235a1625f03289665d621e981ed07b9228c", to = "sch/Schematic/AFE.SchDoc" },
+  { path = "Hardware/Electronics/Motherboard/Project Outputs for in3ator/V15.1/Sources/Schematic/Actuators.SchDoc", size = 645632, blob = "cdaf492fda5c93f40dc3170e5438b1d41a26c25e", to = "sch/Schematic/Actuators.SchDoc" },
+  { path = "Hardware/Electronics/Motherboard/Project Outputs for in3ator/V15.1/Sources/Schematic/Battery.SchDoc", size = 562688, blob = "b27f6ff215fc74f6502d82183eea6cbf2d729936", to = "sch/Schematic/Battery.SchDoc" },
+  { path = "Hardware/Electronics/Motherboard/Project Outputs for in3ator/V15.1/Sources/Schematic/Buzzer.SchDoc", size = 364544, blob = "1cc2a0accdeea1a3d4756aa2f90388836bf0c4af", to = "sch/Schematic/Buzzer.SchDoc" },
+  { path = "Hardware/Electronics/Motherboard/Project Outputs for in3ator/V15.1/Sources/Schematic/GSM.SchDoc", size = 766976, blob = "d4f75cdbf36fc50bd37c0d28b3fd32d94a206dc0", to = "sch/Schematic/GSM.SchDoc" },
+  { path = "Hardware/Electronics/Motherboard/Project Outputs for in3ator/V15.1/Sources/Schematic/Power_Input.SchDoc", size = 491008, blob = "24d304a0863bc3a2edd513baf66175187e3d08bd", to = "sch/Schematic/Power_Input.SchDoc" },
+  { path = "Hardware/Electronics/Motherboard/Project Outputs for in3ator/V15.1/Sources/Schematic/Power_management.SchDoc", size = 585216, blob = "10bac4e62f684fbb7cdd529de4b9f832dabc9f17", to = "sch/Schematic/Power_management.SchDoc" },
+  { path = "Hardware/Electronics/Motherboard/Project Outputs for in3ator/V15.1/Sources/Schematic/Sensors.SchDoc", size = 503296, blob = "1fdb0d1a7e5cc274fcc91882caddf2d550b54cab", to = "sch/Schematic/Sensors.SchDoc" },
+  { path = "Hardware/Electronics/Motherboard/Project Outputs for in3ator/V15.1/Sources/Schematic/in3ator.SchDoc", size = 365056, blob = "6a1c8eb109b556d55115600037a73789b43b1f1e", to = "sch/Schematic/in3ator.SchDoc" },
+  { path = "Hardware/Electronics/Motherboard/Project Outputs for in3ator/V15.1/Sources/Schematic/uC.SchDoc", size = 451584, blob = "5b6818ecf3b8deca8317e087a219a8a90a744a0a", to = "sch/Schematic/uC.SchDoc" },
+  { path = "Hardware/Electronics/Motherboard/Project Outputs for in3ator/V15.1/Sources/in3ator.PrjPcb", size = 107160, blob = "cb1754744a212a75e7121b7efe705411066e217f", to = "sch/in3ator.PrjPcb" },
+]
+
+[[case]]
+id = "V13"
+title = "音频设备的电位器自动化板"
+repo = "ElShiny/Distopik-automation"
+commit = "1778143b823bd425774c9c0e1791a9c9f47356b9"
+license = "GPL-3.0"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "hardware_v2/Mott_Pott/MCU.SchDoc", size = 115200, blob = "41e183c7540c377f489afc8eccdc8a6e272bf7cb", to = "sch/MCU.SchDoc" },
+  { path = "hardware_v2/Mott_Pott/Motor.SchDoc", size = 99328, blob = "cb71760de3cd30925f1fb9b557c8c157e6db9f72", to = "sch/Motor.SchDoc" },
+  { path = "hardware_v2/Mott_Pott/Mott_Pott.PrjPcb", size = 34527, blob = "987fca4781f789a2bd32e6ad150ca1b3e23bd17c", to = "sch/Mott_Pott.PrjPcb" },
+  { path = "hardware_v2/Mott_Pott/Power.SchDoc", size = 56320, blob = "340b45b6cfbb59cf44ad9a9421bf05efafb57294", to = "sch/Power.SchDoc" },
+  { path = "hardware_v2/Mott_Pott/overview.SchDoc", size = 10240, blob = "129507a1d01d22a6fca90403f39bf845699cc366", to = "sch/overview.SchDoc" },
+]
+
+[[case]]
+id = "V14"
+title = "ESP32-S3 电机和传感器演示板"
+repo = "zip-tie/runit-board"
+commit = "047edbcc0d6c5c652a55de4bd2013a8b72dd1c72"
+license = "GPL-3.0"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "PCB.PcbDoc"
+files = [
+  { path = "altium/ADCHighVoltageInputsSchDoc.SchDoc", size = 216064, blob = "a8bac988a7c3bb9b2dda273c8a48eb3463de43ea", to = "sch/ADCHighVoltageInputsSchDoc.SchDoc" },
+  { path = "altium/DAC.SchDoc", size = 89088, blob = "f04e97efe14acc21bea65853060fe851d6ac683d", to = "sch/DAC.SchDoc" },
+  { path = "altium/DCDC3.SchDoc", size = 119808, blob = "158808b3c8f5372df13bee74da051521d3f6151f", to = "sch/DCDC3.SchDoc" },
+  { path = "altium/DCDCreg.SchDoc", size = 315904, blob = "f77364427ef9dfc4f65089823b49fbec397e49e7", to = "sch/DCDCreg.SchDoc" },
+  { path = "altium/DRVPowerOutputs.SchDoc", size = 177152, blob = "e755ad4d5cbb691c7fca9d8d485019fd0e9a0ca8", to = "sch/DRVPowerOutputs.SchDoc" },
+  { path = "altium/GPIOExpander.SchDoc", size = 130048, blob = "c9aecae23f8aa1866c1d44556cc1117279e61b42", to = "sch/GPIOExpander.SchDoc" },
+  { path = "altium/MCU.SchDoc", size = 312832, blob = "637337336c36da4fa124306bb7e6235204c31780", to = "sch/MCU.SchDoc" },
+  { path = "altium/MainAssembly.SchDoc", size = 105472, blob = "709a41fc60ec4da9fcd62884208ad20f498e5fac", to = "sch/MainAssembly.SchDoc" },
+  { path = "altium/MuxVM.SchDoc", size = 98304, blob = "75aa7194059b135e9c99519a94650673c376f953", to = "sch/MuxVM.SchDoc" },
+  { path = "altium/PBL4_2026L_runIT.PrjPcb", size = 44571, blob = "d8628f057153720ad15a20c49d43f74d8fc6e958", to = "sch/PBL4_2026L_runIT.PrjPcb" },
+  { path = "altium/PWMExpander.SchDoc", size = 272384, blob = "92a5db50220599f436ed6da12752f4d232187c7f", to = "sch/PWMExpander.SchDoc" },
+  { path = "altium/PowerAssembly.SchDoc", size = 282112, blob = "e3f1776568c478709d9611614c3eb3a609e5b448", to = "sch/PowerAssembly.SchDoc" },
+  { path = "altium/PowerOutputsAssembly.SchDoc", size = 97792, blob = "5546d3a69213cbc9aa3c49d074eb310419f554af", to = "sch/PowerOutputsAssembly.SchDoc" },
+  { path = "altium/USBPD.SchDoc", size = 214016, blob = "37f0e627858ce6d1e4fccbca3ed063bb6c8762b3", to = "sch/USBPD.SchDoc" },
+]
+
+[[case]]
+id = "V15"
+title = "USB-C 转串口板"
+repo = "maxkunes/USBC-UART-3.3V"
+commit = "5203dd1ddb7517866d84bfb1154347a0dc4376e4"
+license = "Unlicense"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "PCB.PcbDoc"
+files = [
+  { path = "usbc_uart/Main.SchDoc", size = 251392, blob = "625860fd3ffc4ad8720fdd68a04641436986d888", to = "sch/Main.SchDoc" },
+  { path = "usbc_uart/usbc_uart.PrjPcb", size = 37152, blob = "1ffcd16b1b4ea70895d4ef3ffe1f1a72749dc85f", to = "sch/usbc_uart.PrjPcb" },
+]
+
+[[case]]
+id = "V16"
+title = "低成本脑电采集板"
+repo = "XavierAsghar/Low-Cost-EEG"
+commit = "2a0e3e749e9ea47ec10d3169649397e2479abf66"
+license = "GPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "EEG_PCB.PcbDoc"
+files = [
+  { path = "Hardware/PCB_Altium_Project/EEG_Schematic.SchDoc", size = 1157632, blob = "5ca7fb0cf87119a894f0e07f78101f61784c340a", to = "sch/EEG_Schematic.SchDoc" },
+  { path = "Hardware/PCB_Altium_Project/Low_Cost_EEG.PrjPcb", size = 60746, blob = "6aa3c135a7171ffccd6f90ca17b381f05726f457", to = "sch/Low_Cost_EEG.PrjPcb" },
+]
+
+[[case]]
+id = "V17"
+title = "24 路直流、4 路微波的载板"
+repo = "alexist2623/QSTL_24DC_4MW_PCB"
+commit = "7fac31ac352d9cece015df689b3c5d5610eff900"
+license = "MIT"
+role = "stretch"
+layers = 6
+focus = "验收"
+pcbdoc = "QSTL_24DC_4MW_PCB.PcbDoc"
+files = [
+  { path = "QSTL_24DC_4MW_PCB/QSTL_24DC_4MW_PCB.PrjPcb", size = 39730, blob = "e690dce30cd93d7c6d15b06e7f967899f43d99db", to = "sch/QSTL_24DC_4MW_PCB.PrjPcb" },
+  { path = "QSTL_24DC_4MW_PCB/QSTL_24DC_4MW_PCB.SchDoc", size = 134656, blob = "b1a93ff09b4bef566d1a77d349d90af72772f246", to = "sch/QSTL_24DC_4MW_PCB.SchDoc" },
+]
+
+[[case]]
+id = "V18"
+title = "光声成像用的激光脉冲板"
+repo = "pulp-bio/HELIOS-R"
+commit = "47fe47e2402613661ba20225f9c6d9c6a8499ac0"
+license = "SHL-0.51"
+role = "stretch"
+layers = 6
+focus = "验收"
+pcbdoc = "pulser.PcbDoc"
+files = [
+  { path = "hardware/ld_pulser/Hardware/Pulser.SchDoc", size = 468480, blob = "7d8d46631ff89b0e03aacab7eb35fc365a6b8ea5", to = "sch/Pulser.SchDoc" },
+  { path = "hardware/ld_pulser/Hardware/main.SchDoc", size = 398336, blob = "f2f33062e3ffac5b760b1f9af80f179d104ba983", to = "sch/main.SchDoc" },
+]
+
+[[case]]
+id = "V19"
+title = "ISL6236A 笔记本电源（课程项目）"
+repo = "Idris139/ISL6236A"
+commit = "0708eb55b7771ce5a6033590aee819f2a9fc483f"
+license = "MIT"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "PCB_Main.PcbDoc"
+files = [
+  { path = "ISL6236A/ISL6236A.PrjPcb", size = 35195, blob = "d4b09b57a52bad73593645ad769aa5dada98510f", to = "sch/ISL6236A.PrjPcb" },
+  { path = "ISL6236A/Sheet1.SchDoc", size = 609280, blob = "9ced88599bd2237a66087d7fdee61edc782a8c15", to = "sch/Sheet1.SchDoc" },
+]
+
+[[case]]
+id = "V20"
+title = "卫星追踪器 Linkit V4"
+repo = "arribada/linkit-v4-hw"
+commit = "7a3919c445355afc5e7eab88ab516ed8be3006a3"
+license = "CERN-OHL-1.2"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "linkit-v4-1.1_6layers_smdonly.PcbDoc"
+files = [
+  { path = "DeviceSheets/BMA400_ACC_LinkitV3.SchDoc", size = 85504, blob = "9b35752b32941e12eee537d3711ad08f50d9f251", to = "sch/DeviceSheets/BMA400_ACC_LinkitV3.SchDoc" },
+  { path = "DeviceSheets/BQ51003YFPT_WirelessCharger_2.5W.SchDoc", size = 257536, blob = "2015e8f44485b2e031478513fc64d94e87db34b4", to = "sch/DeviceSheets/BQ51003YFPT_WirelessCharger_2.5W.SchDoc" },
+  { path = "DeviceSheets/SAM-M10Q.SchDoc", size = 140800, blob = "bb1c628fc0995e3666e4d9c0a903fd5cc509d956", to = "sch/DeviceSheets/SAM-M10Q.SchDoc" },
+  { path = "DeviceSheets/TPS612997YBHR_3.6V_lowIQ_1.9A.SchDoc", size = 133632, blob = "59c9c530f99ed28871b0d998813291c834a2c93d", to = "sch/DeviceSheets/TPS612997YBHR_3.6V_lowIQ_1.9A.SchDoc" },
+  { path = "DeviceSheets/TPS63901_BuckBoost_lowIq_3V3&2V3_400mA.SchDoc", size = 257024, blob = "68eca728b6cf809480e1c18cb95489888d00238a", to = "sch/DeviceSheets/TPS63901_BuckBoost_lowIq_3V3&2V3_400mA.SchDoc" },
+  { path = "Project_Overview.SchDoc", size = 368128, blob = "e1ec5d8f35f7f7142a113a002cd2974183805149", to = "sch/Project_Overview.SchDoc" },
+  { path = "interface.SchDoc", size = 339456, blob = "492e932172e5b8296ce157fed61248302243f6ee", to = "sch/interface.SchDoc" },
+  { path = "linkit-v4-hw.PrjPcb", size = 79166, blob = "044e5816c0176dea886872cd59d8f5b6cffc7365", to = "sch/linkit-v4-hw.PrjPcb" },
+  { path = "linkit-v4.SchDoc", size = 221184, blob = "d420079722f090d546208bce629e4d7652cb0308", to = "sch/linkit-v4.SchDoc" },
+  { path = "mcu.SchDoc", size = 285696, blob = "d03cafc129a9ce92c6ef92c588e0e0f1e9f3e129", to = "sch/mcu.SchDoc" },
+  { path = "pwr.SchDoc", size = 350208, blob = "9028faf8c776e2f201c3a0b089841a5669ffb2b3", to = "sch/pwr.SchDoc" },
+  { path = "sat-kim2.SchDoc", size = 115712, blob = "acf4111f9f1443e02e0b9c45636a1cd1afd3ec4e", to = "sch/sat-kim2.SchDoc" },
+  { path = "sat-smd.SchDoc", size = 165376, blob = "759046e11d08b0a5e42837ce1933ef6ce91a0b5e", to = "sch/sat-smd.SchDoc" },
+  { path = "satellite.SchDoc", size = 199168, blob = "4b7c81b6ec81fc178c69057712bb6f4fdaef5141", to = "sch/satellite.SchDoc" },
+  { path = "sensors.SchDoc", size = 259072, blob = "6cdf06336efa806c6dafa5f11d2865f055ca47f5", to = "sch/sensors.SchDoc" },
+]
+
+[[case]]
+id = "W1"
+title = "树木检测仪"
+repo = "dpmj/bachelors-thesis-tree-inspection-kit-pcb"
+commit = "1e3c42fd469df4554af29a0422ad4d0571316acd"
+license = "CERN-OHL-S-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "TIK_PCB.PcbDoc"
+files = [
+  { path = "SCH/HX711_load_cell_amplifier.SchDoc", size = 524800, blob = "2c1f2e28d44e2856aa6c7e20c93295fb810b45ed", to = "sch/SCH/HX711_load_cell_amplifier.SchDoc" },
+  { path = "SCH/PCB_traces_vias.SchDoc", size = 435712, blob = "7a3a2573127e601266b97f9b5929b27f3f62fc84", to = "sch/SCH/PCB_traces_vias.SchDoc" },
+  { path = "SCH/battery_and_current_sense.SchDoc", size = 489472, blob = "fdfac590a32e15ed16ef1d436f095bbb441283f4", to = "sch/SCH/battery_and_current_sense.SchDoc" },
+  { path = "SCH/battery_charger_li-ion.SchDoc", size = 474624, blob = "37d37101cadb9cd1d3f47d7f64382663e52c5789", to = "sch/SCH/battery_charger_li-ion.SchDoc" },
+  { path = "SCH/battery_charger_ni_mh.SchDoc", size = 460288, blob = "7d1682b8418cc6b5a015d2eb9ee6d4b602771452", to = "sch/SCH/battery_charger_ni_mh.SchDoc" },
+  { path = "SCH/block_diagram.SchDoc", size = 460800, blob = "225da2581dd60794a733175c5b6e513d3ce4388c", to = "sch/SCH/block_diagram.SchDoc" },
+  { path = "SCH/buttons.SchDoc", size = 481280, blob = "26f90ccae3a8a6df67fbea826783e8fa238eddae", to = "sch/SCH/buttons.SchDoc" },
+  { path = "SCH/changelog.SchDoc", size = 439808, blob = "638aad5ebaf9e90ea64a7092fbd4ededa6a43d6f", to = "sch/SCH/changelog.SchDoc" },
+  { path = "SCH/cover.SchDoc", size = 1579008, blob = "754c270878da3365f73c2bf7478178bd4fb7f49a", to = "sch/SCH/cover.SchDoc" },
+  { path = "SCH/esp32_mcu.SchDoc", size = 494080, blob = "e110c8d12caa05bba7e5fc9d0c38acef1d5c65cf", to = "sch/SCH/esp32_mcu.SchDoc" },
+  { path = "SCH/expansion_port.SchDoc", size = 488448, blob = "bc369fde839f572c1fb392b238fdd13948ee01da", to = "sch/SCH/expansion_port.SchDoc" },
+  { path = "SCH/introduction.SchDoc", size = 1286656, blob = "7fcc00cbd188b063b7ed68b5ff115118c07f4849", to = "sch/SCH/introduction.SchDoc" },
+  { path = "SCH/power_budget.SchDoc", size = 1945088, blob = "804935cf489c51ec5c9789429270a138ad105fb7", to = "sch/SCH/power_budget.SchDoc" },
+  { path = "SCH/power_rails.SchDoc", size = 509952, blob = "a294c157b912786c723aec884e97483813bf2a3d", to = "sch/SCH/power_rails.SchDoc" },
+  { path = "SCH/powerup_button.SchDoc", size = 467456, blob = "9baeb47214e9b7ab0e496e731b6b1aa06e5ba778", to = "sch/SCH/powerup_button.SchDoc" },
+  { path = "SCH/programming.SchDoc", size = 497152, blob = "dc64684b52046bb40e26baca37afffb7dad3ff59", to = "sch/SCH/programming.SchDoc" },
+  { path = "SCH/signal_conditioning_circuit.SchDoc", size = 532480, blob = "fde3ddc64259272d7036fc5da05dda5c733bd62a", to = "sch/SCH/signal_conditioning_circuit.SchDoc" },
+  { path = "SCH/signal_conditioning_sims1.SchDoc", size = 941056, blob = "ef5b897a0171e32ca53bc06333bcfaf4c6a3c5a7", to = "sch/SCH/signal_conditioning_sims1.SchDoc" },
+  { path = "SCH/signal_conditioning_sims2.SchDoc", size = 643072, blob = "90f6d79a2a212e5a6c558107bae330d3830829d4", to = "sch/SCH/signal_conditioning_sims2.SchDoc" },
+  { path = "SCH/tft_lcd_display.SchDoc", size = 448000, blob = "c3aad3b51cb3272beac82847019ec4de3611a94f", to = "sch/SCH/tft_lcd_display.SchDoc" },
+  { path = "SCH/usb_port.SchDoc", size = 460288, blob = "7c248f12ce6514d75a290b2dd9120ad25063dd26", to = "sch/SCH/usb_port.SchDoc" },
+  { path = "SIMULATIONS/TIK_SIMULATIONS/SCH/conditioning_circuit.SchDoc", size = 1275392, blob = "8de7f11b230936e2d4ecca5b21f75a1606e6080b", to = "sch/SIMULATIONS/TIK_SIMULATIONS/SCH/conditioning_circuit.SchDoc" },
+  { path = "SIMULATIONS/TIK_SIMULATIONS/TIK_SIMULATIONS.PrjPcb", size = 43478, blob = "83be7d81bbbd6b9cfb875e2d0fd6a190ad9cdc96", to = "sch/SIMULATIONS/TIK_SIMULATIONS/TIK_SIMULATIONS.PrjPcb" },
+  { path = "TIK_HandheldDevice.PrjPcb", size = 53134, blob = "681223aea93086a7a7489522df74674e708ae1eb", to = "sch/TIK_HandheldDevice.PrjPcb" },
+]
+
+[[case]]
+id = "W2"
+title = "鱼缸智能排插"
+repo = "blueacro/reefvolt-essential-power-bar"
+commit = "130a1361357221105ed364796b268a4ac9c7213b"
+license = "CERN-OHL-S-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "rv_pwr_es.PcbDoc"
+files = [
+  { path = "pcb/altium/reefvolt_power_essentials_top.SchDoc", size = 329728, blob = "da60705dff1e089d9c979c9ef61afd75b0c03774", to = "sch/reefvolt_power_essentials_top.SchDoc" },
+  { path = "pcb/altium/rv_pwr_addon.SchDoc", size = 244224, blob = "339c32e5d78d356fcd889154491a7e937077fa80", to = "sch/rv_pwr_addon.SchDoc" },
+  { path = "pcb/altium/rv_pwr_es_ctrl.SchDoc", size = 307712, blob = "dfb3673017432e7d38f76bb802a27e59bb5062c0", to = "sch/rv_pwr_es_ctrl.SchDoc" },
+  { path = "pcb/altium/rv_pwr_es_relay.SchDoc", size = 286208, blob = "3d00990acae2696ea04a959bbee1e95d18c15a28", to = "sch/rv_pwr_es_relay.SchDoc" },
+  { path = "pcb/altium/rv_pwr_es_sensor.SchDoc", size = 369152, blob = "b13bb7300224e6fde5ba2a88d354de5655890318", to = "sch/rv_pwr_es_sensor.SchDoc" },
+]
+
+[[case]]
+id = "W3"
+title = "ESP8266 三路调光器"
+repo = "SasaKaranovic/ESP-IoT-Dimmer"
+commit = "685bd6c7c414763c004f74b50a951f059a14fdb1"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB.PcbDoc"
+files = [
+  { path = "Schematic/Altium Source Files/00_TOP.SchDoc", size = 18432, blob = "ed66437a849ecc6a157b56e11f07fb2f08a24eba", to = "sch/00_TOP.SchDoc" },
+  { path = "Schematic/Altium Source Files/01_Power.SchDoc", size = 99328, blob = "912d012245eec8ccf38683774d48cb6192fe57be", to = "sch/01_Power.SchDoc" },
+  { path = "Schematic/Altium Source Files/02_ESP12.SchDoc", size = 180224, blob = "435b5dbf8e5e3b47237009d874ed08d217a840d7", to = "sch/02_ESP12.SchDoc" },
+  { path = "Schematic/Altium Source Files/02_ESP12_Backup.SchDoc", size = 260608, blob = "b42ba16be9c1aa6bae7e1cda5828348d6a5fa2b5", to = "sch/02_ESP12_Backup.SchDoc" },
+  { path = "Schematic/Altium Source Files/03_Dimmer.SchDoc", size = 162304, blob = "f50c8c7e9c0a3a82a6f870fd66871fe0061b7027", to = "sch/03_Dimmer.SchDoc" },
+  { path = "Schematic/Altium Source Files/ESP_IoT_Dimmer.PrjPcb", size = 45920, blob = "a230ed255c6921c6cc465709128219e1f974b86c", to = "sch/ESP_IoT_Dimmer.PrjPcb" },
+]
+
+[[case]]
+id = "W4"
+title = "USB-C 充电模块（旧电子烟电池再利用）"
+repo = "ximtech/salt-energy"
+commit = "a171b72bbbfe96010fd352011132b1aa9ef5d787"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB.PcbDoc"
+files = [
+  { path = "salt-battery/altium/USBTypeCModule/USBTypeCModule.PrjPcb", size = 46127, blob = "f7f3653506d1823447f3a62bfc0caf397f7cb985", to = "sch/USBTypeCModule/USBTypeCModule.PrjPcb" },
+  { path = "salt-battery/altium/main-board/SaltBattery.PrjPcb", size = 48117, blob = "babf36804643fa3cab164911afc8146272cad985", to = "sch/main-board/SaltBattery.PrjPcb" },
+  { path = "salt-battery/altium/main-board/main.SchDoc", size = 2296320, blob = "2819b9dad0a7b394423a51fd0cc4803c5a5198bd", to = "sch/main-board/main.SchDoc" },
+]
+
+[[case]]
+id = "W5"
+title = "智能车的电磁传感器板"
+repo = "CSU-iMag/AltiumPCBs"
+commit = "f9814148c751c538fbffa38c110cb8bd76f11213"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "【4轮】主板/v1.0/电磁杆2/PCB_Project1.PrjPCB", size = 41615, blob = "1ccadcf8875e05b0364e750a6af2e9cf612e3fd1", to = "sch/PCB_Project1.PrjPCB" },
+  { path = "【4轮】主板/v1.0/电磁杆2/Sheet1.SchDoc", size = 88576, blob = "70f38c108cd0b863ce5de1a64a2aba1e36242468", to = "sch/Sheet1.SchDoc" },
+]
+
+[[case]]
+id = "W6"
+title = "双路 ADC 板"
+repo = "vijayalakshmi44/Altium-ADC-Board"
+commit = "5eed6a83d60e250136ba5a5e37dc255eae53869e"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "Attempt1-ADC.PcbDoc"
+files = [
+  { path = "Source Files/ADCs.SchDoc", size = 256000, blob = "dc378a4dbd110e25469e41030f715ddfa6236f21", to = "sch/ADCs.SchDoc" },
+  { path = "Source Files/Training 2 - Isolated-ADCs.PrjPcb", size = 107991, blob = "f5d2119030faaa5321012b786ccc3beff23b0642", to = "sch/Training 2 - Isolated-ADCs.PrjPcb" },
+]
+
+[[case]]
+id = "W7"
+title = "立方星 LoRaWAN 网关"
+repo = "lucasliano/lorawan_cubesat"
+commit = "bc523ae3df6dccea31229f6eb533821dc96dfdd8"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "pci_104.PcbDoc"
+files = [
+  { path = "HW/lorawan_gateway/FrontEnd.SchDoc", size = 330240, blob = "a5b1c76f3af5351aea77e8cb9bb16645c3ad9d73", to = "sch/FrontEnd.SchDoc" },
+  { path = "HW/lorawan_gateway/Gateway.SchDoc", size = 327680, blob = "01ae36eb555c84e4be2d1d2b8ab5d285e1469743", to = "sch/Gateway.SchDoc" },
+  { path = "HW/lorawan_gateway/Power.SchDoc", size = 293376, blob = "52429c0c3a0f67771effed1473bd457f93976532", to = "sch/Power.SchDoc" },
+  { path = "HW/lorawan_gateway/SX1250.SchDoc", size = 249344, blob = "2301da5cf8df2749fe64c2d6e7df2a0acca6f612", to = "sch/SX1250.SchDoc" },
+  { path = "HW/lorawan_gateway/SX126x.SchDoc", size = 252416, blob = "1605d2843c2eb7bd896f40c1966b04caeb3aaadc", to = "sch/SX126x.SchDoc" },
+  { path = "HW/lorawan_gateway/SX1302.SchDoc", size = 329216, blob = "98df6c593c938e9383b2f0dfa0c75f6ce01d5890", to = "sch/SX1302.SchDoc" },
+  { path = "HW/lorawan_gateway/System.SchDoc", size = 185856, blob = "65c206d3e500ff6ebe824782e30916cc60f52904", to = "sch/System.SchDoc" },
+  { path = "HW/lorawan_gateway/lorawan_gateway.PrjPcb", size = 53172, blob = "b47637e056ac4c28b7d610dd6a0e935e8aa5fa16", to = "sch/lorawan_gateway.PrjPcb" },
+  { path = "HW/lorawan_gateway/test_connector.SchDoc", size = 194048, blob = "d4770456db85f2a299d6dc1425c063ef5103f5e7", to = "sch/test_connector.SchDoc" },
+]
+
+[[case]]
+id = "W8"
+title = "Altium 布线挑战赛的参赛板"
+repo = "saifubhatti/altium_design_challenge_board"
+commit = "9f2256ec451a164c61fe0b26348c734ce1e5333b"
+license = "Unlicense"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "AA-Design-Challenge_Muhammad.PcbDoc"
+files = [
+  { path = "Altium_Design_Challenge/Altium_Design_Challenge/Altium_Design_Challenge.PrjPcb", size = 44432, blob = "233843087981fe6e5108243584ef65f171de15ea", to = "sch/Altium_Design_Challenge.PrjPcb" },
+  { path = "Altium_Design_Challenge/Altium_Design_Challenge/Schematic/Block Diagram.SchDoc", size = 109568, blob = "0fc97b8c0bbd5d76212079555cb969310d482ec4", to = "sch/Schematic/Block Diagram.SchDoc" },
+  { path = "Altium_Design_Challenge/Altium_Design_Challenge/Schematic/ETH-input.SchDoc", size = 655360, blob = "09f0ea68f9a37712eb3b4c7ac5d6d8c8db373a95", to = "sch/Schematic/ETH-input.SchDoc" },
+  { path = "Altium_Design_Challenge/Altium_Design_Challenge/Schematic/PIC Microcontroller.SchDoc", size = 281088, blob = "957f2c80e83f919cbf7630f463da521425e6f60c", to = "sch/Schematic/PIC Microcontroller.SchDoc" },
+  { path = "Altium_Design_Challenge/Altium_Design_Challenge/Schematic/Power,Sensors.SchDoc", size = 241152, blob = "640d423c295f39b99bee469cb753623bc2ee242f", to = "sch/Schematic/Power,Sensors.SchDoc" },
+  { path = "Altium_Design_Challenge/Altium_Design_Challenge/Schematic/Termination,connector.SchDoc", size = 240640, blob = "c66dca60d84e4030c0313346da1f15384b6e52f0", to = "sch/Schematic/Termination,connector.SchDoc" },
+]
+
+[[case]]
+id = "X1"
+title = "电触觉界面的高压切换板"
+repo = "aid-lab-org/eTactileKit"
+commit = "936c6c087520ae99111eb3a9a2ddfbaaef915f99"
+license = "CC-BY-SA-4.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "switch_board.PcbDoc"
+files = [
+  { path = "1_Hardware/02_PCB_Designs/02_Switching_PCB_HV513/Switching_Circuit.PrjPcb", size = 52124, blob = "b8cab91679a4fa8481bf5fc1e801551f59edd5fa", to = "sch/Switching_Circuit.PrjPcb" },
+  { path = "1_Hardware/02_PCB_Designs/02_Switching_PCB_HV513/Switching_circuit.SchDoc", size = 165376, blob = "0dd1c3f54a75804caffc561a79cf4d3c82660566", to = "sch/Switching_circuit.SchDoc" },
+  { path = "1_Hardware/02_PCB_Designs/02_Switching_PCB_HV513/connectors.SchDoc", size = 81920, blob = "1018f6c17d9124cf0f78f9f3e8ad78f37c050984", to = "sch/connectors.SchDoc" },
+]
+
+[[case]]
+id = "X3"
+title = "STM32 外扩 SRAM 开发板"
+repo = "Hitajadhav1234/STM32_External_SRAM_Board"
+commit = "a79fe0f1dcd9d066680721444dd8fbdb3ebe5158"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "RAM_BOARD.PcbDoc"
+files = [
+  { path = "RAM_BOARD.PrjPcb", size = 33075, blob = "567d061700881fa247ca51e5712302740c3104a9", to = "sch/RAM_BOARD.PrjPcb" },
+  { path = "Sheet1.SchDoc", size = 193024, blob = "c7550121db74c3c45d31db049b0174918d999a50", to = "sch/Sheet1.SchDoc" },
+  { path = "Sheet2.SchDoc", size = 87552, blob = "4d57d364814c71cb724df31c2595c420c190ce26", to = "sch/Sheet2.SchDoc" },
+]
+
+[[case]]
+id = "X4"
+title = "KNoT 物联网入门板"
+repo = "CESARBR/knot-hardware-pcbs"
+commit = "ed73f28dcb57e06e5da1f1a7cb53ad61ee7906cc"
+license = "BSD-2-Clause"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "KNoT_Thing_Starter_Board.PcbDoc"
+files = [
+  { path = "KNoT_Thing/KNoT_Thing_Starter_Board/cads/KNoT_Thing_Starter_Board.SchDoc", size = 213504, blob = "b19fba27e4075eca08401a6f4f49a39d1f2f3423", to = "sch/KNoT_Thing_Starter_Board.SchDoc" },
+]
+
+[[case]]
+id = "X5"
+title = "uARM 机械臂控制板"
+repo = "abstractguy/TSO_project"
+commit = "a0db3a619e3d118faffdf4d5658a2c87cbec7a79"
+license = "BSD-2-Clause"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "uARM.PcbDoc"
+files = [
+  { path = "electronics/uARM.PrjPcb", size = 90415, blob = "4d384f14d986e70b2158db14fd20c39908d90231", to = "sch/uARM.PrjPcb" },
+  { path = "electronics/uARM.SchDoc", size = 337920, blob = "a3b5ca47636d545b35e03b47259ba0bced440e46", to = "sch/uARM.SchDoc" },
+]
+
+[[case]]
+id = "X6"
+title = "用电监测仪的采集板"
+repo = "coderbunker/energy-monitor"
+commit = "690a5f634b03f4ff837c43afae99c739b15d012d"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "AT long bus (13.3 x 4.2 inches).PCBDOC"
+files = [
+  { path = "Altium PCB/MonitoringIOT/AT long bus (13.3 x 4.2 inches).schdoc", size = 39424, blob = "dcd16fb6eb07de2322c354722250195a307d205f", to = "sch/AT long bus (13.3 x 4.2 inches).schdoc" },
+  { path = "Altium PCB/MonitoringIOT/MonitoringIOT.PrjPcb", size = 40121, blob = "95f124c919c99852e632b20e4a1574477307d778", to = "sch/MonitoringIOT.PrjPcb" },
+  { path = "Altium PCB/MonitoringIOT/Project Outputs for MonitoringIOT/Sources/AT long bus (13.3 x 4.2 inches).schdoc", size = 39424, blob = "dcd16fb6eb07de2322c354722250195a307d205f", to = "sch/Project Outputs for MonitoringIOT/Sources/AT long bus (13.3 x 4.2 inches).schdoc" },
+  { path = "Altium PCB/MonitoringIOT/Project Outputs for MonitoringIOT/Sources/MonitoringIOT.PrjPcb", size = 40108, blob = "3cca834e41eaa996ebcc053cfb96a58f9fb0cccb", to = "sch/Project Outputs for MonitoringIOT/Sources/MonitoringIOT.PrjPcb" },
+]
+
+[[case]]
+id = "X7"
+title = "逆变器的栅极驱动板"
+repo = "hildogjr/easyinverter"
+commit = "ebaa60dc22313634c4b9b348f093298e8b6c6b90"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "GateDriver_board_pcb.PcbDoc"
+files = [
+  { path = "prj v2 [Luis]/GateDriver board/Analog_protections.SchDoc", size = 204288, blob = "78b66ed20084b0e5385daef8ab15980e5e2d9423", to = "sch/Analog_protections.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/Analog_voltage_reference.SchDoc", size = 34304, blob = "fed3358799b68d0b113669143d41544421f20f9c", to = "sch/Analog_voltage_reference.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/Deadtime_logic.SchDoc", size = 233984, blob = "3afdb52813269db7369c85a2464adee06abb94cd", to = "sch/Deadtime_logic.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/GateDriver_board.PrjPCB", size = 60002, blob = "357d13933f3081eca4184a340de5e24929b66209", to = "sch/GateDriver_board.PrjPCB" },
+  { path = "prj v2 [Luis]/GateDriver board/Gate_driver_circuit.SchDoc", size = 157696, blob = "94ab7897807f78e3036052349c1e276e4367c755", to = "sch/Gate_driver_circuit.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/HighSide_Analog_protections.SchDoc", size = 285696, blob = "ebc36aa51022e67ed342ee4226de5b14817022b8", to = "sch/HighSide_Analog_protections.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/Isolated_power_supply.SchDoc", size = 101888, blob = "929b32ac57cad141a9748a753825947b4226134e", to = "sch/Isolated_power_supply.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/LowSide_Analog_protections.SchDoc", size = 274944, blob = "66560a390cb4adea0e5173616eb5817615d3ef5f", to = "sch/LowSide_Analog_protections.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/MainBoard_interface.SchDoc", size = 127006, blob = "f5a5c7c816a0f9b12de88542a443af7610f9ccdb", to = "sch/MainBoard_interface.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/Overvoltage_protection_sheet.SchDoc", size = 40960, blob = "91916ccd822e33c34d8794983f7dfb5201c0d8ff", to = "sch/Overvoltage_protection_sheet.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/Signal_isolator.SchDoc", size = 137216, blob = "b2dca1b4cf508f391509b3590222a7a758968340", to = "sch/Signal_isolator.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/base_files/DeadTimeDriver_Leg.SchDoc", size = 244736, blob = "2206f242a1d576af910f508eff0cc9926752cd86", to = "sch/base_files/DeadTimeDriver_Leg.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/base_files/template.SchDoc", size = 11264, blob = "e0996d320b5d4cb5cd52f5460be972b094a9d87f", to = "sch/base_files/template.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/gatedriver_interface.SchDoc", size = 89088, blob = "ec5959a0ca45be979ea86be7b49689fd25962663", to = "sch/gatedriver_interface.SchDoc" },
+  { path = "prj v2 [Luis]/GateDriver board/top_level_sheet.SchDoc", size = 35840, blob = "cc6707b58486696735237eca7a3b97d10e0a755e", to = "sch/top_level_sheet.SchDoc" },
+]
+
+[[case]]
+id = "X8"
+title = "河流泥沙传感器的红外发射板"
+repo = "rivertechlabs/suspendedsedimentsensor"
+commit = "ffd89ee47c0a6e2cbd5ed88443d09b68fa0a9a1f"
+license = "AGPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "IRDiode.PcbDoc"
+files = [
+  { path = "PCB/IRDiode/IRDiode_SWS.PrjPcb", size = 34083, blob = "82bc6e0c7550634431f7cede431cde8bd877fb12", to = "sch/IRDiode_SWS.PrjPcb" },
+  { path = "PCB/IRDiode/IR_Diode_PCB.SchDoc", size = 27648, blob = "fbedc74d7c1708430bd20dcacda4f4175696e859", to = "sch/IR_Diode_PCB.SchDoc" },
+]
+
+[[case]]
+id = "X9"
+title = "穿越机的 LED 灯板"
+repo = "Kian-Wee/75x_LED"
+commit = "9c5ebd5978435b107dc127ff88721046eb8234f8"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB.PcbDoc"
+files = [
+  { path = "75x_LED.PrjPcb", size = 43579, blob = "0d4a868bfa5bec82c8a0c4054be0a0215f4ae73c", to = "sch/75x_LED.PrjPcb" },
+  { path = "Main.SchDoc", size = 76800, blob = "4d06e0073c89c56bb8ee9e8fafecd505cc5b774a", to = "sch/Main.SchDoc" },
+]
+
+[[case]]
+id = "X10"
+title = "微型无人机的 ToF 测距板"
+repo = "ETH-PBL/Matrix_ToF_Drones"
+commit = "f325756d447557add763e75db955d5f78b9d1381"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Deck.PcbDoc"
+files = [
+  { path = "Hardware/TofDeck/Deck.SchDoc", size = 322048, blob = "74974fedc4857dba79ab75ae6066d2028fda2ec5", to = "sch/Deck.SchDoc" },
+  { path = "Hardware/TofDeck/TOFDeck.SchDoc", size = 238080, blob = "de1093131591abf788c29ae83a87eba9cf4fe212", to = "sch/TOFDeck.SchDoc" },
+  { path = "Hardware/TofDeck/TofDeck.PrjPcb", size = 54138, blob = "7999d195c3a810305bd80ac44c7382819cb9940c", to = "sch/TofDeck.PrjPcb" },
+]
+
+[[case]]
+id = "X11"
+title = "水质 pH 测量板"
+repo = "obitvn/8ms-esp32-pH-water"
+commit = "66c270d2410ab7567dc4c12185a037f0a479ed4a"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Only_pH.PcbDoc"
+files = [
+  { path = "hardware/Only_pH.SchDoc", size = 723968, blob = "5e8c7c528dd0e7dabe4d6ab6de74c6378a09fee2", to = "sch/Only_pH.SchDoc" },
+  { path = "hardware/PCB_Only_pH.PrjPcb", size = 37605, blob = "435f72da24f98fb6e5e7846eee5df823515cf043", to = "sch/PCB_Only_pH.PrjPcb" },
+]
+
+[[case]]
+id = "X12"
+title = "蓝牙音箱主板（BM83 加 TPA3116）"
+repo = "connor-carlisle/bm83-tpa3116-bluetooth-speaker"
+commit = "111ee02dddefabcdc415838cd7309e3e8e48b2ee"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "altium/Amp2.SchDoc", size = 401408, blob = "e494ee98bf942a8b31a91af566688bb95ea847bd", to = "sch/Amp2.SchDoc" },
+  { path = "altium/Bluetooth.SchDoc", size = 154624, blob = "524623470cad74a49ad607e8d93e3626d9ba2068", to = "sch/Bluetooth.SchDoc" },
+  { path = "altium/ClassD_Amp.PrjPcb", size = 61852, blob = "5b68257cefdb9dd9824bbb345ac0f030a78f0099", to = "sch/ClassD_Amp.PrjPcb" },
+  { path = "altium/Top_Sheet.SchDoc", size = 10240, blob = "e18014df66f17ff2bfed76271e4b335eee1a61e2", to = "sch/Top_Sheet.SchDoc" },
+]
+
+[[case]]
+id = "X13"
+title = "智能照明的通用控制板"
+repo = "casa-inteligente/bolsaDePesquisa"
+commit = "e70049df21f8eae868e6a70d4ebb9f67340e6e99"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "pcb.PcbDoc"
+files = [
+  { path = "Hardware/pcb_universal/main.PrjPcb", size = 48960, blob = "109e56c521a73453d4036b9f3d67d4ae951c930a", to = "sch/main.PrjPcb" },
+  { path = "Hardware/pcb_universal/schematic.SchDoc", size = 382464, blob = "c7684b1ed0aa2e2a9dc10d885671f05d1fc265cb", to = "sch/schematic.SchDoc" },
+]
+
+[[case]]
+id = "X14"
+title = "微型移动机器人"
+repo = "paulomarconi/IEA_Robotics"
+commit = "2ada01db74990e669395a841914b54366d1ad8fd"
+license = "CERN-OHL-W-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "IEA_uRobots_v2.PcbDoc"
+files = [
+  { path = "IEA_uRobots_v2/hardware/IEA_uRobots_v2.PrjPcb", size = 48924, blob = "025a26b8837294f49d4517e9ee6eeb028bc5a43a", to = "sch/IEA_uRobots_v2.PrjPcb" },
+  { path = "IEA_uRobots_v2/hardware/IEA_uRobots_v2.SchDoc", size = 1563648, blob = "4e7f42e971ed84532dbf6c61ee7fb1713cb59ed0", to = "sch/IEA_uRobots_v2.SchDoc" },
+]
+
+[[case]]
+id = "X15"
+title = "遥控车的手柄板"
+repo = "shubhmp1/rc-car-project"
+commit = "fd705fe462e13008151ca53ecbf0d24d2bf69228"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "RC_Remote.PcbDoc"
+files = [
+  { path = "hardware/pcb/RC_Remote/RC_Remote.PrjPcb", size = 38363, blob = "4e90be3cb50e9e4f50b5e4158aaffc8d73780e30", to = "sch/RC_Remote.PrjPcb" },
+  { path = "hardware/pcb/RC_Remote/RC_Remote_SCH.SchDoc", size = 215040, blob = "d5ee8a5e0272879fc2c07355912b09655ce3cbcd", to = "sch/RC_Remote_SCH.SchDoc" },
+]
+
+[[case]]
+id = "X16"
+title = "MB102 面包板电源升级版"
+repo = "MarcosCarballoV/MB102_Upgrade"
+commit = "416e6a6a765aeb8e5507085e9011e2e2df1d154a"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "MB102_Upgrade.PcbDoc"
+files = [
+  { path = "MB102_Upgrade.PrjPcb", size = 38269, blob = "6849d1d2ce1f473b94e9c1fc5df26b85f1d89291", to = "sch/MB102_Upgrade.PrjPcb" },
+  { path = "Peripherals.SchDoc", size = 51200, blob = "0cd70a696d1eece80445a056e72dceb5326e6718", to = "sch/Peripherals.SchDoc" },
+  { path = "PowerSchematic.SchDoc", size = 395776, blob = "b8ff39a05676bbf16e778081da876d4b9c64eb5d", to = "sch/PowerSchematic.SchDoc" },
+  { path = "SwitchingRegulators.SchDoc", size = 230400, blob = "d25b091828d18437d127b5bd3758c9cc30f7b5d8", to = "sch/SwitchingRegulators.SchDoc" },
+]
+
+[[case]]
+id = "X17"
+title = "AS5600 磁编码器模块"
+repo = "S-LABc/AMS-AS5600-AS5601-Sensors-Board"
+commit = "3ec4d504d92eeb0f5a8a1ebe03cfb73d125a1454"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "AS5600_AS5601.PcbDoc"
+files = [
+  { path = "AS5600_AS5601/AS5600_AS5601.PrjPcb", size = 50508, blob = "b9413a5d37d10abd52c4355989ed66b7d5db5159", to = "sch/AS5600_AS5601.PrjPcb" },
+  { path = "AS5600_AS5601/AS5600_AS5601.SchDoc", size = 149504, blob = "0761db28987b576958764174e04207a64571450a", to = "sch/AS5600_AS5601.SchDoc" },
+]
+
+[[case]]
+id = "X18"
+title = "太阳能板自动清洁机的主板"
+repo = "stevenperez2057/Smart-solar-cleaner-altium_firmware"
+commit = "deefb77aa3ca08588744d47be4ea44027b8aaafc"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "SOLAR_CLEANER_PCB.PcbDoc"
+files = [
+  { path = "hardware/Auto-Solar-Cleaner/ATMEGA2560-Schematic.SchDoc", size = 261120, blob = "2bcb9a22adbe12cdf508e8356c2ac548d2372244", to = "sch/ATMEGA2560-Schematic.SchDoc" },
+  { path = "hardware/Auto-Solar-Cleaner/Auto-Solar-Cleaner.PrjPcb", size = 52821, blob = "44dae10f61a2b9bbfc85384946751ff97190065c", to = "sch/Auto-Solar-Cleaner.PrjPcb" },
+  { path = "hardware/Auto-Solar-Cleaner/CH340-Sch.SchDoc", size = 263680, blob = "a33b994030b2644516113c4b91febd6c4a9ed976", to = "sch/CH340-Sch.SchDoc" },
+  { path = "hardware/Auto-Solar-Cleaner/ESP01-Schematic.SchDoc", size = 87040, blob = "c6ed0babd21e4be83c069326e2d6d8a940c5144e", to = "sch/ESP01-Schematic.SchDoc" },
+  { path = "hardware/Auto-Solar-Cleaner/Sensors.SchDoc", size = 251392, blob = "44c8587ce6fa9e6f428a8be22cda0fe9c6915e5e", to = "sch/Sensors.SchDoc" },
+]
+
+[[case]]
+id = "X19"
+title = "桌面微型反应器的控制板"
+repo = "mmattice/microlab-pcb"
+commit = "ed28284036bf5fc16af63291caec07cc1aba2e82"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "microlab.PcbDoc"
+files = [
+  { path = "src/microlab.PrjPcb", size = 49436, blob = "494c4444f2d3ae895c469406166cd4bc4989623a", to = "sch/microlab.PrjPcb" },
+  { path = "src/microlab.SchDoc", size = 734720, blob = "22e429887dc64adf76ec8d9eea5f6b2250bbcfaf", to = "sch/microlab.SchDoc" },
+]
+
+[[case]]
+id = "X20"
+title = "ESP32-C2 节点板"
+repo = "UsefulElectronics/esp32c2-node-board"
+commit = "0a2351583e64ec3268476c6d0b7e7521bd8212db"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "esp-node.PcbDoc"
+files = [
+  { path = "esp-node/esp-node.PrjPcb", size = 32209, blob = "fae78d1592ae4729c80dee69e2e3526da795b5b9", to = "sch/esp-node.PrjPcb" },
+  { path = "esp-node/esp-node.SchDoc", size = 92160, blob = "0153a42977dcedaff853e4604ce357a9fcccf8d2", to = "sch/esp-node.SchDoc" },
+]
+
+[[case]]
+id = "X21"
+title = "实验室电源的测量板"
+repo = "RodrigoChe/fonte_de_bancada"
+commit = "01c7c07635e8266002918023ba7fbf5d60888cc4"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB_INST_FONTE.PcbDoc"
+files = [
+  { path = "monitor_fonte/PCB_Altium/PCB_INSTRUMENTATION_VSOURCE/PCB_INSTRUMENTATION_VSOURCE.PrjPcb", size = 81456, blob = "569574b93d65769a571dac28f4c79bc1f9f126dc", to = "sch/PCB_INSTRUMENTATION_VSOURCE.PrjPcb" },
+  { path = "monitor_fonte/PCB_Altium/PCB_INSTRUMENTATION_VSOURCE/Sheet1.SchDoc", size = 240640, blob = "9edea7a9cd81e6531f1bace0d80dc9be113e4608", to = "sch/Sheet1.SchDoc" },
+  { path = "monitor_fonte/PCB_Altium/PCB_INSTRUMENTATION_VSOURCE/Sheet2.SchDoc", size = 193024, blob = "a42b1092c5a6b97cd4f1757c821d7a238d74ac12", to = "sch/Sheet2.SchDoc" },
+  { path = "monitor_fonte/PCB_Altium/PCB_INSTRUMENTATION_VSOURCE/main.SchDoc", size = 10240, blob = "46b570a75740f04a6256553f6cd0d8052ae75fcd", to = "sch/main.SchDoc" },
+]
+
+[[case]]
+id = "X24"
+title = "多协议智能家居网关"
+repo = "acvigue/ESPHomeHub"
+commit = "7e0057b678d58a0bd49de96d30a5204f73598194"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "homehub_pcb/SRC-ESP32-HomeHub-A.10/Connectors.SchDoc", size = 203264, blob = "fe05b673bf1723cdbb9ea961beb0936713eacdc2", to = "sch/Connectors.SchDoc" },
+  { path = "homehub_pcb/SRC-ESP32-HomeHub-A.10/ESP32-HomeHub.PrjPcb", size = 51413, blob = "7f640093c08f03233c34918df46fe1d166d2cb7b", to = "sch/ESP32-HomeHub.PrjPcb" },
+  { path = "homehub_pcb/SRC-ESP32-HomeHub-A.10/ESP32.SchDoc", size = 167936, blob = "01460aaf08366b6b19069baffcb15602669be979", to = "sch/ESP32.SchDoc" },
+  { path = "homehub_pcb/SRC-ESP32-HomeHub-A.10/PHY.SchDoc", size = 102912, blob = "a687ec9caba15b75e678bcbc6425486e59ccd5aa", to = "sch/PHY.SchDoc" },
+  { path = "homehub_pcb/SRC-ESP32-HomeHub-A.10/SerialConverter.SchDoc", size = 82944, blob = "5017f5cd9a4d50762f35dfd086daa37f3aa4a288", to = "sch/SerialConverter.SchDoc" },
+  { path = "homehub_pcb/SRC-ESP32-HomeHub-A.10/ZBT Radio.SchDoc", size = 73728, blob = "f679312011bb3eeba59bf0811964ff865ec05c77", to = "sch/ZBT Radio.SchDoc" },
+  { path = "homehub_pcb/SRC-ESP32-HomeHub-A.10/ZW Radio.SchDoc", size = 106496, blob = "97a8e3cd15334f1db1b5191cf87d17013d18f1ad", to = "sch/ZW Radio.SchDoc" },
+]
+
+[[case]]
+id = "X25"
+title = "学生火箭的航电供电板"
+repo = "cheehieu/usc-rpl-avionics-power"
+commit = "b3e8cd04e7fe1ff36c59e6c5e662ead32733117a"
+license = "GPL-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "lipo_board.PcbDoc"
+files = [
+  { path = "hw/power/lipo_board.PrjPCB", size = 35048, blob = "869a6197f3469160f1fb52c2e91d1aacd0158048", to = "sch/lipo_board.PrjPCB" },
+  { path = "hw/power/lipo_board.SchDoc", size = 32768, blob = "2db2a37c3dec24d602f2ed83f0c1664b85d284e8", to = "sch/lipo_board.SchDoc" },
+]
+
+[[case]]
+id = "X26"
+title = "荧光照明驱动板"
+repo = "iowlabs/FluOpti"
+commit = "97847851c2a9ce9c1f947a45c7319152e054867e"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "hardware/miniFOdriver_V1.0/ADC.SchDoc", size = 74240, blob = "61cde7fdb7c5b90aa8950ee43670095ac58aa3ff", to = "sch/ADC.SchDoc" },
+  { path = "hardware/miniFOdriver_V1.0/ConectoresEntrada.SchDoc", size = 20992, blob = "2b2737bb1779ada7d72286a24fe0062e3565cf44", to = "sch/ConectoresEntrada.SchDoc" },
+  { path = "hardware/miniFOdriver_V1.0/ConectoresSalida.SchDoc", size = 38400, blob = "4de15a4fd1ff9234c871dd9bc9c6abf31d981bfd", to = "sch/ConectoresSalida.SchDoc" },
+  { path = "hardware/miniFOdriver_V1.0/DCDC_stepdown.SchDoc", size = 97792, blob = "8f610671bed8e3fcea164b9d119d05df4f02dd04", to = "sch/DCDC_stepdown.SchDoc" },
+  { path = "hardware/miniFOdriver_V1.0/Drivers.SchDoc", size = 106496, blob = "2a98da030d1ae9827174cb58ee957630902357a4", to = "sch/Drivers.SchDoc" },
+  { path = "hardware/miniFOdriver_V1.0/HighCurrentDriver.SchDoc", size = 8704, blob = "e98436f785ce60d248e8d47509a5ebd710d7f060", to = "sch/HighCurrentDriver.SchDoc" },
+  { path = "hardware/miniFOdriver_V1.0/Rasp.SchDoc", size = 45568, blob = "d5f8cef8e20e6bb142f8c64b3d4dde95a7b7cf6c", to = "sch/Rasp.SchDoc" },
+  { path = "hardware/miniFOdriver_V1.0/TopLevel.SchDoc", size = 44544, blob = "5889e611c97b6e6414cb403897f24f6c386c94bb", to = "sch/TopLevel.SchDoc" },
+  { path = "hardware/miniFOdriver_V1.0/genPWM.SchDoc", size = 148480, blob = "63d86282eb5e032484a65a5646bab0318131dbab", to = "sch/genPWM.SchDoc" },
+  { path = "hardware/miniFOdriver_V1.0/miniFOdriver_V1.0.PrjPcb", size = 59759, blob = "f3b29871c9d5b8ab49e1d488b5492454ae5da499", to = "sch/miniFOdriver_V1.0.PrjPcb" },
+]
+
+[[case]]
+id = "X27"
+title = "重画的 Arduino Uno R3"
+repo = "kaustubhshan27/arduino-uno-rev-3-clone"
+commit = "3e47f5128bf80d97bab0afd3ecb94e52639d8a86"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "28pins_Project_V1I1_PCB.PcbDoc"
+files = [
+  { path = "28pins_Project_V1I1/28pins_Project_V1I1.PrjPcb", size = 51109, blob = "d11cf2f383d710f5228d64f2dd0e645aaf993364", to = "sch/28pins_Project_V1I1.PrjPcb" },
+  { path = "28pins_Project_V1I1/28pins_Schematic.SchDoc", size = 1272320, blob = "346b7860bda6409104ef6bc341691336808ffa11", to = "sch/28pins_Schematic.SchDoc" },
+]
+
+[[case]]
+id = "X28"
+title = "睡眠环境监测仪"
+repo = "OxMarco/Quiesco"
+commit = "5e8502431182724ae485ed6d9f925529acc041f1"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "L-1K1W1007851A.PcbDoc"
+files = [
+  { path = "hardware/pcb-jst-sh/source/L-1K1W1007851A.PrjPcb", size = 39416, blob = "9134758ff3b886d08bb79b9be3571d09f31d5b75", to = "sch/L-1K1W1007851A.PrjPcb" },
+  { path = "hardware/pcb-jst-sh/source/L-1K1W1007851A.SchDoc", size = 2737152, blob = "cf44c65f7089048f85f8d9b4b0e6748be58c5ba7", to = "sch/L-1K1W1007851A.SchDoc" },
+]
+
+[[case]]
+id = "X29"
+title = "20 W 功放板"
+repo = "nucleoduro/20W_DEATHSOUND"
+commit = "6125a4fb2772f29074386746a568198aa66e2e8f"
+license = "GPL-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Power Amp.PcbDoc"
+files = [
+  { path = "20W Deathsound.PrjPcb", size = 45492, blob = "46c84c85579b61bbc572890e69fe105d1150c5a6", to = "sch/20W Deathsound.PrjPcb" },
+  { path = "Power Amp.SchDoc", size = 162304, blob = "b73ee73cba224072920eb1a476c874fa31175ecf", to = "sch/Power Amp.SchDoc" },
+  { path = "preamp.SchDoc", size = 137216, blob = "dc86b8daac39cee527533676f6250326cc769ed3", to = "sch/preamp.SchDoc" },
+]
+
+[[case]]
+id = "X30"
+title = "STM32F103 的 RFID 扩展板"
+repo = "wazzapsenk/RFID-Shield-for-STM32F103-Uno"
+commit = "74ed961c4ce49fd6ba357d99c75ff70f09ce7447"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Shield_PCB.PcbDoc"
+files = [
+  { path = "STM32Shield.PrjPcb", size = 54813, blob = "59e38917f8e81bbb725ca99ec056d20aa9e86fbb", to = "sch/STM32Shield.PrjPcb" },
+  { path = "Shield_PCB.SchDoc", size = 246784, blob = "3dd3b02de990f7ee69fbe268bf91773f2dc52e30", to = "sch/Shield_PCB.SchDoc" },
+]
+
+[[case]]
+id = "X31"
+title = "车载 CAN 网络的 ECU 载板"
+repo = "dobuuphuoc/automotive-multi-ecu-can-network"
+commit = "e2af1a50121013c2696bdd117ce70ab7ee923deb"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "ECU_Carrier_PCB.PcbDoc"
+files = [
+  { path = "Thesis/ECU_Carrier_Board/ECU_Carrier_Board.PrjPcb", size = 64539, blob = "faaa5cb1dc32e6faaf265f878d5507b63ce16515", to = "sch/ECU_Carrier_Board.PrjPcb" },
+  { path = "Thesis/ECU_Carrier_Board/ECU_Carrier_Sch.SchDoc", size = 401408, blob = "9f533b9c9e5460da563ff0470633d92bdfacfafa", to = "sch/ECU_Carrier_Sch.SchDoc" },
+]
+
+[[case]]
+id = "X33"
+title = "红外转 TTL 串口板"
+repo = "a1aw/IrDA2TTLBoard"
+commit = "f0f1382a33ff23bb82594a075fcc5b4f5074a39f"
+license = "CC-BY-SA-4.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "IrDA2TTLBoard.PcbDoc"
+files = [
+  { path = "IrDA2TTLBoard.PrjPcb", size = 37566, blob = "2ec942ed6979811d5dfad1fa24fdb84fbdb13869", to = "sch/IrDA2TTLBoard.PrjPcb" },
+  { path = "IrDA2TTLBoard.SchDoc", size = 169472, blob = "b60ace5994b89190158968c43dd344e54cde884b", to = "sch/IrDA2TTLBoard.SchDoc" },
+]
+
+[[case]]
+id = "X34"
+title = "电动赛车的绝缘监测子板"
+repo = "QUT-Motorsport/QUTMS_IMD"
+commit = "1e9b6c36c18b63065b8453737551db884d12f5b3"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "SHDN-IMD-S00-V00-IMDDaughter.PcbDoc"
+files = [
+  { path = "Hardware/QUTMS-SHDN-IMD-V00/QUTMS-SHDN-IMD-V00.PrjPcb", size = 59795, blob = "4bed431c7fce9e698ceb32dea5eb131841a724fc", to = "sch/QUTMS-SHDN-IMD-V00.PrjPcb" },
+  { path = "Hardware/QUTMS-SHDN-IMD-V00/SHDN-IMD-S00-V00-IMDDaughter.SchDoc", size = 17920, blob = "c6b6462bdcbf455a28183d1c52772a60101d028f", to = "sch/SHDN-IMD-S00-V00-IMDDaughter.SchDoc" },
+  { path = "Hardware/QUTMS-SHDN-IMD-V00/SHDN-IMD-S01-V00-IMDDaughter.SchDoc", size = 99840, blob = "ef7121ba27839d0770be69bc0a3c6c8e5a20ef18", to = "sch/SHDN-IMD-S01-V00-IMDDaughter.SchDoc" },
+  { path = "Hardware/QUTMS-SHDN-IMD-V00/SHDN-IMD-S02-V00-IMDConnection.SchDoc", size = 77312, blob = "d587e39256dc1edc81d53fb59f75ae1d00aadbec", to = "sch/SHDN-IMD-S02-V00-IMDConnection.SchDoc" },
+  { path = "Hardware/QUTMS-SHDN-IMD-V00/SHDN-IMD-S03-V00-Shutdown.SchDoc", size = 72192, blob = "c12796d7e185f1888ba12c15746d21dab9899228", to = "sch/SHDN-IMD-S03-V00-Shutdown.SchDoc" },
+  { path = "Hardware/QUTMS-SHDN-IMD-V00/SHDN-IMD-S04-V00-Microcontroller.SchDoc", size = 131584, blob = "17ff6275ea64cc5f1df6dae2ee5a512a7bd1d2b5", to = "sch/SHDN-IMD-S04-V00-Microcontroller.SchDoc" },
+  { path = "Hardware/QUTMS-SHDN-IMD-V00/SHDN-IMD-S05-V00-IsolatedCAN.SchDoc", size = 91648, blob = "bb3830f4af13248eb4852e2af75a457c773481af", to = "sch/SHDN-IMD-S05-V00-IsolatedCAN.SchDoc" },
+  { path = "Hardware/QUTMS-SHDN-IMD-V00/SHDN-IMD-S06-V00-PSU.SchDoc", size = 86016, blob = "03794081d9ec15e8bbf5daf949cf91be6c70d563", to = "sch/SHDN-IMD-S06-V00-PSU.SchDoc" },
+]
+
+[[case]]
+id = "X35"
+title = "altium_monkey 自带的示例板 SB0041B"
+repo = "wavenumber-eng/altium_monkey"
+commit = "755ff60b58d7603562271f64b2745ebee89fd173"
+license = "AGPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "SB0041B.PCBDOC"
+files = [
+  { path = "examples/assets/projects/goomba/input/SB0040B.PrjPCB", size = 56840, blob = "5e1984fc8a06b51347f360d98895d1925251a49f", to = "sch/SB0040B.PrjPCB" },
+  { path = "examples/assets/projects/goomba/input/TOP_LEVEL.SCHDOC", size = 734720, blob = "73c29adbfb1dbe869ea7b45e02df2af056b3a41b", to = "sch/TOP_LEVEL.SCHDOC" },
+]
+
+[[case]]
+id = "X36"
+title = "I2C 扩展板"
+repo = "omerclkc/i2c-shield-pcb-design"
+commit = "23bf7d783127ca29da57795100b1ddd31a570a97"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "I2C_Shield.PcbDoc"
+files = [
+  { path = "I2C_Shield.PrjPcb", size = 45797, blob = "3337e363117c475101740a8daeb650c22a605c02", to = "sch/I2C_Shield.PrjPcb" },
+  { path = "I2C_Shiled.SchDoc", size = 200704, blob = "9961f9ec289a2c3f06c2ae36292b77f798f81f38", to = "sch/I2C_Shiled.SchDoc" },
+]
+
+[[case]]
+id = "X37"
+title = "模块合成器 MIDICTRL 的接口板"
+repo = "noelvissers/nusynths-midictrl-hardware"
+commit = "06ea51ed9057d23946fc540b11e9c2f619e93616"
+license = "CERN-OHL-S-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "NU-SYNTHS_MIDICV_CONN_8HP.PcbDoc"
+files = [
+  { path = "midictrl-connector-board/NU-SYNTHS_MIDICV_CONN.PrjPcb", size = 41333, blob = "90fba6f7328c4eb1cc1a2dd9ef3c518e61ee1910", to = "sch/NU-SYNTHS_MIDICV_CONN.PrjPcb" },
+  { path = "midictrl-connector-board/NU-SYNTHS_MIDICV_CONN.SchDoc", size = 350720, blob = "d8f67f1cbdb90ac3f0a73ce85df51eecb49c520d", to = "sch/NU-SYNTHS_MIDICV_CONN.SchDoc" },
+]
+
+[[case]]
+id = "X38"
+title = "nRF54L15 蓝牙温湿度气压节点"
+repo = "phucphamdo/BLE_Env_Node_nRF54L15"
+commit = "f117dfa6e4dd559394b46dbf457a79e7f89eb93d"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Main_PCB.PcbDoc"
+files = [
+  { path = "03_PCB_Design/BLE_Env_Node.PrjPCB", size = 64602, blob = "3d3cc895872341e29b9b0990881459045c2f89bd", to = "sch/BLE_Env_Node.PrjPCB" },
+  { path = "03_PCB_Design/Main_Schematic.SchDoc", size = 391680, blob = "1d6a30d72c8aeeed466b86e19e59b58662b43df6", to = "sch/Main_Schematic.SchDoc" },
+]
+
+[[case]]
+id = "X39"
+title = "弹珠轨道站的主控屏幕板"
+repo = "JovankaBry/Marble-Station-ESP32"
+commit = "95f57ed85f1b9e1c4aef1edfc03ddcd0d6cc016b"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB_Master_Screen.PcbDoc"
+files = [
+  { path = "pcb/Altium Designer/Master_Screen/V1.00/Prj_Master_Screen.PrjPcb", size = 33834, blob = "50dfc2bb73b1f56fa64233b7b5f70cd66a1161df", to = "sch/Prj_Master_Screen.PrjPcb" },
+  { path = "pcb/Altium Designer/Master_Screen/V1.00/Sch_Master_Screen.SchDoc", size = 463360, blob = "7bde2f592a0ffcce43a991669b36625783d5f510", to = "sch/Sch_Master_Screen.SchDoc" },
+]
+
+[[case]]
+id = "X40"
+title = "自制电子宠物"
+repo = "p4nic4ttack/diy-tamagotchi"
+commit = "647575f63e14998242b02b7ab42ba78521d938bb"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "pcb-design-Altium/Sources/Battery-management.SchDoc", size = 203776, blob = "d663f239039e4861632ae886baf9ad4d5ffd4fdc", to = "sch/Battery-management.SchDoc" },
+  { path = "pcb-design-Altium/Sources/Button-connections.SchDoc", size = 155648, blob = "66ee57595867a5cdd3dbe24dbd106f2b4607c3c5", to = "sch/Button-connections.SchDoc" },
+  { path = "pcb-design-Altium/Sources/Clock-management.SchDoc", size = 69632, blob = "e036a5f9b938cd076f481e3a2d85f5ae3c2599a6", to = "sch/Clock-management.SchDoc" },
+  { path = "pcb-design-Altium/Sources/FTDI-support.SchDoc", size = 88576, blob = "b309d5d819172d1ac2eae663255718c6d6536167", to = "sch/FTDI-support.SchDoc" },
+  { path = "pcb-design-Altium/Sources/Interfaces.SchDoc", size = 74240, blob = "ca8f408bec19993c40d4a9f7e5bad02c94628f02", to = "sch/Interfaces.SchDoc" },
+  { path = "pcb-design-Altium/Sources/PCB_Project.PrjPcb", size = 48401, blob = "2eeb9dfb8ca6d12309472b287c73a635def7e096", to = "sch/PCB_Project.PrjPcb" },
+  { path = "pcb-design-Altium/Sources/XC888.SchDoc", size = 60928, blob = "56d62fda29168f918dfc4859ae00d74b8cc398e9", to = "sch/XC888.SchDoc" },
+]
+
+[[case]]
+id = "X41"
+title = "水质监测平台的 GPS 供电板"
+repo = "nkinar/WaterWatcher"
+commit = "79570e4fefe26fb61cee87d37aa9a17832903bcb"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "gps_power.PcbDoc"
+files = [
+  { path = "electronic/gps-power-pcb/gps_power.PrjPcb", size = 38545, blob = "c5611c62589dffadc2a2c7eee33844e56c3856d3", to = "sch/gps_power.PrjPcb" },
+  { path = "electronic/gps-power-pcb/power-1.SchDoc", size = 140288, blob = "5934b48fd64af59a7526b60fc81f19ef03ff22f0", to = "sch/power-1.SchDoc" },
+]
+
+[[case]]
+id = "X43"
+title = "10 路风扇控制器 TOUFU-FAN"
+repo = "knightsam1991/TOUFU-FAN-Controller"
+commit = "49b9c52ee37553478bdae95fd8f57e564345d305"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "TOUFU_FAN_NET.PcbDoc"
+files = [
+  { path = "hardware/TOUFU_FAN.PrjPcb", size = 42576, blob = "8be583fa62310451681763f139d0f295760069d4", to = "sch/TOUFU_FAN.PrjPcb" },
+  { path = "hardware/TOUFU_FAN_NET.schdoc", size = 1148928, blob = "824c950459fe50aa1ccf1893be37ee229f5f8e6b", to = "sch/TOUFU_FAN_NET.schdoc" },
+]
+
+[[case]]
+id = "X44"
+title = "手持脉搏波仪的传感器板"
+repo = "skyfall133/PPG_handheld_device"
+commit = "bf90cb0203f7e0df1af198531c590c9045f0f0a5"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PPG_sensor.PcbDoc"
+files = [
+  { path = "PPG_sensor/PPG_sensor.PrjPcb", size = 43902, blob = "16ca7e8066246ee4d28bc440e433e621128f0438", to = "sch/PPG_sensor.PrjPcb" },
+  { path = "PPG_sensor/PPG_sensor.SchDoc", size = 920576, blob = "3a20318b8d504b78ea70440e3f2bb445ed0e86ab", to = "sch/PPG_sensor.SchDoc" },
+]
+
+[[case]]
+id = "X45"
+title = "TL494 降压电源"
+repo = "dw-debug/buck-converter"
+commit = "19170c0fd19882cffe92a3585984363ba945e3cd"
+license = "CERN-OHL-P-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB1.PcbDoc"
+files = [
+  { path = "hardware/Sheet1.SchDoc", size = 309760, blob = "005e5283b76b811fa4bdba1236a4f18c6a227097", to = "sch/Sheet1.SchDoc" },
+  { path = "hardware/buck.PrjPcb", size = 45773, blob = "2b4e6f223fd915750b3aa98f1f0344d3c36e7094", to = "sch/buck.PrjPcb" },
+]
+
+[[case]]
+id = "X46"
+title = "触摸传感器模块"
+repo = "FizzyStudio/SENZ005_Touch_Sensor"
+commit = "dfdabf106ccfa3120553a5e6e9472bd59bcb979a"
+license = "Apache-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "0030.PcbDoc"
+files = [
+  { path = "pcb/0030.PrjPcb", size = 40664, blob = "c512c7c5b04233f5a6c6ddb56d1b53eccc514134", to = "sch/0030.PrjPcb" },
+  { path = "pcb/0030.SchDoc", size = 38400, blob = "2750f71fb6edd503297172afae221a5264ec9836", to = "sch/0030.SchDoc" },
+]
+
+[[case]]
+id = "X47"
+title = "AX5043 无线收发模块"
+repo = "2ftg/AX5043_module"
+commit = "fcf1455315a03a2d5af3614fcd71cd7cf20402fe"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "AX5043_module_pcb.PcbDoc"
+files = [
+  { path = "40M_PA.SchDoc", size = 154624, blob = "bbf622b9ff442364dc39b4ae0339c2fbac4da2c5", to = "sch/40M_PA.SchDoc" },
+  { path = "AX5043_module.PrjPcb", size = 39373, blob = "e7d7d3829a4d0c639d3e2d918bcec9cdf2d3c448", to = "sch/AX5043_module.PrjPcb" },
+  { path = "AX5043_schema.SchDoc", size = 317952, blob = "e7de8308105b951b70858c6b84f5bf7ed925ff9c", to = "sch/AX5043_schema.SchDoc" },
+]
+
+[[case]]
+id = "X48"
+title = "蓝牙温湿度记录仪"
+repo = "r00li/RTemp"
+commit = "360a425bfe65669d2ce083c435e0b1f0342d84df"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "BLETemp.PcbDoc"
+files = [
+  { path = "Altium project/BLETemp.PrjPcb", size = 82619, blob = "020a43a8f2dabaac2ca9af6d15b4ff553e6aa46e", to = "sch/BLETemp.PrjPcb" },
+  { path = "Altium project/BLETemp.SchDoc", size = 248832, blob = "2921f98eef2d0bcfe051bf4bf422e852243d214e", to = "sch/BLETemp.SchDoc" },
+]
+
+[[case]]
+id = "X49"
+title = "大学生方程式赛车的数据记录仪"
+repo = "mkowalik/AGHRacing2016"
+commit = "475f24fd9be7dd3ddb614dc5a1f4cea0c51ed7e3"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB3_factory.PcbDoc"
+files = [
+  { path = "PCB_Telemetry_2016/DataLogger/CAN_Module.SchDoc", size = 37376, blob = "c0904380c09a1fab95ccebb93dc645d9e893ade7", to = "sch/CAN_Module.SchDoc" },
+  { path = "PCB_Telemetry_2016/DataLogger/DataLogger.PrjPcb", size = 61969, blob = "d8b49b676f751a8ba5f590003e57fad8bf5e9d2f", to = "sch/DataLogger.PrjPcb" },
+  { path = "PCB_Telemetry_2016/DataLogger/Discovery.SchDoc", size = 112128, blob = "c2929b8d11774c3986b86615a75c34848deb8256", to = "sch/Discovery.SchDoc" },
+  { path = "PCB_Telemetry_2016/DataLogger/Main.SchDoc", size = 71168, blob = "a542d54362cf8daf007ed4e2de5aa71806ad5af3", to = "sch/Main.SchDoc" },
+  { path = "PCB_Telemetry_2016/DataLogger/PS.SchDoc", size = 69120, blob = "fbfd7687b89e946951dd38655109b781d49560b8", to = "sch/PS.SchDoc" },
+  { path = "PCB_Telemetry_2016/DataLogger/Power_Supply.SchDoc", size = 56832, blob = "acea3a99e5eaa6666569832d1581c828b4011faf", to = "sch/Power_Supply.SchDoc" },
+  { path = "PCB_Telemetry_2016/DataLogger/SD_Card_Adapter.SchDoc", size = 49152, blob = "bba0c8f64914998697492888d81ce3a81bdf1e24", to = "sch/SD_Card_Adapter.SchDoc" },
+  { path = "PCB_Telemetry_2016/DataLogger/Sheet1.SchDoc", size = 32256, blob = "6fe7cda2afdf21e71f9ba98e712db9d9b3274044", to = "sch/Sheet1.SchDoc" },
+  { path = "PCB_Telemetry_2016/DataLogger/UART_TO_RS232.SchDoc", size = 55296, blob = "42bec8836a80ae6d1f79a0386ea50cde454d15cd", to = "sch/UART_TO_RS232.SchDoc" },
+]
+
+[[case]]
+id = "X50"
+title = "三舵机六足机器人 Penny"
+repo = "ssloy/penny"
+commit = "1f625c80dc6cb7674f805e79ac3feea242970b6b"
+license = "WTFPL"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "penny.PcbDoc"
+files = [
+  { path = "hardware/motherboard/Penny.PrjPCB", size = 46879, blob = "9bb848a2a2e3cafa94996cd1ae6d09d120f43848", to = "sch/Penny.PrjPCB" },
+  { path = "hardware/motherboard/penny.SchDoc", size = 194560, blob = "e6e54015409f89868f71f4f53b1f5a9aa7716780", to = "sch/penny.SchDoc" },
+]
+
+[[case]]
+id = "X51"
+title = "音频编解码实验板 AudioLab"
+repo = "almondsun/audiolab"
+commit = "087a2bbda927a61997f6227c2e3074b8d02935aa"
+license = "Apache-2.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "AudioLab.PcbDoc"
+files = [
+  { path = "hardware/altium/project/AudioLab.PrjPcb", size = 50525, blob = "39a9fc2dbe1ce251fe3e4a24120122960369a515", to = "sch/AudioLab.PrjPcb" },
+  { path = "hardware/altium/project/PowerSupply.SchDoc", size = 98816, blob = "a5bcd63538367a57265811256ec115c8641fad10", to = "sch/PowerSupply.SchDoc" },
+  { path = "hardware/altium/project/audiolab.SchDoc", size = 52224, blob = "85b8a78a54e7d37c7a635857ec9a9bdbdd296167", to = "sch/audiolab.SchDoc" },
+  { path = "hardware/altium/project/codec.SchDoc", size = 679424, blob = "434fc86ff87ceed4e9d95c4a7e136f26f697d737", to = "sch/codec.SchDoc" },
+]
+
+[[case]]
+id = "X52"
+title = "超级任天堂扩展口的引导板 21FX"
+repo = "defparam/21FX"
+commit = "ff1ed217e2c1b98e9c33cb4563d1e79b6b205cbb"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "snes_hook.PcbDoc"
+files = [
+  { path = "altium/snes_hook.PrjPcb", size = 50863, blob = "7654df3aa48631f5c0dc84f29a37968efa89ad73", to = "sch/snes_hook.PrjPcb" },
+  { path = "altium/snes_hook.SchDoc", size = 321536, blob = "a99634e8cccc7de457f4c172535536cc1be7b0a7", to = "sch/snes_hook.SchDoc" },
+]
+
+[[case]]
+id = "X53"
+title = "打印口声卡（OPL2LPT 重新设计的简化版）"
+repo = "zjuyzj/OPL2LPT-Replica"
+commit = "6836dbe2aa191b288b7972784181392109ceb180"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB.PcbDoc"
+files = [
+  { path = "pcb/OPL2LPT Replica.PrjPcb", size = 44001, blob = "682b7173e88457bc79f82fd2fd80da4e4d9f6777", to = "sch/OPL2LPT Replica.PrjPcb" },
+  { path = "pcb/Schematic.SchDoc", size = 134144, blob = "31a123b5e1334de53718e1f91030f7c752b6033a", to = "sch/Schematic.SchDoc" },
+]
+
+[[case]]
+id = "X54"
+title = "4 位译码器板"
+repo = "zongr-ce/PCB_Design"
+commit = "918ee37707c9a64c78ff8627b9c2945b8d3fa8c2"
+license = "CC0-1.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "4bit_decoder.PcbDoc"
+files = [
+  { path = "Altium_Designer/4bit_decoder/4bit_decoder.PrjPcb", size = 31692, blob = "41bb662489b9a3991232f43f89cb9af02703bd09", to = "sch/4bit_decoder.PrjPcb" },
+  { path = "Altium_Designer/4bit_decoder/4bit_decoder.SchDoc", size = 1126400, blob = "76c7a6da66d8d2b4ff12e0f0648f96ece20d6f41", to = "sch/4bit_decoder.SchDoc" },
+]
+
+[[case]]
+id = "X55"
+title = "传感器胶带 SensorTape 的主控板"
+repo = "ResEnv/SensorTape"
+commit = "ed9f056978447a4fd45e659854b1aa4758d5ef97"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "PCB_SensorTapeMaster_v1.PcbDoc"
+files = [
+  { path = "Master_hw/Project_SensorTapeMaster_v1.PrjPcb", size = 37753, blob = "416c80a04be6db4a9a1cb281b84f390912802537", to = "sch/Project_SensorTapeMaster_v1.PrjPcb" },
+  { path = "Master_hw/Schematic_SensorTapeMaster_v1.SchDoc", size = 282624, blob = "7b6eb6d2c0a83480b130030749812cf827e5cd09", to = "sch/Schematic_SensorTapeMaster_v1.SchDoc" },
+]
+
+[[case]]
+id = "X56"
+title = "通信板"
+repo = "iDiontep/resume"
+commit = "e84cdbb8fee4e6035be083f0ad514b66400afa09"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "communication.PcbDoc"
+files = [
+  { path = "PlataMagnitometra/PlataMagnitometra/PlataMagnitometra.PrjPcb", size = 40073, blob = "e2638064a9cf2195eb9c808d031f703b19f9df88", to = "sch/PlataMagnitometra/PlataMagnitometra/PlataMagnitometra.PrjPcb" },
+  { path = "PlataMagnitometra/PlataMagnitometra/PlataMagnitometra.SchDoc", size = 432128, blob = "e071ecb7a8e426ebe5000f165f6c4c3c2a637fb0", to = "sch/PlataMagnitometra/PlataMagnitometra/PlataMagnitometra.SchDoc" },
+  { path = "communication/communication/communication.SchDoc", size = 804352, blob = "9c693a0b7a58294038f6e318669f672f3da70b4c", to = "sch/communication/communication/communication.SchDoc" },
+  { path = "communication/communication/communication2.SchDoc", size = 345088, blob = "355541d2207f5e6ff180ce691f95f58e8f05c4ab", to = "sch/communication/communication/communication2.SchDoc" },
+  { path = "communication/communication/commutation.PrjPcb", size = 66291, blob = "98eff2b236d84e8f2e9bfe4686bf7cf9e51ccdd2", to = "sch/communication/communication/commutation.PrjPcb" },
+  { path = "teletext/teletext/teletext.PrjPcb", size = 44789, blob = "7b1671c652ddfd84caf022576383f72efe1a559a", to = "sch/teletext/teletext/teletext.PrjPcb" },
+  { path = "teletext/teletext/teletext.SchDoc", size = 1131008, blob = "3cc56bf5e6aed3fe6c98e92cbe0eff81e344f9f6", to = "sch/teletext/teletext/teletext.SchDoc" },
+  { path = "video_plata/Kursovaya_rabota/Kursovaya_rabota.PrjPcb", size = 60224, blob = "1a423711da3f07196a1b772b884aabc06e2280d8", to = "sch/video_plata/Kursovaya_rabota/Kursovaya_rabota.PrjPcb" },
+  { path = "video_plata/Kursovaya_rabota/Kursovaya_rabota.SchDoc", size = 485888, blob = "2bc742f5ad1b0f23cd0fec05d6aff556bc78a035", to = "sch/video_plata/Kursovaya_rabota/Kursovaya_rabota.SchDoc" },
+  { path = "video_plata/PlataMagnitometra/PlataMagnitometra/PlataMagnitometra.PrjPcb", size = 40073, blob = "e2638064a9cf2195eb9c808d031f703b19f9df88", to = "sch/video_plata/PlataMagnitometra/PlataMagnitometra/PlataMagnitometra.PrjPcb" },
+  { path = "video_plata/PlataMagnitometra/PlataMagnitometra/PlataMagnitometra.SchDoc", size = 432128, blob = "e071ecb7a8e426ebe5000f165f6c4c3c2a637fb0", to = "sch/video_plata/PlataMagnitometra/PlataMagnitometra/PlataMagnitometra.SchDoc" },
+]
+
+[[case]]
+id = "X57"
+title = "UP5K FPGA 开发板 arise"
+repo = "pcossutta/arise"
+commit = "17b96516855b408b99f6404ee5e960ba853691ab"
+license = "CC0-1.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "FPGA.PcbDoc"
+files = [
+  { path = "altium/FPGA.SchDoc", size = 283136, blob = "f368d02f2804b720e6955368a2a6809e95a42f79", to = "sch/FPGA.SchDoc" },
+  { path = "altium/FTDI.SchDoc", size = 224256, blob = "c10930bfbc4a9cc25a427cbc8038493553ba7252", to = "sch/FTDI.SchDoc" },
+  { path = "altium/Misc.SchDoc", size = 212480, blob = "42a484e2c644783704c2662fbc9c5d041209a8ea", to = "sch/Misc.SchDoc" },
+  { path = "altium/My Libraries/Seeed/Connectors/Seeed-Connector.PrjPcb", size = 37418, blob = "06a53ad2f7367a164ae394aae98b7901e2b120a0", to = "sch/My Libraries/Seeed/Connectors/Seeed-Connector.PrjPcb" },
+  { path = "altium/My Libraries/Seeed/LED/Seeed-LED.PrjPcb", size = 37394, blob = "1ce55d38c75404e25a15e5e13499fd82cc208730", to = "sch/My Libraries/Seeed/LED/Seeed-LED.PrjPcb" },
+  { path = "altium/My Libraries/Seeed/Resistors/Seeed-Resistor.PrjPcb", size = 37414, blob = "310747334c55373dfd6522b4ec06eea89d730a35", to = "sch/My Libraries/Seeed/Resistors/Seeed-Resistor.PrjPcb" },
+  { path = "altium/My Libraries/Seeed/Switch/Seeed-Switch.PrjPcb", size = 37406, blob = "d049848e394dfd68cc1254513f0258b361411129", to = "sch/My Libraries/Seeed/Switch/Seeed-Switch.PrjPcb" },
+  { path = "altium/PCB_Project1.PrjPCB", size = 46737, blob = "65994bf5f269d954f992da2f385a6fb6f141f2ee", to = "sch/PCB_Project1.PrjPCB" },
+]
+
+[[case]]
+id = "X58"
+title = "Olivetti M21 老电脑的 ISA 转接板"
+repo = "ijsf/hw-pcb-olivetti-riser"
+commit = "b1cb649b5df33ac56e116b918ce4df1775462b4c"
+license = "GPL-3.0"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Riser.PcbDoc"
+files = [
+  { path = "OlivettiISARiser.PrjPcb", size = 45029, blob = "c456b33d0e97f9ec320560157f41661d5c944324", to = "sch/OlivettiISARiser.PrjPcb" },
+  { path = "Riser.SchDoc", size = 377856, blob = "51876cd54b28f61ee2e91c7d753e34a0eecf8494", to = "sch/Riser.SchDoc" },
+]
+
+[[case]]
+id = "X59"
+title = "Buchla 合成器的供电母板"
+repo = "auxren/BuchlaBusBoardPSU"
+commit = "096fcd6db84fa81b3618c45b1b0303c7d684217a"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Buchla6PosDist.PcbDoc"
+files = [
+  { path = "Buchla Bus Board PSU/Buchla Bus Board PSU.PrjPcb", size = 41611, blob = "6424bf60c3436a59d66d15b019708472e1826935", to = "sch/Buchla Bus Board PSU.PrjPcb" },
+  { path = "Buchla Bus Board PSU/BuchlaBusBoard.SchDoc", size = 160768, blob = "885660a33678a2a7d5d086113def31bf64f5ad19", to = "sch/BuchlaBusBoard.SchDoc" },
+]
+
+[[case]]
+id = "X60"
+title = "蓝牙开门器的接口板"
+repo = "kmkaa/Door-unlocker"
+commit = "82448810e254015b952ac80899c47d382b5168ab"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "Connector_Board.PcbDoc"
+files = [
+  { path = "door_locker project.PrjPcb", size = 38586, blob = "b2329cffb9171d37f9c7452864be1f3b6f2af607", to = "sch/door_locker project.PrjPcb" },
+  { path = "door_sch.SchDoc", size = 36352, blob = "c73ea6543682e799d141409496da25861924cc6d", to = "sch/door_sch.SchDoc" },
+]
+
+[[case]]
+id = "X61"
+title = "本科课程设计的主板"
+repo = "Tlalvani/GammaJuniorDesign"
+commit = "92df0f3ea0359b20b80842caf94b8a317338aa96"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "main_board.PcbDoc"
+files = [
+  { path = "hardware-electrical/main_board/main_board.PrjPcb", size = 37023, blob = "90b953582b612dcb6f56314ea8bd9edf6817e754", to = "sch/main_board.PrjPcb" },
+  { path = "hardware-electrical/main_board/schematic.SchDoc", size = 351744, blob = "c4a5ce6640513ac222a39dbcdbbcabceb1d959ad", to = "sch/schematic.SchDoc" },
+]
+
+[[case]]
+id = "X62"
+title = "自动驾驶卡丁车的操作面板"
+repo = "mlab-upenn/gokart-mechatronics"
+commit = "5fe1a8e44a1c12fb4b43704a68fcceab97ba2189"
+license = "MIT"
+role = "core"
+layers = 2
+focus = "先测"
+pcbdoc = "User Interface.PcbDoc"
+files = [
+  { path = "Circuit Board/PCB User Inteface V1/Sheet1.SchDoc", size = 110592, blob = "418af2b8352d75f311ac79fef61d0241b7ba27af", to = "sch/Sheet1.SchDoc" },
+  { path = "Circuit Board/PCB User Inteface V1/User Interface.PrjPcb", size = 37439, blob = "d5c179d1b7802765f5a198911f2356aea1666242", to = "sch/User Interface.PrjPcb" },
+]
+
+[[case]]
+id = "X63"
+title = "6502 计算机的数字输出卡"
+repo = "TerryAbs/ABSDataSystems"
+commit = "a196ab81629813ae38af5d3c7033d773c3360701"
+license = "MIT"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "Digital_Output_PCB.PcbDoc"
+files = [
+  { path = "Altium/ProjectFiles/Digital_Output_Card/Digital_Output.SchDoc", size = 365568, blob = "903217b8afa0c7fb120f0ad3e7bdcf3b80ddf5ad", to = "sch/Digital_Output.SchDoc" },
+  { path = "Altium/ProjectFiles/Digital_Output_Card/Digital_Output_CPU.SchDoc", size = 434688, blob = "f3aeab1768dfdef83bc9e85e6ee9a10e85890b22", to = "sch/Digital_Output_CPU.SchDoc" },
+  { path = "Altium/ProjectFiles/Digital_Output_Card/Digital_Output_Card_V1_2.PrjPcb", size = 35019, blob = "4bed49987f937a36cb166f7dd7cf4f46e8915c40", to = "sch/Digital_Output_Card_V1_2.PrjPcb" },
+  { path = "Altium/ProjectFiles/Digital_Output_Card/Digital_Output_LED_Monitor.SchDoc", size = 818176, blob = "485f97c0bfdf6ab6694a20cd6b83ac939d830c8c", to = "sch/Digital_Output_LED_Monitor.SchDoc" },
+]
+
+[[case]]
+id = "X64"
+title = "6502 计算机的 DAC 卡"
+repo = "TerryAbs/ABSDataSystems"
+commit = "6f6c2ea544874621265399182abdb39df3e4d08c"
+license = "MIT"
+role = "stretch"
+layers = 4
+focus = "验收"
+pcbdoc = "DAC_PCB.PcbDoc"
+files = [
+  { path = "Altium/ProjectFiles/DAC_IO_Card/DAC_CPU.SchDoc", size = 293888, blob = "2dc041672874261d2a654d68e63f994bef45bafa", to = "sch/DAC_CPU.SchDoc" },
+  { path = "Altium/ProjectFiles/DAC_IO_Card/DAC_IO.PrjPcb", size = 45806, blob = "3cdda283cf9124db6243935b7cb8e70a25a0d265", to = "sch/DAC_IO.PrjPcb" },
+  { path = "Altium/ProjectFiles/DAC_IO_Card/DAC_IO.SchDoc", size = 316928, blob = "12d3a8497397b28c91e5169e5e670da686e6c70b", to = "sch/DAC_IO.SchDoc" },
+  { path = "Altium/ProjectFiles/DAC_IO_Card/DAC_LED_Monitor.SchDoc", size = 571904, blob = "6ebc3482bc270ceff7c85b27fef39b78da8d3c59", to = "sch/DAC_LED_Monitor.SchDoc" },
+]
+
+[[case]]
+id = "X65"
+title = "可穿戴传感平台的温度板"
+repo = "Sens-Wear/hardware"
+commit = "38ca486f9c11d28f2237f2dba5ff28e7f0918d4d"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "SensWear-V1R1-Temperature.PcbDoc"
+files = [
+  { path = "SensWear-V1R1-Temperature/Schematics/SensWear_Temperature.SchDoc", size = 514560, blob = "c7289b4265d33b97495c6b19fc3eb99fd4414288", to = "sch/Schematics/SensWear_Temperature.SchDoc" },
+  { path = "SensWear-V1R1-Temperature/SensWear-V1R1-Temperature.PrjPcb", size = 32296, blob = "6dc7e00339567baa9b08cca86a75ced1a7e3424f", to = "sch/SensWear-V1R1-Temperature.PrjPcb" },
+]
+
+[[case]]
+id = "X66"
+title = "可穿戴传感平台的振动反馈板"
+repo = "Sens-Wear/hardware"
+commit = "38ca486f9c11d28f2237f2dba5ff28e7f0918d4d"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "SensWear-V1R1-Haptic.PcbDoc"
+files = [
+  { path = "SensWear-V1R1-Haptic/Schematics/SensWear_Haptic.SchDoc", size = 677376, blob = "f6aa2c54b1146faf0e4d5ec7ff341e3c5994e61c", to = "sch/Schematics/SensWear_Haptic.SchDoc" },
+  { path = "SensWear-V1R1-Haptic/SensWear-V1R1-Haptic.PrjPcb", size = 32255, blob = "f13071f5b67e58c6da3431ce93f376682469e2c3", to = "sch/SensWear-V1R1-Haptic.PrjPcb" },
+]
+
+[[case]]
+id = "X67"
+title = "ThinkPad 701C 改装用的 eDP 转接板"
+repo = "basketofkittens/framework701c"
+commit = "3fb4e528042423c883119a16fac78cbb23e9fa17"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "eDP Adapter.PcbDoc"
+files = [
+  { path = "PCB/eDP Adapter/eDP Adapter.PrjPCB", size = 47156, blob = "fff196e650f55fe99bfc7f082defe9e4ab1b7cbd", to = "sch/eDP Adapter.PrjPCB" },
+  { path = "PCB/eDP Adapter/eDP Adapter.SchDoc", size = 349184, blob = "758de50d999b6fe244ec66f559d666e08633a2f8", to = "sch/eDP Adapter.SchDoc" },
+]
+
+[[case]]
+id = "X68"
+title = "边缘计算游戏板（课程项目）"
+repo = "jjfrank0324/IoT_Edge-computing_Game_Board"
+commit = "a663f11b61b7452b28df7edc7dcf86b34879a885"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "ESE516_PCB.PcbDoc"
+files = [
+  { path = "6v_BOOST.SchDoc", size = 120320, blob = "d03acacc982f908e05cf0efc81070c96bcbf4e6e", to = "sch/6v_BOOST.SchDoc" },
+  { path = "AudioAmp.SchDoc", size = 153088, blob = "2c070a60f3d465dc472b154b871d9e7304eea128", to = "sch/AudioAmp.SchDoc" },
+  { path = "CommonComponents.SchDoc", size = 186368, blob = "db4cf4a4f9bca5d1eda568672a25c916e0a1edfd", to = "sch/CommonComponents.SchDoc" },
+  { path = "ESE516_ExampleLayoutProject_.PrjPcb", size = 62021, blob = "2df6dd9608f8a7def6b7d7f87617f3800aad8786", to = "sch/ESE516_ExampleLayoutProject_.PrjPcb" },
+  { path = "FTDI.SchDoc", size = 218112, blob = "5e9f5b3eb30069691f96612c57357a9fe3b7ae8c", to = "sch/FTDI.SchDoc" },
+  { path = "Imported Adafruit STEMMA Speaker.PrjPcb/Adafruit STEMMA Speaker.PrjPcb", size = 32196, blob = "eeabca4f1755fc4f266c29e4633a98dccea63881", to = "sch/Imported Adafruit STEMMA Speaker.PrjPcb/Adafruit STEMMA Speaker.PrjPcb" },
+  { path = "Imported Adafruit STEMMA Speaker.PrjPcb/Adafruit STEMMA Speaker.SchDoc", size = 103936, blob = "984c71eb46c3f4b78ac1341f65466cd949803c6e", to = "sch/Imported Adafruit STEMMA Speaker.PrjPcb/Adafruit STEMMA Speaker.SchDoc" },
+  { path = "LiPo_Charger.SchDoc", size = 94208, blob = "1377970832caff58a8f1b388aa9705d2eaf45d0c", to = "sch/LiPo_Charger.SchDoc" },
+  { path = "Library/3V3_BUCK.SchDoc", size = 125952, blob = "48ddc9d956a9afa49bc0cccf35c5fded1507a86d", to = "sch/Library/3V3_BUCK.SchDoc" },
+  { path = "Library/6V Boost - High Current.SchDoc", size = 211968, blob = "4c5228c6e8396b61fbd4ce6e6fd18ec57757fece", to = "sch/Library/6V Boost - High Current.SchDoc" },
+  { path = "MAIN.SchDoc", size = 358400, blob = "6890b6cb9a2acf1e1843626292e31a50d5899134", to = "sch/MAIN.SchDoc" },
+  { path = "MCU.SchDoc", size = 269312, blob = "25bcb98e25da0a827bb2e6746577083c750a3fff", to = "sch/MCU.SchDoc" },
+  { path = "Memory.SchDoc", size = 146944, blob = "f7d9f9857b8bb84b10712e9e9f5200ccf558dbb8", to = "sch/Memory.SchDoc" },
+  { path = "Own3V3BUCK.SchDoc", size = 154112, blob = "c47ec4857a35204f71dd7b999781f7d58c55713f", to = "sch/Own3V3BUCK.SchDoc" },
+  { path = "joystick.SchDoc", size = 124928, blob = "6097244730955b12d8ae046f3882c22133baa5c0", to = "sch/joystick.SchDoc" },
+]
+
+[[case]]
+id = "X69"
+title = "火箭飞控 CATS 的地面站"
+repo = "catsystems/cats-hardware"
+commit = "c5493d0229d927366bfa88d68a4df936d3d6ce2f"
+license = "GPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "CATS-GS.PcbDoc"
+files = [
+  { path = "CATS-GS/CATS-GS-GNSS.SchDoc", size = 187392, blob = "d5fe8d888aafb4b8f448813c98d3fdeb1878de96", to = "sch/CATS-GS-GNSS.SchDoc" },
+  { path = "CATS-GS/CATS-GS-MCU.SchDoc", size = 263680, blob = "53f1a9bbf35bdb06181ae678283a47917fe999b5", to = "sch/CATS-GS-MCU.SchDoc" },
+  { path = "CATS-GS/CATS-GS-Overview.SchDoc", size = 187904, blob = "0c382396a418b67885fcad3a39cde13868f89091", to = "sch/CATS-GS-Overview.SchDoc" },
+  { path = "CATS-GS/CATS-GS-PM.SchDoc", size = 332288, blob = "46104cbc5e68209bea47676439d6a43d38e6ef77", to = "sch/CATS-GS-PM.SchDoc" },
+  { path = "CATS-GS/CATS-GS-Sensors.SchDoc", size = 200704, blob = "0f12fc9acb476a4f8fe927729aa5f974df1aaf91", to = "sch/CATS-GS-Sensors.SchDoc" },
+  { path = "CATS-GS/CATS-GS-USB.SchDoc", size = 152064, blob = "d0cabb61e6821da7cc4a6d7ef40da5ef39b987fb", to = "sch/CATS-GS-USB.SchDoc" },
+  { path = "CATS-GS/CATS-GS.PrjPcb", size = 48498, blob = "c359260140910e750d87db96e2e20be9fc95daa8", to = "sch/CATS-GS.PrjPcb" },
+  { path = "CATS-GS/CATS_GS-Radio.SchDoc", size = 184832, blob = "ac2d059cb095e7d2632f496e0688fd32a5bdbf2d", to = "sch/CATS_GS-Radio.SchDoc" },
+  { path = "CATS-GS/CATS_GS-Radio_MCU.SchDoc", size = 198144, blob = "2d12a2c8e6e899a917654b8fde01e751d4842618", to = "sch/CATS_GS-Radio_MCU.SchDoc" },
+  { path = "CATS-GS/CATS_GS-Telemetry.SchDoc", size = 123904, blob = "6e14862be6c262b7c6c5a758ecedbd0a8ac1e40b", to = "sch/CATS_GS-Telemetry.SchDoc" },
+]
+
+[[case]]
+id = "X70"
+title = "RP2350 多信号分析仪"
+repo = "nivuciis/Multi-Signal-Analyzer-Hardware"
+commit = "4252125777a62a6fa7ee50b9ec844d330542d44c"
+license = "CERN-OHL-P-2.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "Edge_logic_analyzer.PcbDoc"
+files = [
+  { path = "logic_analyzer_P1/logic_analyzer_P1/Edge_logic_analyzer.SchDoc", size = 478720, blob = "868125a4079131ab6a6a297f7cf38f515391fbc1", to = "sch/Edge_logic_analyzer.SchDoc" },
+  { path = "logic_analyzer_P1/logic_analyzer_P1/Edge_logic_analyzer_P1.PrjPcb", size = 44944, blob = "ce9ee8f23f96012db2c6ce48faddc62f33239dac", to = "sch/Edge_logic_analyzer_P1.PrjPcb" },
+  { path = "logic_analyzer_P1/logic_analyzer_P1/[01] - COVER PAGE.SchDoc", size = 838656, blob = "a72a3f5c1e43482dfc1abee919cf76c50a74f860", to = "sch/[01] - COVER PAGE.SchDoc" },
+  { path = "logic_analyzer_P1/logic_analyzer_P1/[02] - BLOCK DIAGRAM.SchDoc", size = 269824, blob = "eb51cbd951cfc9b750d561bbb1b3d05d59fe14f1", to = "sch/[02] - BLOCK DIAGRAM.SchDoc" },
+  { path = "logic_analyzer_P1/logic_analyzer_P1/[03] - MICROCONTROLLER.SchDoc", size = 597504, blob = "28dbbf7efa5380455a9328e0aca35ca493f99b96", to = "sch/[03] - MICROCONTROLLER.SchDoc" },
+  { path = "logic_analyzer_P1/logic_analyzer_P1/[04] - POWER SUPPLY.SchDoc", size = 368640, blob = "96f971a6e19c1ef1ed3a251bdecd6172e020a4a4", to = "sch/[04] - POWER SUPPLY.SchDoc" },
+  { path = "logic_analyzer_P1/logic_analyzer_P1/[05] - PERIPHERALS.SchDoc", size = 391168, blob = "526ae4eda9bb15fac844ed89ae05eac95409feb5", to = "sch/[05] - PERIPHERALS.SchDoc" },
+  { path = "logic_analyzer_P1/logic_analyzer_P1/[06] - CONNECTORS.SchDoc", size = 276480, blob = "bcd2b91dd246384b0d3eb5dccec320aa84f90a25", to = "sch/[06] - CONNECTORS.SchDoc" },
+  { path = "logic_analyzer_P1/logic_analyzer_P1/[07] - TRANSCEIVERS.SchDoc", size = 431104, blob = "cf44e26656ac12a25636ec468091ed2ed0124ce1", to = "sch/[07] - TRANSCEIVERS.SchDoc" },
+  { path = "logic_analyzer_P1/logic_analyzer_P1/[08] - ASSEMBLIES.SchDoc", size = 186368, blob = "ba85b7132819403860edaa3011d38eafe33ff6a2", to = "sch/[08] - ASSEMBLIES.SchDoc" },
+]
+
+[[case]]
+id = "X71"
+title = "CAN-FD 测试仪"
+repo = "Alifizz01/automotive-pcb-portfolio"
+commit = "a3d2df18db889bd6b6122731953f0e544cfd1557"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "CAN_Test_Runner.PcbDoc"
+files = [
+  { path = "02-CAN-Test-Runner/hardware/CAN_Test_Runner.PrjPcb", size = 44187, blob = "fe1a666ba21683b522d451f1b422eb7c0dd9bc11", to = "sch/CAN_Test_Runner.PrjPcb" },
+  { path = "02-CAN-Test-Runner/hardware/CAN_Test_Runner.SchDoc", size = 541184, blob = "78642b957f0f09e6ca5543b467871700ab290129", to = "sch/CAN_Test_Runner.SchDoc" },
+]
+
+[[case]]
+id = "X72"
+title = "音箱用的 PoE 供电板"
+repo = "hornej/beovox-poe"
+commit = "5f0423f8d7481ef6da47685eb1298e6548fbbe10"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "beovox-poe.PcbDoc"
+files = [
+  { path = "pcb-files/beovox-poe.PrjPcb", size = 37558, blob = "1ea834d07350c9f2a2e565aad279555e49aace35", to = "sch/beovox-poe.PrjPcb" },
+  { path = "pcb-files/beovox-poe.SchDoc", size = 1737216, blob = "29ff0ef524b083a4b2469f65d16cfc56bdbd30e1", to = "sch/beovox-poe.SchDoc" },
+]
+
+[[case]]
+id = "X73"
+title = "无刷电调 Infinity ESC"
+repo = "raphaelchang/infinity-hardware"
+commit = "f159a560e50c54d3b6c2b72cbc3fc646e23ae1e5"
+license = "LGPL-3.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "ESC.PcbDoc"
+files = [
+  { path = "ESC/12V.SchDoc", size = 128000, blob = "01a2d30170dcac5dbf6a2a96b19f4f63513296f8", to = "sch/12V.SchDoc" },
+  { path = "ESC/3V3.SchDoc", size = 88576, blob = "0663196af849c15d6828b0dccad42e36a81d17fb", to = "sch/3V3.SchDoc" },
+  { path = "ESC/CAN.SchDoc", size = 23040, blob = "d7d0b97de0fe8e2e177cedfe7e568e4ca8d8aeec", to = "sch/CAN.SchDoc" },
+  { path = "ESC/Connectors.SchDoc", size = 41472, blob = "12818bbe3611e405a6ab0e234e4167df269a1289", to = "sch/Connectors.SchDoc" },
+  { path = "ESC/ESC.SchDoc", size = 37376, blob = "2e38734f4987244355046b44216a480f75ccbb66", to = "sch/ESC.SchDoc" },
+  { path = "ESC/Infinity.PrjPcb", size = 60921, blob = "e5f7ec2e5998b42b64723de0e13fac955f4ab1af", to = "sch/Infinity.PrjPcb" },
+  { path = "ESC/MCU.SchDoc", size = 238080, blob = "2754aca68768ce2f04045f5bc77b65139336215d", to = "sch/MCU.SchDoc" },
+  { path = "ESC/MotorPhase.SchDoc", size = 79360, blob = "ef6933017cc817d01641f0b0a54bbc8d721ccc57", to = "sch/MotorPhase.SchDoc" },
+  { path = "ESC/Power.SchDoc", size = 103936, blob = "34073375b90e509f01e3e5828cbaf66b9c8afb6b", to = "sch/Power.SchDoc" },
+]
+
+[[case]]
+id = "X74"
+title = "DIP 封装的 RP2350 核心板"
+repo = "vincent-himpe/DIP2350"
+commit = "2d16a6859865fb2526bcf292aeaf06d79a07d8cc"
+license = "CC0-1.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "DIP2350.PcbDoc"
+files = [
+  { path = "CAD/DIP2350 RC0.SchDoc", size = 532480, blob = "880c97284b2fb8257bf7b406fe4d93abc4e0acf1", to = "sch/DIP2350 RC0.SchDoc" },
+  { path = "CAD/DIP2350.PrjPcb", size = 31926, blob = "018524c7a6434ad11f645116a3a91e1992447ffa", to = "sch/DIP2350.PrjPcb" },
+  { path = "CAD/DIP2350.SchDoc", size = 537600, blob = "74743de74cf1853ea90657dfbf85388e6d597233", to = "sch/DIP2350.SchDoc" },
+]
+
+[[case]]
+id = "X75"
+title = "智能眼镜的光谱探头板"
+repo = "M1RK02/LumiaGlasses"
+commit = "226a3ea12860d31db50f4bddb3cd66852a79b106"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "Lumos_Probe.PcbDoc"
+files = [
+  { path = "altium/Lumos_Probe.PrjPcb", size = 48168, blob = "e02dc137ee202562c436e5f849d99a4ed540ca7b", to = "sch/Lumos_Probe.PrjPcb" },
+  { path = "altium/Lumos_Probe.SchDoc", size = 95232, blob = "a61647fe87caf95b86f53ffa162cbf407c25bd35", to = "sch/Lumos_Probe.SchDoc" },
+]
+
+[[case]]
+id = "X76"
+title = "Open Speech Platform 的 DJB 板"
+repo = "nihospr01/OpenSpeechPlatform-2020B"
+commit = "a4f0420bb6b02443be49eb8803c3143ccf09e5f9"
+license = "BSD-2-Clause"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "djb_v2_rigid.PcbDoc"
+files = [
+  { path = "Hardware/DJB (Digital BTE-RIC)/djb_v2/djb_v2_elec/djb_v2_elec.PrjPcb", size = 44804, blob = "225212803dda467e381a5dd79ebcaa2d20a16dd1", to = "sch/djb_v2_elec/djb_v2_elec.PrjPcb" },
+  { path = "Hardware/DJB (Digital BTE-RIC)/djb_v2/djb_v2_elec/flexPCB.SchDoc", size = 31232, blob = "bf82c0fe345e9c382fe0b5dc6497031b04dcff6e", to = "sch/djb_v2_elec/flexPCB.SchDoc" },
+  { path = "Hardware/DJB (Digital BTE-RIC)/djb_v2/djb_v2_elec/rigidPCB.SchDoc", size = 423424, blob = "8b1585738fa233843b1a29c00be6a78c17c1320b", to = "sch/djb_v2_elec/rigidPCB.SchDoc" },
+  { path = "Hardware/DJB (Digital BTE-RIC)/djb_v2/djb_v2_flex/djb_v2_flex.PrjPcb", size = 45658, blob = "1b48d94bf634a1f24ce5286a41cd74a1e234ce0e", to = "sch/djb_v2_flex/djb_v2_flex.PrjPcb" },
+  { path = "Hardware/DJB (Digital BTE-RIC)/djb_v2/djb_v2_rigid/djb_v2_rigid.PrjPcb", size = 42761, blob = "3d7a1db1445185e56b6f294056275538adb9a8eb", to = "sch/djb_v2_rigid/djb_v2_rigid.PrjPcb" },
+]
+
+[[case]]
+id = "X77"
+title = "USB-C 串口调试板 USB-Cereal"
+repo = "suddenabnormalsecrets/usb-cereal"
+commit = "7e271267d8a0f584d37ff979022955b31a461954"
+license = "Apache-2.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "cereal-pcb.PcbDoc"
+files = [
+  { path = "ecad/cereal-sch.SchDoc", size = 532992, blob = "8ccb170dd677532206d74027fbb47813f5d80dc9", to = "sch/cereal-sch.SchDoc" },
+  { path = "ecad/cereal-sys.SchDoc", size = 124416, blob = "2adf4a94663296d5dc05d6433a111a4c0ab0d01a", to = "sch/cereal-sys.SchDoc" },
+  { path = "ecad/cereal.PrjPCB", size = 71302, blob = "34a30c8425ac2bf162ad1baf9c4924e0682d8234", to = "sch/cereal.PrjPCB" },
+]
+
+[[case]]
+id = "X78"
+title = "多合一人体存在和空气传感器"
+repo = "M1RK02/OmniSensor"
+commit = "98d28c6bd08a44242192f1212941db8169e8e00b"
+license = "MIT"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "OmniSensor.PcbDoc"
+files = [
+  { path = "hardware/altium/OmniSensor.PrjPcb", size = 31477, blob = "1ddb37f34456fec3936056e535a9d641885658e9", to = "sch/OmniSensor.PrjPcb" },
+  { path = "hardware/altium/OmniSensor.SchDoc", size = 294400, blob = "99da8785a6705c8da34ccefc8253ecac5b57a14a", to = "sch/OmniSensor.SchDoc" },
+]
+
+[[case]]
+id = "X79"
+title = "开源笔记本 OVT13 的摄像头转接板"
+repo = "OV-Tech-GmbH/OVT13"
+commit = "f6d378eed0184d74518134ae92aaef7a660273ae"
+license = "CERN-OHL-S-2.0"
+role = "core"
+layers = 4
+focus = "先测"
+pcbdoc = "WCAM-BREAKOUT-PCB-R01.PcbDoc"
+files = [
+  { path = "01_Electronics/02_Webcam/WCAM-BREAKOUT-PCB-R01/SCHEMATIC/WCAM-BREAKOUT-PCB-R01.SchDoc", size = 633344, blob = "bcce5a55f1a0586d504288a6007bee581b4c23b6", to = "sch/SCHEMATIC/WCAM-BREAKOUT-PCB-R01.SchDoc" },
+  { path = "01_Electronics/02_Webcam/WCAM-BREAKOUT-PCB-R01/WCAM-BREAKOUT-PCB.PrjPcb", size = 43778, blob = "39fb516627f622e7a67a392deee630623b297e58", to = "sch/WCAM-BREAKOUT-PCB.PrjPcb" },
+]
+
+[[case]]
+id = "X80"
+title = "机器人 rae 的主板"
+repo = "luxonis/oak-hardware"
+commit = "dd9cbadd5c7f4ad953fb45762a9434b5286aaaf4"
+license = "MIT"
+role = "stretch"
+layers = 6
+focus = "验收"
+pcbdoc = "DM3370.PcbDoc"
+files = [
+  { path = "DM3370_RAE/PCB/DM3370.PrjPcb", size = 58425, blob = "ad968e1e1b7744a37c4277ec17f7df576692418a", to = "sch/DM3370.PrjPcb" },
+  { path = "DM3370_RAE/PCB/DM3370_Connector_A.SchDoc", size = 142848, blob = "e3c5007a9421f90325e4ab2677d5817675c3629f", to = "sch/DM3370_Connector_A.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_Connector_B.SchDoc", size = 481792, blob = "a36af429f798b5f66c34e4df5ef9daa9c8ad1f3d", to = "sch/DM3370_Connector_B.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_Connector_C.SchDoc", size = 225280, blob = "4be99cad5d662566c66e9d1366c81a8673bd4dd6", to = "sch/DM3370_Connector_C.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_EEPROM_Add.SchDoc", size = 134144, blob = "02f400cef2ba7da1fb4eba5777340dbdfec98e53", to = "sch/DM3370_EEPROM_Add.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_I2S_MICS.SchDoc", size = 344576, blob = "fd69ff2dea1742ab98ac66e4eaed004404cf1811", to = "sch/DM3370_I2S_MICS.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_IMU_BMI270.SchDoc", size = 230400, blob = "c1f47b3580818e9ac7ec4dc05645e91c0eea5a0a", to = "sch/DM3370_IMU_BMI270.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_IMX214.SchDoc", size = 220160, blob = "ee2ad6e0df449ecf5917122c52317cd4e449d108", to = "sch/DM3370_IMX214.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_LCD_LEDring.SchDoc", size = 630784, blob = "92889f1b964a0c6b0a6f08659bcc10f914703dad", to = "sch/DM3370_LCD_LEDring.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_Motor.SchDoc", size = 390656, blob = "b1c836296a5d6f88513e7d520cc2d1117991d0fe", to = "sch/DM3370_Motor.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_OV9782_1-2.SchDoc", size = 479744, blob = "1af51b9247c6ba8417f80f1136dc060518f4611d", to = "sch/DM3370_OV9782_1-2.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_OV9782_3-4.SchDoc", size = 479744, blob = "be678fa45786547df0d4f8aff1797a441298a344", to = "sch/DM3370_OV9782_3-4.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_PCIE_CLK.SchDoc", size = 591872, blob = "e3d82bff9b97636c5bd20f19d9b856c9f9c70c93", to = "sch/DM3370_PCIE_CLK.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_PCIe.SchDoc", size = 596480, blob = "d00ca7847ba8d778b39de5439b7cea887aa4dd3d", to = "sch/DM3370_PCIe.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_Power.SchDoc", size = 1899008, blob = "6cf38b1b1884b2fdc824a0173de9509cd4fc9448", to = "sch/DM3370_Power.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_USB.SchDoc", size = 750080, blob = "3053d1eef0019425ca1c211b8dd2a26141bcfb23", to = "sch/DM3370_USB.SchDoc" },
+  { path = "DM3370_RAE/PCB/DM3370_speaker.SchDoc", size = 325632, blob = "cdefb71031ad83cd3232bd2902f201a15514db09", to = "sch/DM3370_speaker.SchDoc" },
+  { path = "DM3370_RAE/PCB/Project_Information.SchDoc", size = 31744, blob = "5115506fcea6de039f987b03d88942889c0ce854", to = "sch/Project_Information.SchDoc" },
+  { path = "DM3370_RAE/PCB/TopLevel.SchDoc", size = 131072, blob = "17495ff95f9577b23775d588f8d77736495393fb", to = "sch/TopLevel.SchDoc" },
+]
+
+[[case]]
+id = "X81"
+title = "四目相机板 OAK-FFC-4P-PoE"
+repo = "luxonis/oak-hardware"
+commit = "db6141ed7b546e0106b25a847605d804b8b0606f"
+license = "MIT"
+role = "stretch"
+layers = 6
+focus = "验收"
+pcbdoc = "NG2093.PcbDoc"
+files = [
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/BOOT_JTAG_AUX.SchDoc", size = 590336, blob = "36aed9186d461447870d50caa386254e3ffc9860", to = "sch/BOOT_JTAG_AUX.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/CONNECTOR_A.SchDoc", size = 206848, blob = "21d5ebaa8a5a6a972b16c476a14dbe2f35419cb3", to = "sch/CONNECTOR_A.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/CONNECTOR_B.SchDoc", size = 228864, blob = "b798ca52123511e22ca119047b06913cc2819588", to = "sch/CONNECTOR_B.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/ETH_PCIE_PHY.SchDoc", size = 623616, blob = "076a5bc14c4849822d8dc3141412577055b6f0c5", to = "sch/ETH_PCIE_PHY.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/Ethernet_Switch.SchDoc", size = 1024512, blob = "fa5e9f09e2e2d447f6eafb1628fcfb43d3d58e23", to = "sch/Ethernet_Switch.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/NG2093.PrjPcb", size = 67980, blob = "b6087e584df141cfa87d3411da3ca9793a67412d", to = "sch/NG2093.PrjPcb" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/NG2093_CAM_2Lane.SchDoc", size = 188928, blob = "977e8d60e5c7fbaf77287a6f9b5adb011d6c3687", to = "sch/NG2093_CAM_2Lane.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/NG2093_CAM_4Lane.SchDoc", size = 222208, blob = "7b9489e81402751c8dee7f7da4b074c116f074d9", to = "sch/NG2093_CAM_4Lane.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/NG2093_IMU.SchDoc", size = 207360, blob = "510f84b32cd11792821f72f3e9b35a8596128215", to = "sch/NG2093_IMU.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/NG2093_USB.SchDoc", size = 365056, blob = "020e6039b887ba9863d4c3732a0b442765ade65a", to = "sch/NG2093_USB.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/NG9093_EEPROM.SchDoc", size = 65536, blob = "d50286057f2bbfca52f5fcef6cfb1c90f75c393d", to = "sch/NG9093_EEPROM.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/POWER_GEN.SchDoc", size = 379392, blob = "18e239efff2b4ef29865b7f46b767e3c4e6f086a", to = "sch/POWER_GEN.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/PoE_Si3404.SchDoc", size = 649728, blob = "bf9c4e4d6c6ce59b1f2b879d657cd9d3607df8f6", to = "sch/PoE_Si3404.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/Project_Information.SchDoc", size = 26112, blob = "4de39cdecabcbac37fdafc94ee564098b6c8d136", to = "sch/Project_Information.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/RJ45_1.SchDoc", size = 423424, blob = "af0b01174ce08b581e5e822b3e3e32f62a2a2d4f", to = "sch/RJ45_1.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/RJ45_2.SchDoc", size = 293888, blob = "781d826a211f5bd6a99864a1e0690bcce2baaac7", to = "sch/RJ45_2.SchDoc" },
+  { path = "NG2093_OAK-FFC-4P-POE/PCB/TopLevel.SchDoc", size = 116736, blob = "4e1611977c1901246bd11c292b3f311e1339804e", to = "sch/TopLevel.SchDoc" },
+]
+
+[[case]]
+id = "X82"
+title = "AM625 核心模块的测试板"
+repo = "joshbrew/PunyPi"
+commit = "940615d14a78fdcc81fb193d1f3f8b76be551c7b"
+license = "GPL-3.0"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "PCB SOM AM625.PcbDoc"
+files = [
+  { path = "AM625_Test_Board_Altium/V_1/Project/Project Board Test SOM AM625.PrjPcb", size = 154355, blob = "fa66b581f66244fff582717351f6100aad157b7a", to = "sch/Project/Project Board Test SOM AM625.PrjPcb" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/AUDIO.SchDoc", size = 549888, blob = "f7ee3ba01f5bda5d723eb3a6517913484c2a5e48", to = "sch/Schematic/AUDIO.SchDoc" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/BLOCK DIAGRAM.SchDoc", size = 111104, blob = "63b635f71fc6b176a968376f043b8f4738079300", to = "sch/Schematic/BLOCK DIAGRAM.SchDoc" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/BOOTSTRAP.SchDoc", size = 326144, blob = "4c58e737238bc9d4de8a18feac168ebda15db536", to = "sch/Schematic/BOOTSTRAP.SchDoc" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/BUTTONS&LEDS.SchDoc", size = 90112, blob = "d20119f3609d3512042daf1cb4aac08696343312", to = "sch/Schematic/BUTTONS&LEDS.SchDoc" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/DCDC.SchDoc", size = 380928, blob = "dd992501e555464d139c84b20fe822b564ed449a", to = "sch/Schematic/DCDC.SchDoc" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/GBE1 PHY.SchDoc", size = 873984, blob = "f5b805cff18e687f4a051fb71c48b01fbb3530fb", to = "sch/Schematic/GBE1 PHY.SchDoc" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/GBE2 PHY.SchDoc", size = 873984, blob = "e528e919505c1b28dbe6a352039b24cc2a70063b", to = "sch/Schematic/GBE2 PHY.SchDoc" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/HDMI.SchDoc", size = 862208, blob = "8d868295e04ddcfdf674bb00dbddff6ab5fb2dd8", to = "sch/Schematic/HDMI.SchDoc" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/JTAG & DEBUG & HEADERS.SchDoc", size = 596992, blob = "177c89fa6f42d3b79cc9f20f30b6ae8bfe6090b3", to = "sch/Schematic/JTAG & DEBUG & HEADERS.SchDoc" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/SOC PINOUT.SchDoc", size = 133632, blob = "d639f8fdde092e23ba87b706c1cff313cc411061", to = "sch/Schematic/SOC PINOUT.SchDoc" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/USB_A & USB_C.SchDoc", size = 217600, blob = "d7d9625efea48a18e18da865c8fed29f1aa1496d", to = "sch/Schematic/USB_A & USB_C.SchDoc" },
+  { path = "AM625_Test_Board_Altium/V_1/Schematic/eMMC&SD.SchDoc", size = 705536, blob = "f76589e37874c8b256c5a72def19b27d7bcffca2", to = "sch/Schematic/eMMC&SD.SchDoc" },
+]
+
+[[case]]
+id = "X83"
+title = "生物电放大板 Luchador（Google X 的 Amber 项目）"
+repo = "ep-infosec/50_google_x-amber"
+commit = "8c61ee67c41ce66d47570ee9cf6b28499b7a3da5"
+license = "CC-BY-4.0"
+role = "core"
+layers = 6
+focus = "先测"
+pcbdoc = "Luchador Pcb.PcbDoc"
+files = [
+  { path = "hardware/electronic/bioamp/gerbers/Luchador Rev 3.2.PrjPcb", size = 45699, blob = "01d9d500c4e32f7e096a28e2c60046bcff9d236c", to = "sch/Luchador Rev 3.2.PrjPcb" },
+  { path = "hardware/electronic/bioamp/gerbers/Luchador Rev 3.2old.PrjPcb", size = 45173, blob = "e98e4a521e819a56e60fbbd6ab2cb6689f2ae0ca", to = "sch/Luchador Rev 3.2old.PrjPcb" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/8CH EEG.SchDoc", size = 528384, blob = "94fc18c1ba0a4642b5baf0599168969be43adc1d", to = "sch/Schematics/8CH EEG.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/Battery Charger.SchDoc", size = 777216, blob = "d664d143ce4ea770dfce953ef15bcfc8c87dd814", to = "sch/Schematics/Battery Charger.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/Cover Sheet.SchDoc", size = 145920, blob = "5acf2f55d1600d92764418f3bd0c9258a1887d8e", to = "sch/Schematics/Cover Sheet.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/DAQ System.SchDoc", size = 468480, blob = "0cd64f84ff07f867bbe9dd44bdc5508a601bd4d2", to = "sch/Schematics/DAQ System.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/Differential Channel Protection.SchDoc", size = 237568, blob = "14ac5ca055b8ed33debcc384b928bdbbbf53bc84", to = "sch/Schematics/Differential Channel Protection.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/Isolated USB.SchDoc", size = 309248, blob = "763f03663c50e6fa75381b5d8fa02cbec1c26a98", to = "sch/Schematics/Isolated USB.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/Led Indicators.SchDoc", size = 257536, blob = "7f9e551f949c725464745fbd037d914a1e81496a", to = "sch/Schematics/Led Indicators.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/Micro SD.SchDoc", size = 436224, blob = "4f7741882c913e11451d121a44ccb0a5357d3c5e", to = "sch/Schematics/Micro SD.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/Microcontroller.SchDoc", size = 520704, blob = "7bca11459a31798c6a57da9c386951b2367a7f0b", to = "sch/Schematics/Microcontroller.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/Power Supply.SchDoc", size = 1006080, blob = "9a2acde99f8c0ba6c97038c9ee813735446c6452", to = "sch/Schematics/Power Supply.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/Real Time Clock.SchDoc", size = 570368, blob = "805e143bf58ce5fb4f602f345554d6200a455c38", to = "sch/Schematics/Real Time Clock.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/Scratchpad.SchDoc", size = 372224, blob = "2b451bd8212410aaea85d74c415a964a3c507eda", to = "sch/Schematics/Scratchpad.SchDoc" },
+  { path = "hardware/electronic/bioamp/gerbers/Schematics/System.SchDoc", size = 1710080, blob = "2b5ab3924323d88844194ec2fc6cf6f110d761e9", to = "sch/Schematics/System.SchDoc" },
+]

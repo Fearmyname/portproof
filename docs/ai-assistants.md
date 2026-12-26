@@ -64,11 +64,11 @@ Claude Code（2.1.275 及以上）可以一步装好两样，需要有 uv：
 
 | 工具 | 做什么 | 参数 |
 |---|---|---|
-| `migrate` | 一次做完：转换、核对、出证书、打开工程 | `source`，可选 `fab`、`out`、`open` |
+| `migrate` | 一次做完：转换、核对、出证书、打开工程 | `source`，可选 `fab`、`schematic`、`out`、`open` |
 | `verify` | 核对已有的工程，重新出证书；别的工具转换的工程也行 | `project`，可选 `source`、`fab` |
 | `report` | 读一份证书；工程在出证书以后被改动过会提醒 | `certificate` |
 | `convert` | 只转换，不核对，不需要客户端 | `source`，可选 `out` |
-| `inspect` | 看看这块板：层数、尺寸、器件、网络等；给文件夹时列出里面的板子 | `source` |
+| `inspect` | 看看这块板：层数、尺寸、器件、网络，以及附近有没有它的原理图；给文件夹时列出里面的板子 | `source` |
 
 `source` 可以是 .PcbDoc、.PrjPcb 或文件夹。`fab` 是原厂 Gerber 和钻孔文件的位置，不给时自动在板子附近找。
 

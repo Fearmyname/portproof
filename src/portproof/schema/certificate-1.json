@@ -261,6 +261,92 @@
         "precheck"
       ]
     },
+    "schematic": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "原理图。null 表示没有找过；files 是空的表示没有迁移，原因写在 trouble 里。0.1 的证书没有这一项",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "file",
+              "sha256"
+            ]
+          }
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "取自哪个 .PrjPcb；散放的 .SchDoc 为 null"
+        },
+        "trouble": {
+          "type": "string"
+        },
+        "pages": {
+          "type": "integer",
+          "description": "迁移成几页。同一张图用了几次的，每次各一页"
+        },
+        "components": {
+          "type": "integer"
+        },
+        "pins": {
+          "type": "integer",
+          "description": "在客户端里逐个核对过的引脚"
+        },
+        "parameters": {
+          "type": "integer"
+        },
+        "board": {
+          "type": "object",
+          "description": "从 SchDoc 读出来的接法与 PcbDoc 对照",
+          "properties": {
+            "matched": {
+              "type": "integer",
+              "description": "两边都有的引脚"
+            },
+            "different": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "接法不同的引脚，写成 位号.引脚号，最多列 200 个"
+            },
+            "only_schematic": {
+              "type": "integer"
+            },
+            "only_board": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "matched",
+            "different",
+            "only_schematic",
+            "only_board"
+          ]
+        }
+      },
+      "required": [
+        "files",
+        "project",
+        "trouble"
+      ]
+    },
     "client": {
       "type": "object",
       "properties": {

@@ -447,6 +447,19 @@ def sample_pcbdoc(**replace: bytes) -> dict[str, bytes]:
     return streams
 
 
+def parts_pcbdoc(parts: list[tuple[str, str, dict[str, str | None]]], **replace: bytes) -> dict[str, bytes]:
+    """合成板上的器件换成给定的几个，横着排开。parts 的每项是 (位号, 在原理图上的编号, {焊盘: 网络})。"""
+    nets = list(dict.fromkeys(["GND", "VCC", *(net for _, _, pads in parts for net in pads.values() if net)]))
+    at = lambda k: (200 + 150 * k) * MIL
+    rows = [{"SOURCEDESIGNATOR": name, "PATTERN": f"PKG{len(pads)}", "LAYER": "TOP", "X": f"{200 + 150 * k}mil", "Y": "700mil", "ROTATION": "0", "NAMEON": "TRUE", "COMMENTON": "FALSE", "SOURCEUNIQUEID": uid,
+             "SOURCELIBREFERENCE": "RES"} for k, (name, uid, pads) in enumerate(parts)]
+    pads = [pad_record(number, net=nets.index(net) if net else 0xFFFF, component=k, x=at(k), y=(700 - 40 * j) * MIL, rotation=0) for k, (_, _, found) in enumerate(parts) for j, (number, net) in enumerate(found.items())]
+    streams = sample_pcbdoc()
+    streams.update({**storage("Nets6", [prop_record({"NAME": n}) for n in nets]), **storage("Components6", [prop_record(r) for r in rows]), **storage("Pads6", pads), **storage("Texts6", []),
+                    "WideStrings6/Header": u32(0), "WideStrings6/Data": b"", **replace})
+    return streams
+
+
 # ---- 制造文件（与 sample_pcbdoc 对应） ----
 
 INCH = 1000 * MIL
@@ -521,3 +534,74 @@ def gerber_text(flashes=(), path=(), offset=(0, 0), file_function: str = "", reg
         lines.append("%LPD*%")
     lines.append("M02*")
     return "\n".join(lines) + "\n"
+
+
+# ---- 原理图 ----
+
+
+def schdoc(records: list[dict], images: dict[str, bytes] | None = None, setup: dict | None = None) -> bytes:
+    """一张原理图。每条记录是 {字段: 值}，owner 写成前面某条记录在列表里的序号，由这里换算（最前面有一条图纸设置）。"""
+    import zlib
+
+    frame = lambda kind, raw: struct.pack("<I", kind << 24 | len(raw)) + raw
+
+    def text(record: dict) -> bytes:
+        out = b""
+        for key, value in record.items():
+            if key == "owner":
+                key, value = "OwnerIndex", value + 1
+            raw = value if isinstance(value, bytes) else str(value).encode("utf-8")
+            if isinstance(value, str) and not raw.isascii():  # 新版本存两份，旧版本只有 8 位的那份（直接给字节）
+                out += b"|%UTF8%" + key.encode() + b"=" + raw + b"||"
+                raw = raw.decode("utf-8").encode("gbk", "replace")
+            out += b"|" + key.encode() + b"=" + raw
+        return out + b"\0"
+
+    header = {"HEADER": "Protel for Windows - Schematic Capture Binary File Version 5.0", "Weight": len(records) + 1, "UniqueID": "SHEETUID"}
+    sheet = {"RECORD": 31, "FontIdCount": 2, "Size1": 10, "FontName1": "Times New Roman", "Size2": 12, "FontName2": "Arial", "Bold2": "T", "BorderOn": "T", "SheetStyle": 0, **(setup or {})}
+    storage = frame(0, b"|HEADER=Icon storage\0")
+    for name, data in (images or {}).items():
+        packed = zlib.compress(data)
+        storage += frame(1, b"\xd0" + bytes([len(name)]) + name.encode() + struct.pack("<I", len(packed)) + packed)
+    return build_cfb({"FileHeader": b"".join(frame(0, text(r)) for r in (header, sheet, *records)), "Storage": storage, "Additional": frame(0, text(header))})
+
+
+def sch_part(designator: str, x: float, y: float, pins: list[tuple[str, float, float, int]], uid: str, *, first: int, library: str = "RES", rotation: int = 0, mirrored: bool = False, part: int = 1,
+             parts: int = 1, comment: str = "10K", parameters: dict | None = None, drawings: list[dict] = ()) -> list[dict]:
+    """一个器件的记录。pins 的每项是 (引脚号, 靠器件一头的 X、Y, 方向)，坐标是图上的，长度 10。first 是它在列表里的序号。"""
+    records = [{"RECORD": 1, "LibReference": library, "ComponentDescription": "电阻", "PartCount": parts + 1, "DisplayModeCount": 1, "OwnerPartId": -1, "Location.X": x, "Location.Y": y,
+                "Orientation": rotation // 90, **({"IsMirrored": "T"} if mirrored else {}), "CurrentPartId": part, "UniqueID": uid}]
+    records += [{"RECORD": 2, "owner": first, "OwnerPartId": part, "Electrical": 4, "PinConglomerate": direction // 90 | 0x38, "PinLength": 10, "Location.X": px, "Location.Y": py, "Name": f"P{number}",
+                 "Designator": number} for number, px, py, direction in pins]
+    records += [{**d, "owner": first} for d in drawings]
+    records.append({"RECORD": 34, "owner": first, "OwnerPartId": -1, "Location.X": x, "Location.Y": y + 10, "Color": 8388608, "FontID": 1, "Text": designator, "Name": "Designator"})
+    for name, value in {"Comment": comment, **(parameters or {})}.items():
+        records.append({"RECORD": 41, "owner": first, "OwnerPartId": -1, "Location.X": x, "Location.Y": y - 10, "FontID": 1, "Text": value, "Name": name, **({} if name == "Comment" else {"IsHidden": "T"})})
+    return records
+
+
+def sch_wire(*points: tuple[float, float]) -> dict:
+    return {"RECORD": 27, "OwnerPartId": -1, "LineWidth": 1, "Color": 8388608, "LocationCount": len(points)} | {f"{axis}{k}": v for k, p in enumerate(points, 1) for axis, v in zip("XY", p)}
+
+
+def sch_bus(*points: tuple[float, float]) -> dict:
+    return sch_wire(*points) | {"RECORD": 26, "LineWidth": 2}
+
+
+def sch_label(x: float, y: float, text: str) -> dict:
+    return {"RECORD": 25, "OwnerPartId": -1, "Location.X": x, "Location.Y": y, "Text": text, "FontID": 1, "Color": 128}
+
+
+def sch_power(x: float, y: float, net: str, style: int = 2, rotation: int = 90) -> dict:
+    return {"RECORD": 17, "OwnerPartId": -1, "Location.X": x, "Location.Y": y, "Style": style, "Orientation": rotation // 90, "Text": net, "ShowNetName": "T", "FontID": 1, "Color": 128}
+
+
+def sch_port(x: float, y: float, name: str, io: int = 0, width: float = 50) -> dict:
+    return {"RECORD": 18, "OwnerPartId": -1, "Location.X": x, "Location.Y": y, "Width": width, "Height": 10, "IOType": io, "Name": name, "FontID": 1, "AreaColor": 0x80FFFF, "TextColor": 128}
+
+
+def sch_symbol(x: float, y: float, name: str, file: str, uid: str, entries: list[tuple[str, int, float]], *, first: int, size: tuple[float, float] = (100, 60)) -> list[dict]:
+    """图纸符号。entries 的每项是 (名称, 哪一边, 离上边几个 10)。"""
+    records = [{"RECORD": 15, "Location.X": x, "Location.Y": y, "XSize": size[0], "YSize": size[1], "UniqueID": uid, "IsSolid": "T", "AreaColor": 0xB0FFB0},
+               {"RECORD": 32, "owner": first, "Text": name, "Location.X": x, "Location.Y": y + 10, "FontID": 1}, {"RECORD": 33, "owner": first, "Text": file, "Location.X": x, "Location.Y": y, "FontID": 1}]
+    return records + [{"RECORD": 16, "owner": first, "Name": entry, "Side": side, "DistanceFromTop": down, "TextFontID": 1} for entry, side, down in entries]

@@ -1,0 +1,275 @@
+"""原理图写成嘉立创EDA 的图页。这里照客户端的规则把写出的图页再读一遍，网表要和原图一样。"""
+
+import json
+import struct
+from collections import defaultdict
+
+import pytest
+import sheets
+from sheets import attributes
+from synthetic import build_cfb, parts_pcbdoc, sch_bus, sch_label, sch_part, sch_port, sch_power, sch_symbol, sch_wire, schdoc
+from test_schematic import project, resistor
+
+from portproof import eprj3
+from portproof.cases import default_data_dir, load_cases
+from portproof.locate import find_schematic
+from portproof.pcbdoc import read_pcbdoc
+from portproof.schematic import Design, resolve
+from portproof.schwriter import overlined, picture
+from portproof.writer import convert
+
+
+def converted(tmp_path, schematic, *parts):
+    """→ {图页名: 其中的各个文档}，以及整个转换结果。"""
+    path = tmp_path / "b.PcbDoc"
+    path.write_bytes(build_cfb(parts_pcbdoc(list(parts) or [("R1", "\\UR1", {"1": "VCC", "2": "GND"})])))
+    board = read_pcbdoc(path)
+    done = convert(board, schematic=Design.of(schematic, board), ms=0)
+    return sheets.pages_of(done.files), done
+
+
+def placed_pins(docs):
+    """(位号, 引脚号) → 坐标。电源、端口写成 [名称]。"""
+    found = {}
+    for (_, name, number, _), place in sheets.placed_pins(docs):
+        found.setdefault((name, number), []).append(place)
+    return found
+
+
+def as_the_client_reads_it(pages):
+    nets = defaultdict(set)
+    for (_, name, number, _), net in sheets.read_nets(pages)[0].items():
+        if not name.startswith("["):
+            nets[net].add(f"{name}.{number}")
+    return {" ".join(sorted(pins)) for pins in nets.values() if pins}
+
+
+BOARD = [("R1", "\\UR1", {"1": "VCC", "2": "MID"}), ("R2", "\\UR2", {"1": "MID", "2": "GND"})]
+DIVIDER = [("R1", 100, 100), ("R2", 200, 100), sch_wire((120, 100), (180, 100)), sch_label(150, 100, "mid"), sch_power(80, 100, "VCC"), sch_power(220, 100, "GND", 4, 270)]
+
+
+def test_the_page_keeps_the_circuit_and_uses_the_net_names_of_the_board(tmp_path):
+    pages, done = converted(tmp_path, project(tmp_path, a=DIVIDER), *BOARD)
+    page = pages["a"][-1]
+    assert as_the_client_reads_it(pages) == {"R1.2 R2.1", "R1.1", "R2.2"}
+    names = [r.body for r in page.records if r.type == "ATTR" and r.body["key"] == "NET"]
+    assert {n["value"] for n in names} == {"VCC", "MID", "GND"}  # 图上的标签是小写的 mid，板上是 MID
+    label, = (n for n in names if n["value"] == "MID")
+    assert (label["x"], label["y"], label["valueVisible"]) == (150, 100, True)
+    assert "网络标签改成了 PcbDoc 里的网络名" in str(done.notes.lines() if hasattr(done.notes, "lines") else [str(n) for n in done.notes])
+
+
+def test_schematic_and_board_share_devices_and_identities(tmp_path):
+    """两边的器件、编号、参数都一样，客户端才会认为原理图和 PCB 一致，更新时什么都不改。"""
+    pages, done = converted(tmp_path, project(tmp_path, a=DIVIDER), *BOARD)
+    pcb, page = eprj3.loads(done.files["pcb/b.epcb2"]), pages["a"][-1]
+    on_board = {r.body["attrs"]["Unique ID"]: r.body["attrs"] for r in pcb[-1].records if r.type == "COMPONENT"}
+    seen = 0
+    for c in (r for r in page.records if r.type == "COMPONENT"):
+        own = {key: body["value"] for key, body in attributes(page, c.id).items()}
+        if "Designator" not in own:
+            continue
+        seen += 1
+        there, device = on_board[own["Unique ID"]], next(d for d in pcb if d.uuid == own["Device"])
+        assert device.doc_type == "DEVICE" and device.records[0].body["attributes"]["Symbol"] == own["Symbol"]
+        merged = {**device.records[0].body["attributes"], **there}
+        assert {k: v for k, v in own.items() if k not in ("Designator", "Symbol", "Device") and merged.get(k) != v} == {}
+        assert own["Footprint"] in {d.uuid for d in pages["a"] if d.doc_type == "FOOTPRINT"}
+    assert seen == 2
+    index = json.loads(done.files["b.eprj3"]) if done.files["b.eprj3"].lstrip().startswith("{") else None
+    assert index is None or "a" in json.dumps(index, ensure_ascii=False)
+
+
+def test_unconnected_pads_are_written_only_when_there_is_a_schematic(tmp_path):
+    parts = [("R1", "\\UR1", {"1": "VCC", "2": None})]
+    pages, done = converted(tmp_path, project(tmp_path, a=[("R1", 100, 100), sch_power(80, 100, "VCC")]), *parts)
+    nets = lambda files: {json.loads(r.id)[2]: r.body["padNet"] for r in eprj3.loads(files["pcb/b.epcb2"])[-1].records if r.type == "PAD_NET"}
+    assert nets(done.files) == {"1": "VCC", "2": ""}
+    assert nets(convert(read_pcbdoc(tmp_path / "b.PcbDoc"), ms=0).files) == {"1": "VCC"}
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+@pytest.mark.parametrize("mirrored", [False, True])
+def test_turned_and_mirrored_parts_keep_their_pins_in_place(tmp_path, rotation, mirrored):
+    part = lambda first: sch_part("U1", 100, 200, [("1", 90, 210, 180), ("2", 110, 190, 0), ("3", 105, 215, 90)], "UU1", first=first, rotation=rotation, mirrored=mirrored)
+    pages, _ = converted(tmp_path, project(tmp_path, a=[part]))
+    assert placed_pins(pages["a"]) == {("U1", "1"): [(80, 210)], ("U1", "2"): [(120, 190)], ("U1", "3"): [(105, 225)]}
+
+
+def test_wires_break_where_something_meets_them(tmp_path):
+    """客户端只在端点处连接，所以 T 形的接头、标签处都要断开。"""
+    items = [("R1", 100, 100), ("R2", 200, 100), sch_wire((120, 100), (180, 100)), ("R3", 150, 50), sch_wire((130, 50), (130, 100))]
+    pages, _ = converted(tmp_path, project(tmp_path, a=items), ("R1", "\\UR1", {"1": None, "2": "N"}), ("R2", "\\UR2", {"1": "N", "2": None}), ("R3", "\\UR3", {"1": "N", "2": None}))
+    assert as_the_client_reads_it(pages) == {"R1.2 R2.1 R3.1", "R1.1", "R2.2", "R3.2"}
+    lines = {(r.body["startX"], r.body["endX"]) for r in pages["a"][-1].records if r.type == "LINE" and r.body["startY"] == r.body["endY"]}
+    assert lines == {(120, 130), (130, 180)}
+
+
+def test_several_labels_on_one_wire_all_stay(tmp_path):
+    items = DIVIDER + [sch_label(170, 100, "MID"), ("R3", 300, 100), sch_wire((250, 100), (280, 100)), sch_label(260, 100, "MID")]
+    pages, _ = converted(tmp_path, project(tmp_path, a=items), *BOARD, ("R3", "\\UR3", {"1": "MID", "2": None}))
+    shown = [r.body["x"] for r in pages["a"][-1].records if r.type == "ATTR" and r.body["key"] == "NET" and r.body["value"] == "MID" and r.body["valueVisible"]]
+    assert sorted(shown) == [150, 170, 260] and "R1.2 R2.1 R3.1" in as_the_client_reads_it(pages)
+
+
+def test_things_that_touch_without_a_wire_get_one(tmp_path):
+    """引脚碰引脚、电源直接放在引脚上：Altium 算连上，嘉立创EDA 不算，要补一小段导线。"""
+    items = [("R1", 100, 100), ("R2", 140, 100), sch_power(80, 100, "VCC"), sch_port(160, 100, "OUT", 1)]
+    pages, _ = converted(tmp_path, project(tmp_path, a=items), ("R1", "\\UR1", {"1": "VCC", "2": "MID"}), ("R2", "\\UR2", {"1": "MID", "2": "OUT"}))
+    assert as_the_client_reads_it(pages) == {"R1.2 R2.1", "R1.1", "R2.2"}
+    page, pins = pages["a"][-1], placed_pins(pages["a"])
+    ends = {p for r in page.records if r.type == "LINE" for p in ((r.body["startX"], r.body["startY"]), (r.body["endX"], r.body["endY"]))}
+    assert all(set(pins[k]) <= ends for k in (("[VCC]", "1"), ("[OUT]", "1"), ("R1", "1"), ("R2", "2")))
+
+
+def test_sheets_join_by_net_name_and_the_sheet_symbol_becomes_a_drawing(tmp_path):
+    child = [("R1", 100, 100), sch_port(120, 100, "OUT", 1), sch_power(80, 100, "GND")]
+    top = [lambda first: sch_symbol(300, 300, "A", "Child.SchDoc", "SYMA", [("OUT", 1, 2)], first=first), lambda first: sch_symbol(300, 100, "B", "Child.SchDoc", "SYMB", [("OUT", 1, 2)], first=first),
+           ("R8", 470, 280), sch_wire((400, 280), (450, 280)), ("R9", 470, 80), sch_wire((400, 80), (450, 80))]
+    parts = [("R1_A", "\\SYMA\\UR1", {"1": "GND", "2": "OUT_A"}), ("R1_B", "\\SYMB\\UR1", {"1": "GND", "2": "OUT_B"}), ("R8", "\\UR8", {"1": "OUT_A", "2": None}), ("R9", "\\UR9", {"1": "OUT_B", "2": None})]
+    pages, done = converted(tmp_path, project(tmp_path, top=top, child=child), *parts)
+    assert list(pages) == ["top", "child", "child_2"]  # 用了两次的图写两页，位号用板上的
+    assert as_the_client_reads_it(pages) == {"R1_A.2 R8.1", "R1_B.2 R9.1", "R1_A.1 R1_B.1", "R8.2", "R9.2"}
+    kinds = [r.type for r in pages["top"][-1].records]
+    assert kinds.count("RECT") == 2 and "Child.SchDoc" in [r.body["value"] for r in pages["top"][-1].records if r.type == "TEXT"]
+
+
+def test_a_sheet_used_twice_without_a_board_still_gets_distinct_designators(tmp_path):
+    child = [("R1", 100, 100)]
+    top = [lambda first: sch_symbol(300, 300, "Repeat(CH,1,2)", "Child.SchDoc", "SYMA", [], first=first)]
+    pages, _ = converted(tmp_path, project(tmp_path, top=top, child=child))
+    assert {name for docs in pages.values() for name, _ in placed_pins(docs)} == {"R1_1", "R1_2"}
+
+
+def test_shop_numbers_are_written_where_the_bom_looks_for_them(tmp_path):
+    """嘉立创EDA 出 BOM、下单认的是 Supplier Part。写在别的参数里的立创商城编号，两边都另写一份。"""
+    def given(**parameters):
+        pages, done = converted(tmp_path, project(tmp_path, a=[lambda first: sch_part("R1", 100, 100, [("1", 90, 100, 180)], "UR1", first=first, parameters=parameters)]), ("R1", "\\UR1", {"1": "A"}))
+        own = {k: b["value"] for r in pages["a"][-1].records if r.type == "COMPONENT" for k, b in attributes(pages["a"][-1], r.id).items() if "Designator" in attributes(pages["a"][-1], r.id)}
+        board = next(r.body["attrs"] for r in done.documents[-1].records if r.type == "COMPONENT")
+        assert {k: v for k, v in own.items() if k in keys} == {k: v for k, v in board.items() if k in keys}
+        return tuple(own.get(k) for k in keys)
+
+    keys = "Manufacturer", "Manufacturer Part"
+    assert given(Manufacturer_Name="YAGEO", Manufacturer_Part_Number="CC0603") == ("YAGEO", "CC0603") and given(**{"制造商": "风华", "厂家型号": "0603B"}) == ("风华", "0603B")
+    assert given(Manufacturer="TI", **{"Manufacturer 1": "别家", "PartNumber": "TPS1"}) == ("TI", "TPS1") and given(**{"Manufacturer Part": "", "MPN": "X"}) == (None, "")  # 有这一项、只是空着的，不改
+    keys = "Supplier Part", "Supplier"
+    assert given(**{"LCSC Part #": "C8304"}) == ("C8304", "LCSC") and given(Supplier="LC", SuppliersPartNumber=" C8304 ") == ("C8304", "LC")
+    assert given(**{"Supplier Part": "C17", "LCSC": "C8304"}) == ("C17", None) and given(Value="C104", Supplier="Digi-Key") == (None, "Digi-Key")
+
+
+def test_buses_are_written_as_buses(tmp_path):
+    items = [sch_bus((100, 200), (150, 200), (150, 80)), sch_label(110, 200, "D[0..1]"), ("R1", 200, 100), sch_wire((160, 100), (180, 100)), sch_label(165, 100, "D0"),
+             {"RECORD": 37, "OwnerPartId": -1, "Location.X": 160, "Location.Y": 100, "Corner.X": 150, "Corner.Y": 110, "LineWidth": 1}]
+    pages, _ = converted(tmp_path, project(tmp_path, a=items), ("R1", "\\UR1", {"1": "D0", "2": None}))
+    page = pages["a"][-1]
+    bus, = (r for r in page.records if r.type == "BUS")
+    assert attributes(page, bus.id)["NET"]["value"] == "D[0:1]" and sum(r.type == "LINE" and r.body["lineGroup"] == bus.id for r in page.records) == 2
+    assert [r.body["points"] for r in page.records if r.type == "POLY"] == [[{"x": 160, "y": 100}, {"x": 150, "y": 110}]]
+    assert as_the_client_reads_it(pages) == {"R1.1", "R1.2"}
+
+
+def test_chips_with_several_units_and_no_erc_marks(tmp_path):
+    """每个部件的记录里都存着全部部件的引脚。电源直接放在其中一个的引脚上，那个引脚要缩短，两个部件仍然用同一个符号。"""
+    def unit(n, x):
+        def make(first):
+            records = sch_part("U1", x, 0, [("1", x, 0, 0), ("2", x, 0, 0)], f"UNIT{n}", first=first, part=n, parts=2)
+            records[1]["OwnerPartId"], records[2]["OwnerPartId"] = 1, 2
+            return records
+        return make
+
+    pages, _ = converted(tmp_path, project(tmp_path, a=[("R1", 500, 500), unit(1, 100), ("R2", 130, 0), unit(2, 300), {"RECORD": 22, "Location.X": 310, "Location.Y": 0}]))
+    page = pages["a"][-1]
+    chips = [r for r in page.records if r.type == "COMPONENT" and attributes(page, r.id).get("Designator", {}).get("value") == "U1"]
+    assert len(chips) == 2 and len({attributes(page, c.id)["Symbol"]["value"] for c in chips}) == 1 and len({c.body["partId"] for c in chips}) == 2
+    assert len({attributes(page, c.id)["Unique ID"]["value"] for c in chips}) == 1  # 同一个器件的两个部件
+    marks = [r.body for r in page.records if r.type == "ATTR" and r.body["key"] == "NO_CONNECT"]
+    assert [m["value"] for m in marks] == ["yes"] and marks[0]["parentId"].startswith(chips[1].id)
+
+
+def test_title_block_texts_are_filled_in(tmp_path):
+    frame = [{"RECORD": 39, "FileName": "公司模板.SchDot"}, {"RECORD": 4, "owner": 0, "Text": "=Title", "Location.X": 10, "Location.Y": 10}, {"RECORD": 4, "owner": 0, "Text": "=SheetNumber", "Location.X": 10, "Location.Y": 20},
+             {"RECORD": 41, "Name": "Title", "Text": "电源板"}, sch_wire((0, 0), (100, 0)) | {"owner": 0}]
+    pages, _ = converted(tmp_path, project(tmp_path, a=frame))
+    symbol = next(d for d in pages["a"] if d.doc_type == "SYMBOL" and d.records[0].body["docType"] == 20)
+    assert symbol.records[0].body["title"] and {"电源板", "1"} <= {r.body["value"] for r in symbol.records if r.type == "TEXT"}
+    assert not any(r.type in ("WIRE", "LINE") for r in pages["a"][-1].records)  # 图框里的线不接电
+
+
+def test_expressions_that_go_round_in_circles_are_left_alone():
+    values = {"title": "=Title", "a": "=B", "b": "=A", "rev": "2", "full": "='V' + Rev"}
+    look = lambda name: values.get(name.lower())
+    assert resolve("=Rev", look) == "2" and resolve("=Full", look) == "V2" and resolve("=缺", look) == "=缺" and resolve("普通", look) == "普通"
+    assert resolve("=A", look).startswith("=") and resolve("=Title", look).startswith("=")
+
+
+def test_overlined_names():
+    assert overlined("R\\S\\T\\") == "~RST~" and overlined("E\\N\\A") == "~EN~A" and overlined("PLAIN") == "PLAIN"
+
+
+@pytest.mark.parametrize("bits", [1, 4, 8, 24, 32])
+def test_bitmaps_become_png(bits):
+    """左下角红，右上角蓝。标准库没有 PNG 的读取，这里自己解开看像素。"""
+    import base64
+    import zlib
+
+    width, height = 3, 2
+    red, blue, white = (0, 0, 255), (255, 0, 0), (255, 255, 255)  # BMP 里是蓝绿红
+    rows = [[red, white, white], [white, white, blue]] if bits != 1 else [[red, blue, blue], [blue, blue, blue]]
+    table = [red, blue] if bits == 1 else [white, red, blue]
+    packed = b""
+    for row in rows:
+        if bits >= 24:
+            line = b"".join(bytes(c) + b"\0" * (bits // 8 - 3) for c in row)
+        else:
+            value = 0
+            for c in row:
+                value = value << bits | table.index(c)
+            pad = -len(row) * bits % 8
+            line = (value << pad).to_bytes((len(row) * bits + pad) // 8, "big")
+        packed += line + b"\0" * (-len(line) % 4)
+    palette = b"".join(bytes(c) + b"\0" for c in table) if bits <= 8 else b""
+    offset = 54 + len(palette)
+    bmp = b"BM" + struct.pack("<IHHI", offset + len(packed), 0, 0, offset) + struct.pack("<IiiHHIIiiII", 40, width, height, 1, bits, 0, len(packed), 0, 0, len(table) if bits <= 8 else 0, 0) + palette + packed
+    png = base64.b64decode(picture(bmp).split(",", 1)[1])
+    raw = zlib.decompress(png[png.index(b"IDAT") + 4 : png.index(b"IEND") - 8])
+    pixel = lambda x, y: tuple(raw[y * (width * 3 + 1) + 1 + 3 * x :][:3])
+    assert pixel(0, 1) == (255, 0, 0) and pixel(2, 0) == (0, 0, 255)
+
+
+def test_pictures_that_cannot_be_read_are_left_out():
+    assert picture(b"") == "" and picture(b"BM\0\0") == "" and picture(b"\x89PNG....").startswith("data:image/png")
+
+
+# ---- 真实的工程 ----
+
+
+@pytest.mark.parametrize("case_id, count, pins, loose", [("C1", 4, 140, set()), ("C2", 1, 71, {"R3", "TP7", "NetCboot_1", "NetRpg_1"}), ("C3", 7, 672, set()), ("C4", 1, 711, set())])
+def test_real_projects_keep_every_connection_of_the_board(case_id, count, pins, loose):
+    """从写出的图页里把网表读回来，每个引脚的网络名都要和 PcbDoc 里 Altium 自己存的一样。"""
+    path = load_cases()[case_id].pcbdoc_path(default_data_dir())
+    if not path.is_file() or not list(path.parent.glob("sch/*.SchDoc")):
+        pytest.skip(f"{case_id} 的原理图未下载")
+    board = read_pcbdoc(path)
+    design, others = find_schematic(path, board)
+    assert (len(design.schematic.pages), design.match.matched, design.match.different, others) == (count, pins, [], {})
+    done = convert(board, schematic=design, ms=0)
+    pcb = next(d for d in done.documents if d.doc_type == "PCB")
+    unique = {r.body["attrs"]["Unique ID"]: r.id for r in pcb.records if r.type == "COMPONENT"}
+    on_board = {(json.loads(r.id)[1], json.loads(r.id)[2]): r.body["padNet"] for r in pcb.records if r.type == "PAD_NET"}
+    compared, missing = 0, set()
+    for uid, (props, found) in sheets.parts_of(sheets.pages_of(done.files)).items():
+        if uid not in unique:
+            missing.add(props["Designator"])
+            continue
+        for number, net in found.items():
+            if (key := (unique[uid], number)) in on_board:
+                compared += 1
+                assert net == on_board[key], (props["Designator"], number)
+    assert (compared, missing) == (pins, loose)
+    for name, text in done.files.items():  # 引用的符号、器件、封装都在同一个文件里
+        if name.endswith(".esch2"):
+            docs = eprj3.loads(text)
+            here = {d.uuid for d in docs}
+            assert {r.body["value"] for r in docs[-1].records if r.type == "ATTR" and r.body["key"] in ("Symbol", "Device", "Footprint")} <= here
+            assert [d.doc_type for d in docs] == sorted((d.doc_type for d in docs), key=["SYMBOL", "FOOTPRINT", "DEVICE", "SCH_PAGE"].index)

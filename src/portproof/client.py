@@ -493,6 +493,31 @@ if (rebuild) {
 }
 return { count, comps, pads, drc, strings, descriptions, groups, gerber, rebuilt };
 """
+# 读出原理图的网表，再按它更新 PCB，看板子变了没有。严重错误会让客户端不肯更新，把它们也带回来
+_READ_SCHEMATIC = _OPEN + """
+const sheets = await within(eda.dmt_Schematic.getAllSchematicsInfo());
+if (!(sheets && sheets.length)) throw new Error('客户端没有读到原理图');
+const page = await within(eda.dmt_EditorControl.openDocument(sheets[0].page[0].uuid));
+if (!await within(eda.dmt_EditorControl.waitForDocumentReady(page, patience))) stuck();
+if (eda.sch_Document.waitForAllDocsConsistent) await within(eda.sch_Document.waitForAllDocsConsistent());
+const file = await eda.sch_ManufactureData.getNetlistFile('netlist', 'JLCEDA'), netlist = file ? await file.text() : null;
+let problems = [];
+try { problems = await eda.sch_Drc.check(true, false, true); } catch (e) {}  // 只用来说明原因，没有也行
+await within(eda.dmt_EditorControl.openDocument(pcb.uuid));
+await within(eda.dmt_EditorControl.waitForDocumentReady(tab, patience));
+const snapshot = async () => {
+  const owner = new Map(), parts = await eda.pcb_PrimitiveComponent.getAll(), count = {};
+  for (const c of parts) for (const p of (await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId())) || []) owner.set(p.getState_PrimitiveId(), c.getState_PrimitiveId());
+  for (const [k, p] of Object.entries({LINE: 'Line', ARC: 'Arc', VIA: 'Via', FILL: 'Fill', POUR: 'Pour'})) count[k] = (await eda['pcb_Primitive' + p].getAllPrimitiveId()).length;
+  return { count, comps: parts.map(c => [c.getState_PrimitiveId(), c.getState_Designator(), c.getState_X(), c.getState_Y(), c.getState_Rotation(), c.getState_Layer()]),
+    pads: (await eda.pcb_PrimitivePad.getAll()).map(p => [p.getState_PrimitiveId(), p.getState_PadNumber(), p.getState_X(), p.getState_Y(), p.getState_Net() || '', owner.get(p.getState_PrimitiveId()) || '']) };
+};
+const before = await snapshot(), result = { pages: sheets.map(s => s.page.map(p => p.name)), netlist, problems: Array.isArray(problems) ? problems : [], before, updated: null, after: null };
+if (!eda.pcb_Document.importChanges) return { ...result, untried: '这一版客户端没有按原理图更新 PCB 的接口' };
+const late = Symbol(), done = await Promise.race([eda.pcb_Document.importChanges(undefined, true), new Promise(r => setTimeout(() => r(late), 120000))]);
+if (done === late) return { ...result, untried: '按原理图更新 PCB，两分钟没有做完' };
+return { ...result, updated: Boolean(done), after: await snapshot() };
+"""
 _MOVE_AND_SAVE = _OPEN + f"""
 const c = comps[0];
 if (!c) throw new Error('客户端没有读到任何器件');
@@ -544,6 +569,11 @@ def read_and_export(client: Client, index: Path, rebuild: bool, system_fonts: bo
 def move_save_reopen(client: Client, index: Path) -> tuple[dict, dict]:
     """把第一个器件移动 MOVE，保存、关闭，在新窗口里重新打开。返回移动前和重开后读到的内容。"""
     return client.run(index, _MOVE_AND_SAVE), client.run(index, _READ)
+
+
+def read_schematic(client: Client, index: Path) -> dict:
+    """打开工程，读出原理图的网表和检查结果，再按原理图更新 PCB，返回更新前后板上的器件和焊盘。不保存。"""
+    return client.run(index, _READ_SCHEMATIC)
 
 
 def unpack(archive: str, folder: Path) -> Path:

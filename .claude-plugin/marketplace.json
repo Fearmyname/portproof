@@ -6,7 +6,7 @@
     {
       "name": "portproof",
       "source": "./",
-      "description": "把 Altium Designer 的 PCB 迁移到嘉立创EDA 专业版，并核对转换前后是否等价"
+      "description": "把 Altium Designer 的 PCB 和原理图迁移到嘉立创EDA 专业版，并核对转换前后是否等价"
     }
   ]
 }

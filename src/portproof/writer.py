@@ -30,6 +30,7 @@ from .masks import Masks, Opening, grown
 from .notes import ASSUMED, CHANGED, LOST, PENDING, Notes
 from .planes import Plane, solve_plane
 from .rules import PourGaps, RuleSet, translate, without_rules
+from .schematic import Design
 from .ir import (
     BOTTOM_LAYER,
     FORBID_COPPER,
@@ -1359,9 +1360,10 @@ def convert(
     name: str | None = None,
     template: str | None = None,
     ms: int | None = None,
+    schematic: Design | None = None,
 ) -> Conversion:
     """把一块板转换成 .eprj3 工程。template 是客户端新建空工程里 PCB 文件（.epcb2）的文本，
-    用它的层、规则、画布等模板记录；不给时用内置的最小模板（只有层和画布）。"""
+    用它的层、规则、画布等模板记录；不给时用内置的最小模板（只有层和画布）。给了 schematic 的，原理图写进同一个工程，和 PCB 共用器件。"""
     stem = Path(board.path).stem if board.path else "board"
     name = name or project_name(stem)
     pcb_title = _file_title(stem)
@@ -1434,11 +1436,24 @@ def convert(
         fp.count += 1
         inst.footprint = fp
 
-    # ---- 器件：库引用、封装和描述都相同的器件共用一个 DEVICE 文档
-    devices: dict[tuple[str, str, str], tuple[str, str, Document]] = {}
+    # ---- 原理图上对应的器件，和它的符号
+    drawn, found, symbols, parameters = None, None, {}, {}
+    if schematic is not None:
+        from .schwriter import SchematicWriter
+
+        found = schematic.match
+        drawn = SchematicWriter(schematic, ids, client, owner, ms, conv.notes)
+        for (page, index), comp in found.component.items():
+            if comp not in symbols:
+                part = next(p for p in schematic.schematic.pages[page].sheet.parts if p.index == index)
+                symbols[comp], parameters[comp] = drawn.part_symbol(page, part), {key: value for key, value, _ in drawn.attributes(page, part)}
+
+    # ---- 器件：库引用、封装、描述和符号都相同的器件共用一个 DEVICE 文档
+    devices: dict[tuple[str, ...], tuple[str, str, Document]] = {}
     device_titles: Counter = Counter()
     for inst in sorted(instances, key=lambda i: natural_key(i.comp.designator)):
-        key = _device_key(inst)
+        symbol = symbols.get(inst.comp.index)
+        key = _device_key(inst, symbol)
         if key in devices:
             continue
         device_titles[key[0]] += 1
@@ -1460,6 +1475,7 @@ def convert(
                 "Description": inst.comp.description,
                 "Add into BOM": "yes",
                 "Convert to PCB": "yes",
+                **({"Symbol": symbol.uuid, "SymbolName": json.dumps({"name": symbol.title, "uuid": symbol.uuid, "source": ""}, ensure_ascii=False, separators=(",", ":"))} if symbol else {}),
             },
         })
         devices[key] = (uuid, title, doc)
@@ -1489,9 +1505,15 @@ def convert(
     else:
         conv.note(LOST, "没有板框，或者板框围不成一块，未写出")
 
+    device_of, unique = {}, {}
     for k, inst in enumerate(sorted(instances, key=lambda i: i.comp.index), 1):
-        dev_uuid, dev_title, _ = devices[_device_key(inst)]
-        _component_block(pcb, inst, texts_of[inst.comp.index], k, ids, conv, dev_uuid, dev_title)
+        device_of[inst.comp.index] = dev_uuid, dev_title, _ = devices[_device_key(inst, symbols.get(inst.comp.index))]
+        unique[inst.comp.index] = f"gge{k}"
+        # 器件的参数，与器件文档里相同的不用写。原理图和 PCB 上写得一样，客户端才认为两边一致
+        usual = devices[_device_key(inst, symbols.get(inst.comp.index))][2].records[0].body["attributes"]
+        own = parameters.get(inst.comp.index)
+        extra = None if own is None else {key: value for key, value in own.items() if usual.get(key) != value}
+        _component_block(pcb, inst, texts_of[inst.comp.index], unique[inst.comp.index], ids, conv, dev_uuid, dev_title, extra)
 
     board_frame = Frame(conv.layers)
     for p in free["pads"]:
@@ -1524,9 +1546,11 @@ def convert(
     counts = Counter()
     for doc in documents:
         counts.update(r.type for r in doc.records)
+    sheets = drawn.write(pcb_title, board_uuid, device_of, unique, found.component, {fp.uuid: fp.doc for fp in footprints}) if drawn else None
     files = {
-        f"{name}.eprj3": _index(name, pcb_title, pcb_uuid, board_uuid, owner, ms),
+        f"{name}.eprj3": _index(name, pcb_title, pcb_uuid, board_uuid, owner, ms, sheets),
         f"pcb/{pcb_title}.epcb2": eprj3.dumps(documents),
+        **(sheets.files if sheets else {}),
     }
     return Conversion(
         name=name,
@@ -1713,9 +1737,10 @@ def _pours(pcb: Document, ids: IdMaker, conv: Converter) -> None:
         conv.note(PENDING, "网格状的铺铜，以及画在阻焊、丝印等层上的铺铜，照灌好的样子写，不能重新灌", fixed)
 
 
-def _device_key(inst: _Instance) -> tuple[str, str, str]:
+def _device_key(inst: _Instance, symbol=None) -> tuple[str, ...]:
     """描述也要算进去：C4 的 R8 与别的电阻库引用、封装都相同，描述不同。"""
-    return inst.comp.library_reference or inst.comp.footprint, inst.footprint.uuid, inst.comp.description
+    key = inst.comp.library_reference or inst.comp.footprint, inst.footprint.uuid, inst.comp.description
+    return (*key, symbol.uuid) if symbol else key
 
 
 def _add_item(doc: Document, ids: IdMaker, kind: str, index: int, item: Item, part: int = 0) -> None:
@@ -1777,7 +1802,8 @@ def _attr(cid: str, local: str, key: str, value: str, z: int, text: dict | None,
     return cid + local, body
 
 
-def _component_block(pcb: Document, inst: _Instance, shown: dict, k: int, ids: IdMaker, conv: Converter, dev_uuid: str, dev_title: str) -> None:
+def _component_block(pcb: Document, inst: _Instance, shown: dict, unique: str, ids: IdMaker, conv: Converter, dev_uuid: str, dev_title: str, parameters: dict[str, str] | None) -> None:
+    """parameters：器件在原理图上的参数；原理图上没有这个器件的为 None。"""
     comp, fp = inst.comp, inst.footprint
     cid = ids.hex16("component", comp.index)
     place = Placement.of(comp)
@@ -1786,7 +1812,7 @@ def _component_block(pcb: Document, inst: _Instance, shown: dict, k: int, ids: I
         "partitionId": "", "groupId": 0, "layerId": E_BOTTOM if place.bottom else E_TOP,
         "x": num(place.x), "y": num(place.y), "angle": num(place.angle, 6),
         "attrs": {
-            "Reuse Block": "", "Group ID": "", "Channel ID": "", "Unique ID": f"gge{k}",
+            "Reuse Block": "", "Group ID": "", "Channel ID": "" if parameters is None else unique, "Unique ID": unique, **(parameters or {}),
             "DeviceName": json.dumps({"name": dev_title, "source": "", "uuid": dev_uuid}, ensure_ascii=False, separators=(",", ":")),
         },
         "locked": False, "zIndex": -1, "pinSwap": False,
@@ -1809,9 +1835,9 @@ def _component_block(pcb: Document, inst: _Instance, shown: dict, k: int, ids: I
     for attr_id, body in attrs:
         pcb.add("ATTR", attr_id, body)
     for j, item in enumerate(inst.items, 1):
-        if item.type == "PAD" and item.net:
+        if item.type == "PAD" and (item.net or parameters is not None):  # 有原理图时，没有接线的焊盘也写一条空的，否则客户端说两边的网表不一致
             pcb.add("PAD_NET", json.dumps(["PAD_NET", cid, item.num, f"e{j}"], ensure_ascii=False, separators=(",", ":")), {
-                "partitionId": "", "padNet": item.net, "padLen": None, "propagationDelay": None, "attrsMap": {},
+                "partitionId": "", "padNet": item.net or "", "padLen": None, "propagationDelay": None, "attrsMap": {},
             })
 
 
@@ -1875,7 +1901,8 @@ def _pcb_preamble(board: Board, layers: LayerMap, pcb_uuid: str, board_uuid: str
     return pcb
 
 
-def _index(name: str, pcb_title: str, pcb_uuid: str, board_uuid: str, owner: str, ms: int) -> str:
+def _index(name: str, pcb_title: str, pcb_uuid: str, board_uuid: str, owner: str, ms: int, drawn=None) -> str:
+    """drawn：原理图，见 schwriter.SchematicFiles。"""
     stamp = datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d %H:%M:%S")
     index = {
         "name": name,
@@ -1899,8 +1926,9 @@ def _index(name: str, pcb_title: str, pcb_uuid: str, board_uuid: str, owner: str
         "config": {"defaultSheet": "", "settings": {}},
         "profile": {
             "boards": {board_uuid: {"uuid": board_uuid, "title": "Board1", "zIndex": 1}},
-            "schematics": {},
-            "sheets": {},
+            "schematics": {drawn.uuid: {"uuid": drawn.uuid, "name": drawn.title, "board": board_uuid, "source": "", "version": str(ms), "updateTime": ms}} if drawn else {},
+            "sheets": {uuid: {"uuid": uuid, "title": title, "schematic_uuid": drawn.uuid, "zIndex": k, "source": "", "version": str(ms), "updateTime": ms}
+                       for k, (uuid, title) in enumerate(drawn.sheets if drawn else (), 1)},
             "pcbs": {pcb_uuid: {
                 "uuid": pcb_uuid, "title": pcb_title, "board": board_uuid, "parent_uuid": "",
                 "source": "", "version": str(ms), "updateTime": ms,

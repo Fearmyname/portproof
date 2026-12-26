@@ -1,18 +1,22 @@
-"""找文件：用户说的是哪块板，它的原厂制造文件在哪里。"""
+"""找文件：用户说的是哪块板，它的原理图和原厂制造文件在哪里。"""
 
 from __future__ import annotations
 
+import contextlib
 import re
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
+from .cfb import CFBError
 from .excellon import ExcellonError
 from .gerber import GerberError
 from .ir import Board
 from .precheck import FabSet, PrecheckError, load_sources, precheck
 from .project import is_result
+from .schdoc import SchDocError
+from .schematic import Design, SchematicError, arrange, listed_boards, open_project, related
 
 _GERBER_NAME = re.compile(r"\.(gtl|gbl|gbr|ger)$", re.IGNORECASE)
 _FAB_FOLDER = re.compile(r"gerber|fab|output|cam|制造|生产|光绘|打样", re.IGNORECASE)
@@ -95,7 +99,7 @@ def locate(target: str | Path) -> Path:
     boards, root = belonging(path)
     if path.is_file() and path.suffix.lower() != ".prjpcb":
         if path.suffix.lower() == ".schdoc":
-            raise LocateError(f"{path.name} 是原理图。目前只能迁移 PCB，请给 .PcbDoc 文件")
+            raise LocateError(f"{path.name} 是原理图。请给这块板的 .PcbDoc 文件，放在旁边的原理图会一起迁移")
         return path
     if not path.exists():
         near = boards_in(path.parent) if path.parent.is_dir() and path.parent != path else []
@@ -106,6 +110,65 @@ def locate(target: str | Path) -> Path:
     if not boards:
         raise LocateError(f"{path} 里没有 .PcbDoc 文件")
     raise LocateError(f"{path} 里有 {len(boards)} 个 PcbDoc，请指定一个：{listed(boards, root)}")
+
+
+# ---- 原理图 ----
+
+_SCH_FOLDER = re.compile(r"sch|原理图|电路图", re.IGNORECASE)
+_MAX_SHEETS = 80  # 旁边散放的 .SchDoc 最多看这么多个，离得近的先看
+
+
+def open_schematic(path: Path, board: Board) -> Design:
+    """用户指定的原理图：.PrjPcb、.SchDoc，或者放着 .SchDoc 的文件夹。对不上的报错。"""
+    path = as_path(path)
+    if path.is_dir():
+        projects = [p for p in walk(path, 3, [_MAX_FILES]) if p.suffix.lower() == ".prjpcb"]
+        sheets = [p for p in walk(path, 3, [_MAX_FILES]) if p.suffix.lower() == ".schdoc"]
+        design = Design.of(open_project(projects[0]), board, projects[0]) if len(projects) == 1 else Design.of(arrange(related(sheets, board) or sheets), board)
+    elif path.suffix.lower() == ".prjpcb":
+        design = Design.of(open_project(path), board, path)
+    elif path.is_file():
+        design = Design.of(arrange([path]), board)
+    else:
+        raise LocateError(f"找不到原理图 {path}")
+    if not design.fits(board):
+        raise SchematicError(f"{path.name} 与 {Path(board.path).name} 对不上：板上的 {len(board.components)} 个器件，图上只找到 {len(set(design.match.component.values()))} 个")
+    return design
+
+
+def find_schematic(pcbdoc: Path, board: Board) -> tuple[Design | None, dict[Path, str]]:
+    """这块板子的原理图，以及看过但没有采用的和原因。
+
+    先看登记着这个 PcbDoc 的工程（.PrjPcb），再看旁边散放的 .SchDoc。图上的器件和 PcbDoc 里记的编号对得上才算，
+    文件夹里放着几块板子，也不会拿错。
+    """
+    near, others = list(walk(pcbdoc.parent, 3, [_MAX_FILES])), {}
+    above = [p for folder in list(pcbdoc.parent.parents)[:2] for p in walk(folder, 0, [_MAX_FILES])]
+    projects = [p for p in near + above if p.suffix.lower() == ".prjpcb"]
+    projects.sort(key=lambda p: pcbdoc.name.lower() not in listed_boards(p))
+    for project in projects[:_MAX_CANDIDATES]:
+        try:
+            design = Design.of(open_project(project), board, project)
+        except (SchDocError, SchematicError, CFBError, OSError) as exc:
+            others[project] = str(exc)
+            continue
+        if design.fits(board):
+            return design, others
+        others[project] = "里面的原理图与这块板子对不上"
+    sheets = [p for p in near if p.suffix.lower() == ".schdoc"]
+    if not sheets:
+        with contextlib.suppress(OSError):
+            for folder in sorted(d for d in pcbdoc.parent.parent.iterdir() if d.is_dir() and d != pcbdoc.parent and _SCH_FOLDER.search(d.name) and not is_result(d)):
+                sheets += [p for p in walk(folder, 2, [_MAX_FILES]) if p.suffix.lower() == ".schdoc"]
+    if sheets and not any(p in others for p in projects):
+        try:
+            chosen = related(sorted(sheets, key=lambda p: len(p.parts))[:_MAX_SHEETS], board)
+            if chosen and (design := Design.of(arrange(chosen), board)).fits(board):
+                return design, others
+            others[sheets[0].parent] = "里面的原理图与这块板子对不上"
+        except (SchDocError, SchematicError, CFBError, OSError) as exc:
+            others[sheets[0].parent] = str(exc)
+    return None, others
 
 
 # ---- 原厂制造文件 ----

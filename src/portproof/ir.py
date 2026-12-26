@@ -230,6 +230,7 @@ class Component:
     source_designator: str = ""  # 原理图里的位号（SOURCEDESIGNATOR），可能与板上的不同
     name_on: bool = True  # 位号文字是否显示（NAMEON）
     comment_on: bool = False  # 注释文字是否显示（COMMENTON）
+    source_id: str = ""  # 对应原理图上哪个器件：依次是经过的图纸符号和器件自己的编号，例如 \\EFBXKIVJ\\KNEGNDED
 
 
 @dataclass(frozen=True)

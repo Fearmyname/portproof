@@ -11,10 +11,13 @@ from pathlib import Path
 
 from . import certificate, client as eda
 from .ir import Board
-from .locate import find_fab
+from .locate import find_fab, find_schematic, open_schematic
 from .pcbdoc import read_pcbdoc
 from .precheck import FabSet, PrecheckError
 from .project import find_project, project_digest, read_record, sha256, write_record
+from .schdoc import SchDocError
+from .schematic import Design, SchematicError, arrange, open_project
+from .schverify import SchematicReport
 from .verify import Certificate, VerifyError, verify
 from .writer import Conversion, convert
 
@@ -50,6 +53,35 @@ def nearby_fab(source: Path, board: Board, progress: Progress = _quiet) -> FabSe
         progress(f"没有采用 {path}：{reason}")
     progress(("" if others else "附近没有原厂制造文件，") + "改用 PcbDoc 的读取结果作参照")
     return found
+
+
+def describe(drawing: SchematicReport) -> str:
+    """找到了哪些原理图，一句话。"""
+    if drawing.design is None:
+        return drawing.trouble
+    design = drawing.design
+    return f"{len(design.schematic.pages)} 页" + (f"（{design.project.name}）" if design.project else f"（{'、'.join(p.name for p in design.files[:3])}{' 等' if len(design.files) > 3 else ''}）")
+
+
+def nearby_schematic(source: Path, board: Board, progress: Progress = _quiet) -> SchematicReport:
+    """PcbDoc 附近的原理图。没有找到、没有采用的，说明原因，照样迁移 PCB。"""
+    progress("找原理图")
+    design, others = find_schematic(source, board)
+    if design is None:
+        reason = "；".join(f"{path.name}：{why}" for path, why in list(others.items())[:3]) or "附近没有找到这块板子的 .SchDoc"
+        progress(f"只迁移 PCB。{reason}")
+        return SchematicReport(None, f"没有迁移：{reason}")
+    found = SchematicReport(design)
+    progress(f"找到原理图 {describe(found)}")
+    for name in design.schematic.missing[:3]:
+        progress(f"原理图里引用的 {name} 没有找到")
+    return found
+
+
+def _drawing(source: Path, board: Board, given: Path | None, search: bool, progress: Progress) -> SchematicReport:
+    if given is not None:
+        return SchematicReport(open_schematic(given, board))
+    return nearby_schematic(source, board, progress) if search else SchematicReport(None, "没有迁移：按要求只转 PCB")
 
 
 def _reference(source: Path, board: Board, fab: Path | None, search: bool, progress: Progress) -> Path | FabSet | None:
@@ -101,31 +133,48 @@ def output_folder(wanted: Path, client: str | Path | None = None, *, replace_ver
 # ---- 流程 ----
 
 
-def write_project(conversion: Conversion, source: Path, out: Path, client: str | Path | None = None) -> tuple[Path, Path]:
+def origin(design: Design | None) -> dict | None:
+    """写进转换记录的：原理图取自哪里。"""
+    return design and {"project": str(design.project.resolve()) if design.project else None, "files": [str(p.resolve()) for p in design.files]}
+
+
+def convert_all(board: Board, drawing: SchematicReport | None, progress: Progress = _quiet) -> Conversion:
+    """转换 PCB 和原理图。原理图出了意外，不能连累 PCB：只转换 PCB，把原因写进证书。"""
+    if drawing is None or drawing.design is None:
+        return convert(board)
+    try:
+        return convert(board, schematic=drawing.design)
+    except Exception as exc:  # noqa: BLE001
+        drawing.design, drawing.trouble = None, f"没有迁移：转换原理图时程序出错（{type(exc).__name__}：{exc}），请到 {certificate.ISSUES} 反馈"
+        progress(f"原理图{drawing.trouble}")
+        return convert(board)
+
+
+def write_project(conversion: Conversion, source: Path, out: Path, client: str | Path | None = None, design: Design | None = None) -> tuple[Path, Path]:
     """只转换、不核对时，把工程写到 out 下，返回 (输出目录, 工程目录)。没核对过的，不能顶替已经核对过的结果。"""
     folder = output_folder(out, client, replace_verified=False)
     project = conversion.write(folder)
-    write_record(project, source, conversion.notes.to_list())
+    write_record(project, source, conversion.notes.to_list(), origin(design))
     return folder, project
 
 
-def run(board: Board, source: Path, out: Path, *, fab: Path | FabSet | None, client: str | Path | None = None, show: bool = False,
+def run(board: Board, source: Path, out: Path, *, fab: Path | FabSet | None, drawing: SchematicReport | None = None, client: str | Path | None = None, show: bool = False,
         progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
     """转换 board，核对并出证书，写到 out 下。没有客户端时只转换，证书的结论是没有验完。
 
     全程在临时目录里做，做完才放进 out：不管在哪一步中断，用户的文件夹里都不会出现没有核对过的半成品。
     """
     progress("转换")
-    conversion = convert(board)
+    conversion = convert_all(board, drawing, progress)
     notes = conversion.notes.to_list()
     with eda.workspace() as temp:
         staged = Path(temp) / "result"
         draft = conversion.write(staged)
-        write_record(draft, source, notes)
+        write_record(draft, source, notes, origin(drawing and drawing.design))
         progress("连接嘉立创EDA")
         try:
             with eda.Client(client, stop) as app:
-                cert = verify(board, source, draft, fab=fab, client=app, notes=notes, exported=staged / "gerber", progress=progress)
+                cert = verify(board, source, draft, fab=fab, client=app, notes=notes, exported=staged / "gerber", schematic=drawing, progress=progress)
                 result = _publish(cert, staged, draft, out, client)
                 if show:
                     progress("打开工程")
@@ -137,7 +186,7 @@ def run(board: Board, source: Path, out: Path, *, fab: Path | FabSet | None, cli
                 return result
         except eda.ClientError as exc:
             progress(f"客户端没法用：{exc}")
-            cert = verify(board, source, draft, fab=fab, notes=notes)
+            cert = verify(board, source, draft, fab=fab, notes=notes, schematic=drawing)
             cert.trouble = str(exc)
             for item in cert.checks:
                 item.summary = "客户端没法用，没有做"
@@ -156,16 +205,31 @@ def _publish(cert: Certificate, staged: Path, draft: Path, out: Path, client: st
     return Result(folder, cert.project, cert, folder / "certificate.json", folder / "certificate.html")
 
 
-def migrate(source: Path, out: Path | None = None, *, fab: Path | None = None, search: bool = True, client: str | Path | None = None, show: bool = False,
-            codepage: str | None = None, progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
-    """迁移一块板的全部步骤。没有指定 fab、search 为真时，在 PcbDoc 附近找原厂制造文件。"""
+def migrate(source: Path, out: Path | None = None, *, fab: Path | None = None, search: bool = True, schematic: Path | None = None, search_schematic: bool = True,
+            client: str | Path | None = None, show: bool = False, codepage: str | None = None, progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
+    """迁移一块板的全部步骤。没有指定 fab、search 为真时，在 PcbDoc 附近找原厂制造文件；原理图也一样。"""
     progress("读取 PcbDoc")
     board = read_pcbdoc(source, codepage=codepage)
+    drawing = _drawing(source, board, schematic, search_schematic, progress)
     fab = _reference(source, board, fab, search, progress)
-    return run(board, source, out or default_folder(source), fab=fab, client=client, show=show, progress=progress, stop=stop)
+    return run(board, source, out or default_folder(source), fab=fab, drawing=drawing, client=client, show=show, progress=progress, stop=stop)
 
 
-def check(project: Path, source: Path | None = None, out: Path | None = None, *, fab: Path | None = None, search: bool = True, client: str | Path | None = None,
+def _recorded(record: dict | None, project: Path, board: Board) -> SchematicReport | None:
+    """核对已有的工程时，原来的原理图。转换记录里写着取自哪里。"""
+    if not any((project / "sch").rglob("*.esch2")):
+        return None
+    origin = (record or {}).get("schematic")
+    if not origin:
+        return SchematicReport(None, "没有核对：工程里有原理图，但不知道它是从哪里来的，用 --schematic 指定原来的")
+    try:
+        found = origin["project"] and Path(origin["project"])
+        return SchematicReport(Design.of(open_project(found) if found else arrange([Path(p) for p in origin["files"]]), board, found or None))
+    except (SchDocError, SchematicError, OSError) as exc:
+        return SchematicReport(None, f"没有核对：原来的原理图读不了（{exc}）")
+
+
+def check(project: Path, source: Path | None = None, out: Path | None = None, *, fab: Path | None = None, search: bool = True, schematic: Path | None = None, client: str | Path | None = None,
           codepage: str | None = None, progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
     """核对一个已有的工程，出证书，写在工程目录旁边。由本工具转换的工程，源文件可以不给。
 
@@ -183,10 +247,11 @@ def check(project: Path, source: Path | None = None, out: Path | None = None, *,
     board = read_pcbdoc(source, codepage=codepage)
     fab = _reference(source, board, fab, search, progress)
     notes = record["notes"] if record and record.get("sha256") == sha256(source) else None
+    drawing = SchematicReport(open_schematic(schematic, board)) if schematic is not None else _recorded(record, project, board)
     out = out or project.resolve().parent
     progress("连接嘉立创EDA")
     with eda.Client(client, stop) as app:
-        cert = verify(board, source, project, fab=fab, client=app, notes=notes, converted=record is not None, progress=progress)
+        cert = verify(board, source, project, fab=fab, client=app, notes=notes, converted=record is not None, schematic=drawing, progress=progress)
     if record and record.get("digest"):
         cert.changed = record["digest"] != project_digest(project)
     data, page = certificate.write(cert, out)

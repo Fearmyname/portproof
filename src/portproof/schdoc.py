@@ -98,6 +98,11 @@ class Pin:
         dx, dy = _STEP[self.direction]
         return self.x + dx * self.length, self.y + dy * self.length
 
+    @property
+    def by_name(self) -> bool:
+        """隐藏的引脚写明了网络，就直接接到那个网络上，不看它放在哪里。"""
+        return self.hidden and bool(self.net)
+
 
 @dataclass(frozen=True)
 class Part:

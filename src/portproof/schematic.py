@@ -169,7 +169,7 @@ def on_segment(p: tuple[int, int], a: tuple[int, int], b: tuple[int, int]) -> bo
             and (b[0] - a[0]) * (p[1] - a[1]) == (b[1] - a[1]) * (p[0] - a[0]))
 
 
-class _Segments:
+class Segments:
     """一张图上的导线，按位置分格，查一个点碰到哪几根。"""
 
     CELL = 100 * _SCALE
@@ -201,7 +201,7 @@ class Bundles:
     """一张图上的总线。连着的总线算一束，端口和图纸入口接在上面，靠总线上的标签知道每一根在这张图里叫什么。"""
 
     def __init__(self, sheet: Sheet) -> None:
-        self.sheet, union, segments = sheet, _Union(), _Segments(sheet.buses)
+        self.sheet, union, segments = sheet, _Union(), Segments(sheet.buses)
         for bus in sheet.buses:
             for point in (bus.points[0], bus.points[-1]):
                 for index in segments.at(grid(point)):
@@ -242,7 +242,7 @@ def netlist(schematic: Schematic) -> Netlist:
     bundles = [Bundles(page.sheet) for page in schematic.pages]
     for number, page in enumerate(schematic.pages):
         sheet, here = page.sheet, lambda kind, index: (number, kind, index)
-        segments = _Segments(sheet.wires)
+        segments = Segments(sheet.wires)
         spots: dict[tuple[int, int], list] = defaultdict(list)  # 会接线的点上有什么
 
         def touch(node, point: Point) -> None:
@@ -254,12 +254,17 @@ def netlist(schematic: Schematic) -> Netlist:
                 touch(here("wire", wire.index), end)
         for part in sheet.parts:
             for pin in part.pins:
-                union.find(here("pin", pin.index))
-                if pin.hidden and pin.net:
-                    union.join(here("pin", pin.index), ("power", pin.net.lower()) if mode != STRICT else here("name", pin.net.lower()))
-                    names[here("pin", pin.index)].append(pin.net)
-                else:
-                    touch(here("pin", pin.index), pin.end)
+                node = here("pin", pin.index)
+                union.find(node)
+                if not pin.by_name:
+                    touch(node, pin.end)
+                    continue
+                union.join(node, here("name", pin.net.lower()))  # 和放了一个电源端口一样
+                if mode != STRICT:
+                    union.join(node, ("power", pin.net.lower()))
+                if mode == GLOBAL:
+                    union.join(node, ("global", pin.net.lower()))
+                names[node].append(pin.net)
         on_bus = {label.index for found in bundles[number].labels.values() for label in found}
         labels = [label for label in sheet.labels if label.text and label.index not in on_bus]
         for label in labels:

@@ -59,6 +59,8 @@ def test_labels_join_within_a_sheet_and_power_joins_everywhere(tmp_path):
 def test_a_hidden_power_pin_is_on_its_net(tmp_path):
     chip = lambda first: [r | ({"PinConglomerate": 0x3C, "HiddenNetName": "GND"} if r["RECORD"] == 2 else {}) for r in sch_part("U1", 0, 0, [("7", 0, 0, 0)], "UU1", first=first)]
     assert nets(project(tmp_path, a=[("R1", 100, 100), sch_power(80, 100, "gnd"), chip])) == {"R1.1 U1.7", "R1.2"}
+    # 同名的标签也算；引脚正好压在 R2.1 上，却不连，因为它不看位置
+    assert nets(project(tmp_path, FLAT, a=[("R1", 100, 100), sch_wire((50, 100), (80, 100)), sch_label(60, 100, "GND"), chip, ("R2", 30, 0)])) == {"R1.1 U1.7", "R1.2", "R2.1", "R2.2"}
 
 
 def test_ports_join_by_name_when_flat_and_through_the_sheet_symbol_otherwise(tmp_path):

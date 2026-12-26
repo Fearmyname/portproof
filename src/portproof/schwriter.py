@@ -5,6 +5,7 @@
 - 器件：图形、引脚换算到符号自己的坐标系，一样的共用一个符号文档。位号、参数的文字留在原来的位置。
 - 网络：嘉立创EDA 里同名的网络在各页之间是连着的。所以每根导线都写明网络名，用 PcbDoc 里的名字；原来没有标签的不显示。
 - 直接碰在一起、中间没有导线的引脚和电源，嘉立创EDA 不算连上。把其中一个缩短一截，补上一小段导线，看起来不变。
+- 隐藏的引脚（老式芯片的电源脚）靠名字接网络，嘉立创EDA 没有这个办法。在器件边上补一小段导线，写上网络名。
 - 总线照样写成总线，名字 D[0..7] 换成嘉立创EDA 的写法 D[0:7]。哪根导线是哪个网络，看导线自己的名字。
 - 图纸符号和它的入口画成图形。图与图之间靠网络名连，不用层次图。同一张图用了几次的，每次各写一页，位号用 PCB 上的。
 """
@@ -18,13 +19,13 @@ import re
 import struct
 import zlib
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import eprj3
 from .eprj3 import Document, IdMaker, new_document, num
 from .notes import CHANGED, PENDING, Notes
 from .schdoc import Drawing, Font, Mark, Part, Pin, Point, Port, Power, Sheet, SheetSymbol, Text, Wire
-from .schematic import Bundles, Design, Page, components, grid as _grid, members, on_segment as _on, resolve
+from .schematic import Bundles, Design, Page, Segments, components, grid as _grid, members, on_segment as _on, resolve
 
 _ALIGN = [f"{h}_{v}" for v in ("BOTTOM", "MIDDLE", "TOP") for h in ("LEFT", "CENTER", "RIGHT")]
 _FLIPPED = [2, 1, 0, 5, 4, 3, 8, 7, 6]  # 左右翻转以后的对齐方式
@@ -258,8 +259,45 @@ class SchematicWriter:
         self.titles: Counter = Counter()
         self.loose: dict[tuple[int, int], str] = {}
         self.whole = {(u.page, u.part.index): units for units in components(schematic) for u in units}
-        self.bare = [_bare_contacts(page.sheet) for page in schematic.pages]  # 各页上没有导线、直接碰在一起的点
+        self.named: dict[tuple[int, int], Pin] = {}  # 隐藏、靠名字接网络的引脚 → 写出来放在哪里
+        self.placed_pins = [self._pins_by_place(number, page.sheet) for number, page in enumerate(schematic.pages)]  # 各页上靠位置接线的引脚
+        self.bare = [_bare_contacts(page.sheet, pins) for page, pins in zip(schematic.pages, self.placed_pins)]  # 各页上没有导线、直接碰在一起的点
         self.shorter = {(number, index) for number, contacts in enumerate(self.bare) for pins in contacts.values() for index in pins}  # 要缩短的引脚
+
+    def _pins_by_place(self, number: int, sheet: Sheet) -> list[Pin]:
+        """一页上靠位置接线的引脚。隐藏、靠名字接网络的引脚分两种：正好压在同一个网络的导线、引脚上的，和一般的引脚一样写；
+        其余的单独给一小段导线，长度改成 0，因为嘉立创EDA 里隐藏的引脚照样画出线来。那里要是有别的网络，就挪到旁边。"""
+        placed, named = [], []
+        for part in sheet.parts:
+            for pin in part.pins:
+                (named if pin.by_name else placed).append(pin)
+        if not named:
+            return placed
+        nets, wires, touched, taken = self.nets, Segments(sheet.wires), defaultdict(set), {}
+        for pin in placed:
+            touched[_grid(pin.end)].add(nets.pins[number, pin.index])
+        for power in sheet.powers:
+            touched[_grid((power.x, power.y))].add(nets.others.get((number, "power", power.index)))
+        for port in sheet.ports:
+            for end in port.ends:
+                touched[_grid(end)].add(nets.others.get((number, "port", port.index)))
+        stems = [(p.end, (p.x, p.y)) for p in placed] + [port.ends for port in sheet.ports]
+        stems += [((p.x, p.y), tuple(map(sum, zip((p.x, p.y), _turn((20, 0), p.rotation))))) for p in sheet.powers]
+        busy = Segments([*sheet.wires, *sheet.buses, *(Wire(-1, ends) for ends in stems)])
+        for pin in named:
+            net, spot = nets.pins[number, pin.index], _grid(pin.end)
+            if touched.get(spot, set()) | {nets.wires[number, index] for index in wires.at(spot)} == {net}:
+                placed.append(pin)
+                continue
+            for step in _NEARBY:
+                dx, dy = _turn(step, pin.direction)
+                moved = replace(pin, x=pin.x + dx, y=pin.y + dy, length=0)
+                ends = [_grid(p) for p in _stub(moved)]
+                if all(taken.get(p, net) == net and not busy.at(p) for p in ends):
+                    taken.update(dict.fromkeys(ends, net))
+                    self.named[number, pin.index] = moved
+                    break
+        return placed
 
     # ---- 网络名 ----
 
@@ -341,7 +379,7 @@ class SchematicWriter:
             items = [item for d in drawings for item in drawing_items(d, frame)] + [item for t in texts for item in text_items(t, t.text, frame)]
             if not items and not pins:  # 一个图形都没有的符号，客户端当作异常数据，整个工程都不肯更新 PCB
                 items = drawing_items(Drawing(0, "ellipse", ((one.x, one.y),), True, (3, 3)), frame)
-            parts.append((number, _letter(number) if part.count > 1 else "1", [self._pin(p, frame, _gap(p) if (where, p.index) in self.shorter else 0) for p in pins], items))
+            parts.append((number, _letter(number) if part.count > 1 else "1", [self._pin(self.named.get((where, p.index), p), frame, _gap(p) if (where, p.index) in self.shorter else 0) for p in pins], items))
         prefix = re.sub(r"[\d?]+.*$", "", part.designator.text if part.designator else "") or "U"
         return self._symbol(part.library_reference or "符号", _PART, parts, [("Designator", _hidden(f"{prefix}?")), ("Name", _hidden(""))])
 
@@ -528,9 +566,9 @@ class _PageWriter:
         """连着的导线写成一组，写明网络名；客户端只认同一组里的连接。一组上有几个标签的，按标签分成几组，每组显示一个，靠名字相连。"""
         stops, colors = self._stops(), {w.index: w for w in self.sheet.wires}
         spots = {_grid((t.x, t.y)): t for t in reversed(self.sheet.labels) if t.text and not members(t.text)}  # 叠在一起的标签只留一个。总线的标签另外写
-        pieces = []  # (导线的编号, 起点, 终点)：在每个接点、标签处断开
+        pieces, breaks = [], _Stops([*stops, *((t.x, t.y) for t in spots.values())])  # (导线的编号, 起点, 终点)：在每个接点、标签处断开
         for wire in self.sheet.wires:
-            points = _broken(wire, [*stops, *((t.x, t.y) for t in spots.values())])
+            points = _broken(wire, breaks)
             pieces += [(wire.index, a, b) for a, b in zip(points, points[1:])]
         near = defaultdict(list)
         for k, (_, a, b) in enumerate(pieces):
@@ -561,25 +599,32 @@ class _PageWriter:
         middle = {"x": num((a[0] + b[0]) / 2), "y": num((a[1] + b[1]) / 2), "rotation": 0 if a[1] == b[1] else 90, "align": "CENTER_BOTTOM"}
         return middle if flagged else {**middle, **_font(Font(), None), "color": "#B4B4B4", "fontSize": 4, "valueVisible": True}
 
-    def _bridge(self, a: Point, b: Point, net: int | None, *key) -> None:
+    def _bridge(self, a: Point, b: Point, net: int | None, *key, **label) -> None:
         """补上的一小段导线。"""
         group = self._add("WIRE", {}, "bridge", *key)
         if (name := self.w.names.get(net)) is not None:
-            self._attr(group, "NET", name, self._faint([(a, b)], key[0] != "pin"))
+            self._attr(group, "NET", name, {**self._faint([(a, b)], key[0] in ("power", "port")), **label})
         self._add("LINE", _segment(group, a, b), "bridge", *key)
 
     def _bridges(self) -> None:
-        for part in self.sheet.parts:
-            for pin in part.pins:
-                if (self.number, pin.index) in self.w.shorter:
-                    dx, dy = _turn((1, 0), pin.direction)
-                    x, y = pin.end
-                    self._bridge((x, y), (x - dx * _gap(pin), y - dy * _gap(pin)), self.w.nets.pins[self.number, pin.index], "pin", pin.index)
+        done = set()
+        for pin in (pin for part in self.sheet.parts for pin in part.pins):
+            net = self.w.nets.pins[self.number, pin.index]
+            if (self.number, pin.index) in self.w.shorter:
+                dx, dy = _turn((1, 0), pin.direction)
+                x, y = pin.end
+                self._bridge((x, y), (x - dx * _gap(pin), y - dy * _gap(pin)), net, "pin", pin.index)
+            elif (moved := self.w.named.get((self.number, pin.index))) is not None and moved.end not in done:
+                done.add(moved.end)
+                near, far = _stub(moved)
+                self.w.notes.add(CHANGED, "隐藏的引脚靠名字接到网络，嘉立创EDA 没有这个办法，在器件边上补了一小段写着网络名的导线")
+                dx, dy = _turn((3, 0), pin.direction)
+                self._bridge(near, far, net, "hidden", pin.index, x=num(far[0] + dx), y=num(far[1] + dy), align="LEFT_MIDDLE" if pin.direction < 180 else "RIGHT_MIDDLE")  # 名字从导线外面的一头往外写
 
     def _stops(self) -> list[Point]:
         """导线上要断开的点：别的导线的端点、引脚、电源、端口和手工结点。"""
         sheet = self.sheet
-        return [*(p for w in sheet.wires for p in (w.points[0], w.points[-1])), *(pin.end for part in sheet.parts for pin in part.pins), *((p.x, p.y) for p in sheet.powers),
+        return [*(p for w in sheet.wires for p in (w.points[0], w.points[-1])), *(pin.end for pin in self.w.placed_pins[self.number]), *((p.x, p.y) for p in sheet.powers),
                 *(end for port in sheet.ports for end in port.ends), *((e.x, e.y) for s in sheet.symbols for e in s.entries), *sheet.junctions]
 
     # ---- 电源和端口 ----
@@ -643,7 +688,7 @@ class _PageWriter:
 
     def _stops_without(self, port: Port) -> list[Point]:
         sheet = self.sheet
-        return [*(pin.end for part in sheet.parts for pin in part.pins), *((p.x, p.y) for p in sheet.powers), *(end for q in sheet.ports if q is not port for end in q.ends)]
+        return [*(pin.end for pin in self.w.placed_pins[self.number]), *((p.x, p.y) for p in sheet.powers), *(end for q in sheet.ports if q is not port for end in q.ends)]
 
     def _directive(self, mark: Mark) -> None:
         """参数标记：差分对画成两条并排的线，别的（例如归到哪个网络类）画成小圆圈，写上名字。只是给人看的，规则和差分对本身写在 PCB 上。"""
@@ -692,7 +737,8 @@ class _PageWriter:
             if text is None and key in ("Manufacturer", "Manufacturer Part", "Supplier Part"):
                 w.notes.add(CHANGED, {"Supplier Part": "器件参数里的立创商城编号，另写了一份到“供应商编号”里，出 BOM、下单时能直接用"}.get(key, "器件参数里的制造商、制造商料号，另写了一份到 BOM 认的名称里"))
         for k, pin in enumerate(part.pins):
-            self.pins[pin.end].append(f"{id_}-{symbol.pin_ids[part.number, k]}")
+            if (self.number, pin.index) not in w.named:
+                self.pins[pin.end].append(f"{id_}-{symbol.pin_ids[part.number, k]}")
 
     def _no_connects(self) -> None:
         """不查错标记：只有放在引脚上的能写，写成引脚的“非连接标识”。"""
@@ -727,13 +773,21 @@ def _for_the_bom(own: dict[str, str]) -> dict[str, str]:
     return {key: value for key, value in found.items() if key.lower() not in {k.lower() for k in own}}
 
 
-def _bare_contacts(sheet: Sheet) -> dict[tuple[int, int], list[int]]:
+_NEARBY = sorted(((along, aside) for along in range(-60, 61, 5) for aside in range(-100, 101, 5)), key=lambda d: (3 * abs(d[0]) + abs(d[1]), d[0] > 0, d[1] > 0))  # 引脚朝右时往哪里挪，从近到远。先往两边挪，网络名才不会叠在一起
+
+
+def _stub(pin: Pin) -> tuple[Point, Point]:
+    """隐藏的引脚上补的一小段导线，从引脚往外。"""
+    dx, dy = _turn((5, 0), pin.direction)
+    return pin.end, (pin.end[0] + dx, pin.end[1] + dy)
+
+
+def _bare_contacts(sheet: Sheet, placed: list[Pin]) -> dict[tuple[int, int], list[int]]:
     """没有导线、几样东西直接碰在一起的点 → 其中要缩短的引脚。有电源或端口的，缩短电源、端口就行；只有引脚的，留一个，其余的缩短。"""
     wired = [(_grid(a), _grid(b)) for w in sheet.wires for a, b in zip(w.points, w.points[1:])]
     pins, others = defaultdict(list), Counter(_grid((p.x, p.y)) for p in sheet.powers) + Counter(_grid(end) for port in sheet.ports for end in port.ends)
-    for part in sheet.parts:
-        for pin in part.pins:
-            pins[_grid(pin.end)].append(pin)
+    for pin in placed:
+        pins[_grid(pin.end)].append(pin)
     found = {}
     for point in pins.keys() | others.keys():
         if len(pins.get(point, ())) + others[point] > 1 and not any(_on(point, a, b) for a, b in wired):
@@ -793,13 +847,26 @@ def overlined(name: str) -> str:
     return re.sub(r"(?:[^\\]\\)+", lambda m: "~" + m[0].replace("\\", "") + "~", name)
 
 
-def _broken(wire: Wire, stops: list[Point]) -> list[Point]:
+class _Stops:
+    """导线上要断开的点。导线几乎都是横平竖直的，按行、按列各存一份，查的时候只看同一行、同一列。"""
+
+    def __init__(self, points: list[Point]) -> None:
+        self.points, self.columns, self.rows = {_grid(p): p for p in points}, defaultdict(list), defaultdict(list)
+        for spot in self.points:
+            self.columns[spot[0]].append(spot)
+            self.rows[spot[1]].append(spot)
+
+    def between(self, a: tuple[int, int], b: tuple[int, int]) -> list[Point]:
+        near = self.columns.get(a[0], ()) if a[0] == b[0] else self.rows.get(a[1], ()) if a[1] == b[1] else self.points
+        return [self.points[spot] for spot in near if spot not in (a, b) and _on(spot, a, b)]
+
+
+def _broken(wire: Wire, stops: _Stops) -> list[Point]:
     """导线的各个顶点，加上中间要断开的点。"""
     points = [wire.points[0]]
     for a, b in zip(wire.points, wire.points[1:]):
         ga, gb = _grid(a), _grid(b)
-        middle = {_grid(s): s for s in stops if _grid(s) not in (ga, gb) and _on(_grid(s), ga, gb)}
-        points += sorted(middle.values(), key=lambda p: (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2)
+        points += sorted(stops.between(ga, gb), key=lambda p: (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2)
         if gb != ga:
             points.append(b)
     return points

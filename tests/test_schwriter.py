@@ -122,6 +122,43 @@ def test_things_that_touch_without_a_wire_get_one(tmp_path):
     assert all(set(pins[k]) <= ends for k in (("[VCC]", "1"), ("[OUT]", "1"), ("R1", "1"), ("R2", "2")))
 
 
+def hidden(records, nets):
+    """把引脚改成隐藏的，直接接到给定的网络。nets：引脚号 → 网络。"""
+    return [{**r, "PinConglomerate": r["PinConglomerate"] | 4, "HiddenNetName": nets[r["Designator"]]} if r["RECORD"] == 2 and r["Designator"] in nets else r for r in records]
+
+
+def test_hidden_pins_get_a_short_wire_with_their_net(tmp_path):
+    """嘉立创EDA 不认引脚上写的网络。7、14 压在接着 IN 的 1 脚上，要挪开；21 压在它自己的网络上，不用补。"""
+    chip = lambda first: hidden(sch_part("U1", 100, 100, [("1", 100, 100, 180), ("7", 100, 100, 180), ("14", 100, 100, 180), ("15", 100, 100, 180), ("20", 130, 100, 0), ("21", 130, 100, 0)], "UU1", first=first),
+                                {"7": "GND", "14": "VCC", "15": "VCC", "21": "OUT"})
+    items = [chip, sch_wire((90, 100), (50, 100)), sch_label(60, 100, "IN"), sch_wire((140, 100), (180, 100)), sch_label(150, 100, "OUT"), ("R1", 200, 100), sch_power(220, 100, "GND")]
+    pages, done = converted(tmp_path, project(tmp_path, a=items), ("U1", "\\UU1", {"1": "IN", "7": "GND", "14": "VCC", "15": "VCC", "20": "OUT", "21": "OUT"}), ("R1", "\\UR1", {"1": "OUT", "2": "GND"}))
+    assert as_the_client_reads_it(pages) == {"U1.1", "R1.2 U1.7", "U1.14 U1.15", "R1.1 U1.20 U1.21"}
+    page, pins = pages["a"][-1], placed_pins(pages["a"])
+    assert pins["U1", "21"] == [(140, 100)] and pins["U1", "14"] == pins["U1", "15"] != pins["U1", "7"]
+    stubs = {attributes(page, r.body["lineGroup"])["NET"]["value"]: (r.body["startX"], r.body["startY"]) for r in page.records if r.type == "LINE" and (r.body["startX"], r.body["startY"]) in (*pins["U1", "7"], *pins["U1", "14"])}
+    assert stubs == {"GND": pins["U1", "7"][0], "VCC": pins["U1", "14"][0]}
+    assert any("隐藏的引脚" in n["note"] and n["count"] == 2 for n in done.notes.to_list())
+
+
+def test_every_gate_of_a_chip_brings_its_hidden_power_pins(tmp_path):
+    """老式的 74 系列：电源脚不属于哪个门，每个门的符号里都有。几个门仍然用同一个符号。"""
+    def gate(n, x):
+        def make(first):
+            records = hidden(sch_part("U1", x, 0, [("1", x, 0, 180), ("2", x, 0, 180), ("14", x + 10, 20, 90), ("7", x + 10, -20, 270)], f"GATE{n}", first=first, part=n, parts=2), {"14": "VCC", "7": "GND"})
+            for r, owner in zip(records[1:], (1, 2, 0, 0)):
+                r["OwnerPartId"] = owner
+            return records
+        return make
+
+    pages, _ = converted(tmp_path, project(tmp_path, a=[gate(1, 100), gate(2, 300), sch_wire((110, 30), (400, 30)), sch_label(350, 30, "CLK"), ("R1", 420, 30), sch_power(440, 30, "VCC")]),
+                         ("U1", "\\GATE2", {"1": None, "2": None, "7": "GND", "14": "VCC"}), ("R1", "\\UR1", {"1": "CLK", "2": "VCC"}))
+    page = pages["a"][-1]
+    assert as_the_client_reads_it(pages) == {"U1.1", "U1.2", "R1.2 U1.14", "U1.7", "R1.1"}
+    chips = [r for r in page.records if r.type == "COMPONENT" and attributes(page, r.id).get("Designator", {}).get("value") == "U1"]
+    assert len(chips) == 2 and len({attributes(page, c.id)["Symbol"]["value"] for c in chips}) == 1
+
+
 def test_sheets_join_by_net_name_and_the_sheet_symbol_becomes_a_drawing(tmp_path):
     child = [("R1", 100, 100), sch_port(120, 100, "OUT", 1), sch_power(80, 100, "GND")]
     top = [lambda first: sch_symbol(300, 300, "A", "Child.SchDoc", "SYMA", [("OUT", 1, 2)], first=first), lambda first: sch_symbol(300, 100, "B", "Child.SchDoc", "SYMB", [("OUT", 1, 2)], first=first),

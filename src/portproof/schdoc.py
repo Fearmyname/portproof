@@ -123,6 +123,8 @@ class Part:
     parameters: tuple[Text, ...] = ()
     units: dict[int, tuple[tuple[Pin, ...], tuple[Drawing, ...], tuple[Text, ...]]] = field(default_factory=dict)  # 第几个部件 → 它的引脚、图形和文字。没有画出来的也在里面
     footprints: tuple[str, ...] = ()  # 当前用的那个在最前面
+    pads: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)  # 封装 → {引脚号: 焊盘号}，只有两边编号不同的
+    renumbered: bool = False  # 引脚号已经换成了焊盘号
 
     @property
     def pins(self) -> tuple[Pin, ...]:
@@ -131,6 +133,19 @@ class Part:
 
     def parameter(self, name: str) -> str | None:
         return next((p.text for p in self.parameters if p.name.lower() == name.lower()), None)
+
+    def on(self, footprint: str) -> "Part":
+        """引脚号换成这个封装的焊盘号。图上两边编号不同的，靠对应表相连；嘉立创EDA 没有对应表，编号要相同。
+        一个引脚接几个焊盘的，变成叠在一起的几个引脚，只有第一个显示编号。"""
+        table = {} if self.renumbered else next((t for name, t in self.pads.items() if name.lower() == footprint.lower()), {})
+        if not table:
+            return self
+
+        def split(pin: Pin) -> list[Pin]:
+            first, *others = table.get(pin.number, (pin.number,))
+            return [replace(pin, number=first), *(replace(pin, number=n, show_name=False, show_number=False) for n in others)]
+
+        return replace(self, units={k: (tuple(p for pin in pins for p in split(pin)), *rest) for k, (pins, *rest) in self.units.items()}, renumbered=True)
 
 
 @dataclass(frozen=True)
@@ -212,6 +227,28 @@ class SheetSymbol:
 
 
 @dataclass(frozen=True)
+class Harness:
+    """线束连接器：一头接线束，另一头是里面的各根线。"""
+
+    index: int
+    x: float  # 左上角
+    y: float
+    width: float
+    height: float
+    side: int  # 哪一边接线束：0 左，1 右，2 上，3 下
+    position: float  # 接线束的点离上边（在上、下两边的，离左边）多远
+    kind: Text | None  # 线束的类型
+    entries: tuple[Entry, ...] = ()
+    color: int | None = None
+    fill: int | None = None
+
+    @property
+    def end(self) -> Point:
+        """接线束的一头。"""
+        return _on_side(self.x, self.y, self.width, self.height, self.side, self.position)
+
+
+@dataclass(frozen=True)
 class Mark:
     """不查错标记（No ERC）和参数标记（差分对等）。"""
 
@@ -241,9 +278,12 @@ class Sheet:
     powers: list[Power] = field(default_factory=list)
     ports: list[Port] = field(default_factory=list)
     symbols: list[SheetSymbol] = field(default_factory=list)
+    harnesses: list[Harness] = field(default_factory=list)
+    cables: list[Wire] = field(default_factory=list)  # 线束
     junctions: list[Point] = field(default_factory=list)
     no_erc: list[Mark] = field(default_factory=list)
     directives: list[Mark] = field(default_factory=list)
+    masks: list[tuple[float, float, float, float]] = field(default_factory=list)  # 编译屏蔽：左、下、右、上
     texts: list[Text] = field(default_factory=list)
     drawings: list[Drawing] = field(default_factory=list)
     frame_texts: list[Text] = field(default_factory=list)  # 图纸模板里的：图框、标题栏
@@ -257,10 +297,15 @@ class Sheet:
     def name(self) -> str:
         return Path(self.path).stem
 
+    def masked(self, *points: Point) -> bool:
+        """整个在一块编译屏蔽里面的，Altium 当作没有。碰着边的不算在里面（D37）。"""
+        return any(all(x0 < x < x1 and y0 < y < y1 for x, y in points) for x0, y0, x1, y1 in self.masks)
+
 
 # ---- 记录 ----
 
 _STEP = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
+_EXTRA = 1_000_000  # Additional 流里的记录另外编号，加上这个数，免得和主要的记录混在一起
 _STYLES = ((1150, 760), (1550, 1110), (2230, 1570), (3150, 2230), (4460, 3150), (950, 750), (1500, 950), (2000, 1500), (3200, 2000), (4200, 3200),
            (1100, 850), (1400, 850), (1700, 1100), (990, 790), (1540, 990), (2060, 1560), (3260, 2060), (4280, 3280))  # A4、A3……OrCAD E，宽 × 高
 _KNOWN_INSIDE = {2, 4, 16, 28, 32, 33, 34, 41, 44, 45, 46, 47, 48, 209}  # 属于别的记录、已经跟着它读了的，或者与电路和图形无关的（模型、引脚对应表）
@@ -335,6 +380,23 @@ class Record:
         return tuple(points + [(self.number(f"EX{k}"), self.number(f"EY{k}")) for k in range(1, self.int("EXTRALOCATIONCOUNT") + 1)])
 
 
+def _numbered(pins: list[Pin]) -> tuple[Pin, ...]:
+    """没有写引脚号的，给一个 NC：嘉立创EDA 不认没有编号的引脚。"""
+    taken, found = {p.number for p in pins}, []
+    for pin in pins:
+        if not pin.number:
+            free = next(n for n in ("NC", *(f"NC{k}" for k in range(2, len(pins) + 2))) if n not in taken)
+            taken.add(free)
+            pin = replace(pin, number=free, show_number=False)
+        found.append(pin)
+    return tuple(found)
+
+
+def _on_side(x: float, y: float, width: float, height: float, side: int, along: float) -> Point:
+    """方框边上的一点。x、y 是左上角；side：0 左，1 右，2 上，3 下。"""
+    return ((x, y - along), (x + width, y - along), (x + along, y), (x + along, y - height))[side]
+
+
 def _frames(data: bytes, where: str):
     """把流拆成 (种类, 内容)。种类 0 是属性记录，1 是二进制的。"""
     at = 0
@@ -397,7 +459,49 @@ def read_schdoc(path: str | Path) -> Sheet:
         cf = CompoundFile.open(path)
     except CFBError as exc:
         raise SchDocError(f"{Path(path).name} 不是二进制的 SchDoc（{exc}）") from exc
-    return _Reader(cf, str(path)).sheet
+    return _aligned(_Reader(cf, str(path)).sheet)
+
+
+def _aligned(sheet: Sheet) -> Sheet:
+    """接线的点差一点点的，对齐成同一个坐标。用公制画的图，引脚的一头和导线的一头各自取整，差十万分之几到万分之二，Altium 照样算连上（D26、R2）。"""
+    lines = [*sheet.wires, *sheet.buses, *sheet.cables, *sheet.entries]
+    pins = [pin for part in sheet.parts for pin in part.pins]
+    ends = [*(p for w in lines for p in w.points), *(pin.end for pin in pins), *((p.x, p.y) for p in (*sheet.powers, *sheet.labels, *sheet.no_erc)), *(end for p in sheet.ports for end in p.ends), *sheet.junctions,
+            *((e.x, e.y) for s in (*sheet.symbols, *sheet.harnesses) for e in s.entries), *(h.end for h in sheet.harnesses)]
+    across, up = _clusters(p[0] for p in ends), _clusters(p[1] for p in ends)
+    if not across and not up:
+        return sheet
+    at = lambda p: (across.get(p[0], p[0]), up.get(p[1], p[1]))
+    moved = lambda thing: replace(thing, **dict(zip("xy", at((thing.x, thing.y)))))
+
+    def pin_(pin: Pin) -> Pin:
+        x, y = at(pin.end)
+        return replace(pin, y=y, length=abs(x - pin.x)) if pin.direction % 180 == 0 else replace(pin, x=x, length=abs(y - pin.y))
+
+    def port_(port: Port) -> Port:
+        (x, y), (x2, y2) = map(at, port.ends)
+        return replace(port, x=x, y=y, width=y2 - y if port.vertical else x2 - x)
+
+    for name in ("wires", "buses", "cables", "entries"):
+        setattr(sheet, name, [replace(w, points=tuple(map(at, w.points))) for w in getattr(sheet, name)])
+    for name in ("powers", "labels", "no_erc"):
+        setattr(sheet, name, list(map(moved, getattr(sheet, name))))
+    sheet.ports, sheet.junctions = list(map(port_, sheet.ports)), list(map(at, sheet.junctions))
+    sheet.symbols = [replace(s, entries=tuple(map(moved, s.entries))) for s in sheet.symbols]
+    sheet.parts = [replace(part, units={**part.units, part.number: (tuple(map(pin_, part.pins)), *part.units[part.number][1:])}) for part in sheet.parts]
+    return sheet
+
+
+def _clusters(values) -> dict[float, float]:
+    """差不到 0.01（0.1 mil）的坐标 → 换成其中的哪一个。只列要换的。"""
+    found, first, last = {}, None, None
+    for v in sorted(set(values)):
+        if last is None or v - last > 0.01:
+            first = v
+        elif v != first:
+            found[v] = first
+        last = v
+    return found
 
 
 class _Reader:
@@ -410,12 +514,15 @@ class _Reader:
         codepage = _codepage(raws)
         header = Record(-1, main[0][1], codepage)
         self.records = [Record(k, raw, codepage) for k, (_, raw) in enumerate(main[1:])]
-        self.extra = [Record(-1, raw, codepage) for _, raw in extra]
+        self.extra = [Record(_EXTRA + k, raw, codepage) for k, (_, raw) in enumerate(extra)]
         self.images = _images(cf.get("Storage") or b"")
         self.children: dict[int, list[Record]] = {}
         for r in self.records:
             if r.owner is not None:
                 self.children.setdefault(r.owner, []).append(r)
+        for r in self.extra:
+            if r.bool("OWNERINDEXADDITIONALLIST"):  # 属于第 0 条的，不写 OwnerIndex
+                self.children.setdefault(_EXTRA + r.int("OWNERINDEX"), []).append(r)
         setup = next((r for r in self.records if r.kind == 31), Record(-1, b"", codepage))
         self.fonts = [Font()] + [Font(setup.number(f"SIZE{k}", 10), setup.text(f"FONTNAME{k}"), setup.bool(f"BOLD{k}"), setup.bool(f"ITALIC{k}"), setup.bool(f"UNDERLINE{k}"))
                                  for k in range(1, setup.int("FONTIDCOUNT") + 1)]
@@ -437,7 +544,14 @@ class _Reader:
             elif r.kind not in _KNOWN_INSIDE and not self._drawing(r):
                 sheet.unread[r.kind] = sheet.unread.get(r.kind, 0) + 1
         for r in self.extra:
-            sheet.unread[r.kind] = sheet.unread.get(r.kind, 0) + 1
+            if r.kind == 215:
+                sheet.harnesses.append(self._harness(r))
+            elif r.kind == 218:
+                sheet.cables.append(Wire(r.index, r.path, r.color(), r.int("LINEWIDTH")))
+            elif r.kind == 225 and len(points := r.path) > 2:  # 覆盖区域只画出来：它管的网络类、差分对，PCB 上已经有了
+                sheet.drawings.append(Drawing(r.index, "poly", points, True, color=r.color(), dash=r.int("LINESTYLEEXT", r.int("LINESTYLE"))))
+            elif r.kind not in (216, 217):
+                sheet.unread[r.kind] = sheet.unread.get(r.kind, 0) + 1
         return sheet
 
     def _top(self, owner: int) -> bool:
@@ -475,6 +589,10 @@ class _Reader:
             sheet.junctions.append(r.at)
         elif r.kind == 22:
             sheet.no_erc.append(Mark(r.index, *r.at, r.rotation))
+        elif r.kind == 211:
+            if not r.bool("ISCOLLAPSED") and not r.bool("COLLAPSED"):  # 收起来的不起作用
+                (x0, y0), (x1, y1) = r.at, r.corner
+                sheet.masks.append((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
         elif r.kind == 43:
             sheet.directives.append(Mark(r.index, *r.at, r.rotation, r.text("NAME"), tuple(self._text(c) for c in self.children.get(r.index, []) if c.kind == 41)))
         elif r.kind == 41:
@@ -490,34 +608,52 @@ class _Reader:
 
     def _part(self, r: Record) -> Part:
         number, mode, count = r.int("CURRENTPARTID", 1), r.int("DISPLAYMODE"), max(1, r.int("PARTCOUNT", 2) - 1)
+        footprints = [m for group in self.children.get(r.index, []) if group.kind == 44 for m in self.children.get(group.index, []) if m.kind == 45 and m.text("MODELTYPE").upper() == "PCBLIB"]
+        footprints.sort(key=lambda m: not m.bool("ISCURRENT"))
         units = {}
         for unit in {number, *range(1, count + 1)}:  # 不属于哪个部件的（0、−1），每个部件都有
             mine = [c for c in self.children.get(r.index, []) if c.int("OWNERPARTDISPLAYMODE") == mode and c.int("OWNERPARTID", -1) in (unit, 0, -1)]
-            units[unit] = (tuple(self._pin(c) for c in mine if c.kind == 2), tuple(d for c in mine if (d := self._drawing(c))), tuple(self._text(c) for c in mine if c.kind in (4, 28, 209)))
-        footprints = [m for group in self.children.get(r.index, []) if group.kind == 44 for m in self.children.get(group.index, []) if m.kind == 45 and m.text("MODELTYPE").upper() == "PCBLIB"]
-        footprints.sort(key=lambda m: not m.bool("ISCURRENT"))
+            units[unit] = (_numbered([self._pin(c) for c in mine if c.kind == 2]), tuple(d for c in mine if (d := self._drawing(c))), tuple(self._text(c) for c in mine if c.kind in (4, 28, 209)))
         return Part(r.index, *r.at, r.rotation, r.bool("ISMIRRORED"), number, count, r.text("LIBREFERENCE"), r.text("COMPONENTDESCRIPTION"), r.text("UNIQUEID"),
                     r.int("COMPONENTKINDVERSION2", r.int("COMPONENTKIND")),
                     next((self._text(c) for c in self.children.get(r.index, []) if c.kind == 34), None),
                     tuple(self._text(c) for c in self.children.get(r.index, []) if c.kind == 41),
-                    units, tuple(dict.fromkeys(m.text("MODELNAME") for m in footprints)))
+                    units, tuple(dict.fromkeys(m.text("MODELNAME") for m in footprints)), {m.text("MODELNAME"): table for m in reversed(footprints) if (table := self._pads(m))})
+
+    def _pads(self, model: Record) -> dict[str, tuple[str, ...]]:
+        """引脚和焊盘的对应表：引脚号 → 焊盘号，只留两边不同的。一个引脚可以接几个焊盘。"""
+        found = {}
+        for table in (t for group in self.children.get(model.index, []) if group.kind == 46 for t in self.children.get(group.index, []) if t.kind == 47):
+            pin, pads = table.text("DESINTF"), tuple(table.text(f"DESIMP{k}") for k in range(table.int("DESIMPCOUNT")))
+            if pin and pads and pads != (pin,):
+                found[pin] = pads
+        return found
 
     def _pin(self, r: Record) -> Pin:
         bits, inner, outer = r.int("PINCONGLOMERATE"), r.int("SYMBOL_INNEREDGE"), r.int("SYMBOL_OUTEREDGE")
-        return Pin(r.index, *r.at, r.number("PINLENGTH"), bits % 4 * 90, r.text("NAME"), r.text("DESIGNATOR"), r.int("ELECTRICAL"), bool(bits & 8), bool(bits & 16), bool(bits & 4),
-                   r.text("HIDDENNETNAME"), outer in (1, 4, 17), inner == 3, r.text("UNIQUEID"))
+        net = next((c.text("TEXT") for c in self.children.get(r.index, []) if c.kind == 41 and c.text("NAME").lower() == "hiddennetname"), "")  # 写在引脚自己的参数里
+        return Pin(r.index, *r.at, r.number("PINLENGTH"), bits % 4 * 90, r.text("NAME"), r.text("DESIGNATOR").strip(), r.int("ELECTRICAL"), bool(bits & 8), bool(bits & 16), bool(bits & 4),
+                   net or r.text("HIDDENNETNAME"), outer in (1, 4, 17), inner == 3, r.text("UNIQUEID"))
 
     def _symbol(self, r: Record) -> SheetSymbol:
         x, y = r.at
         width, height, mine = r.number("XSIZE"), r.number("YSIZE"), self.children.get(r.index, [])
-        entries = []
-        for c in mine:
-            if c.kind == 16:
-                side, down = c.int("SIDE"), c.int("DISTANCEFROMTOP") * 10 + c.int("DISTANCEFROMTOP_FRAC1") / 100_000
-                place = {0: (x, y - down), 1: (x + width, y - down), 2: (x + down, y), 3: (x + down, y - height)}[side % 4]
-                entries.append(Entry(c.index, *place, side, c.text("NAME"), c.int("IOTYPE"), c.color("TEXTCOLOR"), self._font(c, "TEXTFONTID"), c.text("HARNESSTYPE")))
         found = {k: next((self._text(c) for c in mine if c.kind == k), None) for k in (32, 33)}
-        return SheetSymbol(r.index, x, y, width, height, r.text("UNIQUEID"), found[32], found[33], tuple(entries), r.color(), r.color("AREACOLOR") if r.bool("ISSOLID") else None)
+        return SheetSymbol(r.index, x, y, width, height, r.text("UNIQUEID"), found[32], found[33], self._entries(r, 16), r.color(), r.color("AREACOLOR") if r.bool("ISSOLID") else None)
+
+    def _entries(self, r: Record, kind: int) -> tuple[Entry, ...]:
+        """图纸符号、线束连接器边上的入口。"""
+        found = []
+        for c in self.children.get(r.index, []):
+            if c.kind == kind:
+                side, down = c.int("SIDE") % 4, c.int("DISTANCEFROMTOP") * 10 + c.int("DISTANCEFROMTOP_FRAC1") / 100_000
+                place = _on_side(*r.at, r.number("XSIZE"), r.number("YSIZE"), side, down)
+                found.append(Entry(c.index, *place, side, c.text("NAME"), c.int("IOTYPE"), c.color("TEXTCOLOR"), self._font(c, "TEXTFONTID"), c.text("HARNESSTYPE")))
+        return tuple(found)
+
+    def _harness(self, r: Record) -> Harness:
+        kind = next((self._text(c) for c in self.children.get(r.index, []) if c.kind == 217), None)
+        return Harness(r.index, *r.at, r.number("XSIZE"), r.number("YSIZE"), r.int("HARNESSCONNECTORSIDE") % 4, r.number("PRIMARYCONNECTIONPOSITION"), kind, self._entries(r, 216), r.color(), r.color("AREACOLOR"))
 
     # ---- 文字和图形 ----
 
@@ -561,6 +697,6 @@ class _Reader:
             return Drawing(r.index, "ellipse", (r.at,), True, (0.3 * r.number("SCALEFACTOR", 10),) * 2, **style)
         if r.kind == 30:
             (x0, y0), (x1, y1) = r.at, r.corner
-            name = r.text("FILENAME")
+            name = r.text("FILENAME")  # 记录里也有 Orientation，但 Altium 画的时候不转，照原样拉伸到框里（D27、D28）
             return Drawing(r.index, "image", ((min(x0, x1), min(y0, y1)), (max(x0, x1), max(y0, y1))), file=name, data=self.images.get(name.lower(), b""), **style)
         return None

@@ -273,6 +273,19 @@ def test_a_crashed_or_stuck_window_is_told_apart_from_other_errors(tmp_path, cod
     assert type(caught.value) is kind and not program.state["running"]
 
 
+def test_a_window_that_is_not_ready_in_time_is_closed_and_opened_again(tmp_path, monkeypatch):
+    """电脑很忙时，客户端 20 秒没有把窗口准备好就算失败，窗口却还留着。关掉它，再试一次就好（加测的 X79、X82）。"""
+    monkeypatch.setattr(eda, "_BREATHER", 0)
+    program, index = Program(tmp_path, reply={"n": 1}), tmp_path / "工程.eprj3"
+    with eda.Client(program.path) as client:
+        program.set(unready=1)
+        with pytest.raises(eda.WindowGone, match="BRIDGE_NOT_READY"):
+            client.run(index, "return 1")
+        assert not [s for s in program.state["sessions"] if s["path"]]
+        assert client.run(index, "return 1") == {"n": 1}
+    assert not program.state["running"]
+
+
 @pytest.mark.skipif(os.name != "posix", reason="只在 macOS、Linux 上做")
 def test_only_our_own_stuck_process_is_ended(tmp_path, monkeypatch):
     program, ended = Program(tmp_path), []

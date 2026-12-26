@@ -29,6 +29,7 @@ class Program:
     """folder 里的一个假客户端：path 是可执行文件，state 是现在的状态，calls 是收到过的命令。
 
     state 里可以多给几样：reply，执行脚本的结果；case，照这个测试工程的原厂制造文件和工程文件现算结果；crashes，接下来几次执行脚本都报错；mode，运行模式；
+    unready，接下来几次打开工程都没有在规定的时间内准备好，窗口却留着；
     lingers，打开窗口时留下一个后台进程，它继承了标准输出。
     都没有时，执行脚本要 30 秒。
     """
@@ -121,6 +122,9 @@ def _answer(folder: Path, now: dict, command: str, args: list[str]) -> dict | No
         path = args[args.index("--path") + 1] if "--path" in args else ""
         now["sessions"].append({"sessionId": str(now["count"]), "status": "alive", "path": path, "headless": "--headless" in args, "origin": "cli"})
         value = {"sessionId": str(now["count"])}
+        if path and now.get("unready"):
+            now["unready"] -= 1
+            return {"ok": False, "error": {"code": "BRIDGE_NOT_READY", "message": "command space not ready in render after 20000ms"}}
         if now.get("lingers"):
             subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"], close_fds=False)
     elif command == "session list":

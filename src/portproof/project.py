@@ -40,6 +40,23 @@ def is_result(folder: Path) -> bool:
     return any(folder.glob("*.conversion.json"))
 
 
+def walk(root: Path, depth: int, budget: list[int]):
+    """root 下的文件，最多往里 depth 层，总数受 budget 限制。不跟随链接，跳过隐藏目录和本工具以前的输出。"""
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if budget[0] <= 0 or entry.name.startswith(".") or entry.is_symlink():
+            continue
+        if entry.is_dir():
+            if depth > 0 and not is_result(entry):
+                yield from walk(entry, depth - 1, budget)
+        else:
+            budget[0] -= 1
+            yield entry
+
+
 def record_path(project: Path) -> Path:
     return project.with_name(f"{project.name}.conversion.json")
 

@@ -1,10 +1,10 @@
 """由原理图算网表，和 PcbDoc 对照。C1–C4 的真实工程在 tests/test_schwriter.py 里。"""
 
 import pytest
-from synthetic import build_cfb, parts_pcbdoc, sch_bus, sch_label, sch_part, sch_port, sch_power, sch_symbol, sch_wire, schdoc
+from synthetic import build_cfb, parts_pcbdoc, sch_bus, sch_cable, sch_harness, sch_label, sch_part, sch_port, sch_power, sch_symbol, sch_wire, schdoc, with_footprint
 
 from portproof.pcbdoc import read_pcbdoc
-from portproof.schematic import FLAT, GLOBAL, HIERARCHICAL, STRICT, SchematicError, arrange, components, match, members, netlist, open_project
+from portproof.schematic import FLAT, GLOBAL, HIERARCHICAL, STRICT, Design, SchematicError, arrange, components, match, members, netlist, open_project
 
 
 def resistor(name, x, y, first, uid=None):
@@ -12,15 +12,15 @@ def resistor(name, x, y, first, uid=None):
     return sch_part(name, x, y, [("1", x - 10, y, 180), ("2", x + 10, y, 0)], uid or f"U{name}", first=first)
 
 
-def project(tmp_path, mode=0, **sheets):
-    """每张图给一串记录，或者 (位号, x, y) 这样的电阻；返回读好的工程。"""
+def project(tmp_path, mode=0, extra=None, **sheets):
+    """每张图给一串记录，或者 (位号, x, y) 这样的电阻；返回读好的工程。extra：图 → 它的 Additional 流里的记录。"""
     files = []
     for name, items in sheets.items():
         records = []
         for item in items:
             records += resistor(*item, first=len(records)) if isinstance(item, tuple) else item(len(records)) if callable(item) else [item]
         path = tmp_path / f"{name}.SchDoc"
-        path.write_bytes(schdoc(records))
+        path.write_bytes(schdoc(records, extra=(extra or {}).get(name, ())))
         files.append(path)
     return arrange(files, mode)
 
@@ -90,6 +90,49 @@ def test_one_sheet_used_twice_and_as_repeated_channels(tmp_path):
     assert {"R1@1.2 R7@0.1", "R1@3.2 R8@0.1", "R1@2.2"} <= nets(s)
 
 
+def test_a_wire_outside_a_repeated_entry_stands_for_one_wire_per_channel(tmp_path):
+    """入口 Repeat(OUT) 外面的导线标着 RLY，第 k 个通道就是 RLYk（W2）；两个重复的图直接相连，同号的通道相连（B20）。
+    通道从 0 数起的，路径里仍然写第几个（B7）。"""
+    child = [("R1", 100, 100), sch_port(120, 100, "OUT", 1)]
+    other = [("R2", 100, 100), sch_port(120, 100, "IN", 2)]
+    top = [lambda first: sch_symbol(300, 300, "Repeat(CH,0,1)", "Child.SchDoc", "SYMA", [("Repeat(OUT)", 1, 2)], first=first), lambda first: sch_symbol(500, 300, "Repeat(X,0,1)", "Other.SchDoc", "SYMB", [("Repeat(IN)", 0, 2)], first=first),
+           sch_wire((400, 280), (500, 280)), sch_label(420, 280, "RLY"), ("R8", 600, 100), sch_wire((560, 100), (580, 100)), sch_label(570, 100, "RLY0"), ("R9", 600, 50), sch_wire((560, 50), (580, 50)), sch_label(570, 50, "RLY1")]
+    s = project(tmp_path, top=top, child=child, other=other)
+    assert [p.path for p in s.pages] == ["", "\\1SYMA", "\\2SYMA", "\\1SYMB", "\\2SYMB"]
+    assert {"R1@1.2 R2@3.2 R8@0.1", "R1@2.2 R2@4.2 R9@0.1"} <= nets(s)
+
+
+def test_harnesses_carry_their_members_by_name(tmp_path):
+    """线束里的每一根按名称对应：经过端口和图纸入口，线束套着线束，或者标签写成 线束名.名称（B18、X83）。"""
+    child = [sch_port(20, 270, "BUS", 0, 80) | {"HarnessType": "BUS"}, ("R1", 300, 295), sch_wire((250, 295), (280, 295)), ("R2", 420, 275), sch_wire((370, 275), (400, 275))]
+    # BUS 里有 INT 和一束 I2C，I2C 里有 SDA
+    inner = [*sch_harness(200, 300, [("INT", 0.5), ("I2C", 2.5)], first=0, kind="BUS"), *sch_harness(320, 280, [("SDA", 0.5)], first=4, kind="I2C", position=5), sch_cable((100, 270), (200, 270)), sch_cable((250, 275), (320, 275))]
+    inner[2]["HarnessType"] = "I2C"
+    top = [lambda first: [*sch_symbol(600, 300, "A", "Child.SchDoc", "SYMA", [("BUS", 0, 2)], first=first)[:3], sch_symbol(600, 300, "A", "Child.SchDoc", "SYMA", [("BUS", 0, 2)], first=first)[3] | {"HarnessType": "BUS"}],
+           ("R8", 300, 295), sch_wire((250, 295), (280, 295)), ("R9", 300, 100), sch_wire((240, 100), (280, 100)), sch_label(250, 100, "M.INT")]
+    outer = [*sch_harness(200, 300, [("INT", 0.5)], first=0, kind="BUS", side=1), sch_cable((250, 270), (600, 270), (600, 280)), ]
+    outer[1]["Side"] = 1  # 入口也画在右边，和线束同一边
+    s = project(tmp_path, extra={"child": inner, "top": outer}, top=[*top, sch_label(400, 270, "M")], child=child)
+    assert {"R1@1.1 R8@0.1 R9@0.1", "R2@1.1"} <= {" ".join(f"{p.split('.')[0]}@{'1' if p[:2] in ('R1', 'R2') else '0'}.{p.split('.')[1]}" for p in net.split()) for net in nets(s)}
+
+
+def test_what_lies_under_a_mask_is_not_connected(tmp_path):
+    """编译屏蔽里的导线、器件不算，也不和 PcbDoc 对照（D37）。"""
+    mask = {"RECORD": 211, "Location.X": 110, "Location.Y": 90, "Corner.X": 190, "Corner.Y": 110}
+    items = [("R1", 100, 100), ("R2", 200, 100), sch_wire((120, 100), (180, 100)), ("R3", 400, 100), {"RECORD": 211, "Location.X": 350, "Location.Y": 50, "Corner.X": 450, "Corner.Y": 150}]
+    s = project(tmp_path, a=[*items, mask])
+    assert nets(s) == {"R1.1", "R1.2", "R2.1", "R2.2", "R3.1", "R3.2"} and [u.part.designator.text for units in components(s) for u in units] == ["R1", "R2"]
+    assert "R1.2 R2.1" in nets(project(tmp_path, a=items))
+
+
+def test_pins_with_one_number_are_one_pad(tmp_path):
+    """几个部件都画了电源脚，只接一处；或者一个器件里两个引脚编号相同（X6）。空着的跟着接了线的。"""
+    unit = lambda n, x, uid: lambda first: [r | ({"OwnerPartId": 0} if r["RECORD"] == 2 else {}) for r in sch_part("U1", x, 0, [("8", x, 0, 0)], uid, first=first, part=n, parts=2)]
+    s = project(tmp_path, a=[unit(1, 0, "UA"), unit(2, 200, "UB"), sch_power(10, 0, "VCC"), ("R1", 300, 300)])
+    n = netlist(s)
+    assert nets(s) == {"U1.8 U1.8", "R1.1", "R1.2"} and [s.pages[k].sheet.parts[1].pins[0].index == i for k, i in n.spare] == [True]
+
+
 def test_buses_carry_each_member_through_a_port(tmp_path):
     """总线两头的名字不同时，按次序对应。"""
     assert members("D[0..3]") == ["D0", "D1", "D2", "D3"] and members("A[2..0]N") == ["A2N", "A1N", "A0N"] and members("D0") == [] and members("X[0..99999]") == []
@@ -109,6 +152,23 @@ def test_opening_a_project_file(tmp_path):
     (tmp_path / "y.PrjPcb").write_text("[Design]\n[Document1]\nDocumentPath=b.SchDoc\n")
     with pytest.raises(SchematicError, match="没有找到原理图"):
         open_project(tmp_path / "y.PrjPcb")
+
+
+def test_a_project_file_saved_with_another_code_page(tmp_path):
+    """俄文系统存的工程文件：用哪种代码页读，看读出来的文件名真的有没有（B9）。"""
+    (tmp_path / "Преобразователь.SchDoc").write_bytes(schdoc(resistor("R1", 0, 0, 0)))
+    (tmp_path / "x.PrjPcb").write_bytes("[Design]\n[Document1]\nDocumentPath=Преобразователь.SchDoc\n[Document2]\nDocumentPath=Плата.PcbDoc\n".encode("cp1251"))
+    assert [p.sheet.name for p in open_project(tmp_path / "x.PrjPcb").pages] == ["Преобразователь"]
+
+
+def test_shared_sheets_are_found_beside_the_project(tmp_path):
+    """公用的图（Device Sheet）在工程里另外登记，写的是原来的存放位置；图纸符号上不写扩展名，名字里还可能有点号（V20）。"""
+    (tmp_path / "DeviceSheets").mkdir()
+    (tmp_path / "DeviceSheets" / "Charger_2.5W.SchDoc").write_bytes(schdoc(resistor("R1", 0, 0, 0)))
+    (tmp_path / "top.SchDoc").write_bytes(schdoc(sch_symbol(300, 300, "充电", "Charger_2.5W", "SYMA", [("OUT", 1, 2)], first=0) + sch_symbol(300, 100, "没有", "Gone", "SYMB", [], first=4)))
+    (tmp_path / "x.PrjPcb").write_text("[Design]\n[Document1]\nDocumentPath=top.SchDoc\n")
+    s = open_project(tmp_path / "x.PrjPcb")
+    assert [(p.sheet.name, p.path) for p in s.pages] == [("top", ""), ("Charger_2.5W", "\\SYMA")] and s.missing == ["Gone"]
 
 
 def test_sheets_that_contain_each_other_are_refused(tmp_path):
@@ -157,3 +217,39 @@ def test_a_chip_drawn_as_units_on_several_sheets(tmp_path):
     assert len(components(s)) == 1
     found = compared(tmp_path, s, ("U3", "\\BBBBBBBB", {"1": "GND", "2": "VCC"}))
     assert found.matched == 2 and not found.different and set(found.component.values()) == {0}
+
+
+def test_flat_projects_leave_the_sheet_symbols_out_of_the_ids(tmp_path):
+    """工程不分层次时，PcbDoc 里只记器件自己的编号，不记经过哪个图纸符号（B30、X70、X82、W1）。"""
+    sheets = dict(top=[lambda first: sch_symbol(300, 300, "A", "Child.SchDoc", "SYMA", [], first=first)], child=[("R1", 100, 100), sch_port(120, 100, "OUT")])
+    flat, deep = project(tmp_path, FLAT, **sheets), project(tmp_path, HIERARCHICAL, **sheets)
+    assert compared(tmp_path, flat, ("R1", "\\UR1", {"1": None, "2": None})).matched == 2 and compared(tmp_path, deep, ("R1", "\\UR1", {"1": None, "2": None})).matched == 0
+    assert compared(tmp_path, deep, ("R1", "\\SYMA\\UR1", {"1": None, "2": None})).matched == 2
+
+
+def test_the_pin_map_follows_the_footprint_on_the_board(tmp_path):
+    """图上当前的封装是 SOT，板上用的是 PKG4：1 脚接 1、2 号焊盘，2 脚接 4 号（X73）。没有接线的引脚，几个焊盘都空着，不算接法不同。"""
+    part = lambda first: with_footprint(sch_part("Q1", 100, 100, [("1", 90, 100, 180), ("2", 110, 100, 0), ("3", 100, 110, 90)], "UQ", first=first), first,
+                                        ("SOT", {}, True), ("PKG5", {"1": ["1", "2"], "2": ["4"], "3": ["3", "5"]}, False))
+    schematic = project(tmp_path, a=[part, sch_power(80, 100, "GND"), sch_power(120, 100, "VCC")])
+    design = Design.of(schematic, board(tmp_path, ("Q1", "\\UQ", {"1": "GND", "2": "GND", "4": "VCC", "3": None, "5": None})))
+    assert design.match.matched == 5 and design.match.different == [] and design.match.only_schematic == design.match.only_board == []
+
+
+def test_a_pad_that_has_a_net_counts_when_several_share_a_number(tmp_path):
+    """模块的同一个编号有两个焊盘，只有一个接了网络（X11 的 WT1）。"""
+    from synthetic import MIL, pad_record, storage
+    pads = [pad_record("1", net=0xFFFF, component=0, x=200 * MIL, y=700 * MIL, rotation=0), pad_record("1", net=0, component=0, x=200 * MIL, y=600 * MIL, rotation=0), pad_record("2", net=0xFFFF, component=0, x=200 * MIL, y=500 * MIL, rotation=0)]
+    path = tmp_path / "b.PcbDoc"
+    path.write_bytes(build_cfb(parts_pcbdoc([("R1", "\\UR1", {"1": "GND", "2": None})], **storage("Pads6", pads))))
+    schematic = project(tmp_path, a=[("R1", 100, 100), sch_power(80, 100, "GND")])
+    assert match(schematic, netlist(schematic), read_pcbdoc(path)).names == {netlist(schematic).pins[0, schematic.pages[0].sheet.parts[0].pins[0].index]: "GND"}
+
+
+def test_designators_are_unique_and_follow_the_board_when_it_was_annotated_there(tmp_path):
+    """图上两个 R1，板上是 R1 和 R7：位号是在整块板子上另外编的，全部用板上的（V20）。图上、板上都重复的，加上序号（X67）。"""
+    names = lambda parts, *on: Design.of(project(tmp_path, a=[lambda first, n=n, k=k, uid=uid: resistor(n, 100, 100 + 50 * k, first, uid) for k, (n, uid) in enumerate(parts)]), board(tmp_path, *on)).designators
+    pads = {"1": None, "2": None}
+    assert list(names([("R1", "A"), ("R1", "B"), ("R2", "C")], ("R1", "\\A", pads), ("R7", "\\B", pads), ("R9", "\\C", pads)).values()) == ["R1", "R7", "R9"]
+    assert sorted(names([("J1", "A"), ("J1", "B"), ("R2", "C")], ("J1", "\\A", pads), ("J1", "\\B", pads), ("R9", "\\C", pads)).values()) == ["J1", "J1_2", "R2"]
+    assert [name for _, name in sorted(names([("R1", "X"), ("R1", "A")], ("R1", "\\A", pads)).items())] == ["R1_2", "R1"]  # 板上有的那个不改

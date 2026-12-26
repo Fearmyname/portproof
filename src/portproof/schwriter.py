@@ -6,6 +6,7 @@
 - 网络：嘉立创EDA 里同名的网络在各页之间是连着的。所以每根导线都写明网络名，用 PcbDoc 里的名字；原来没有标签的不显示。
 - 直接碰在一起、中间没有导线的引脚和电源，嘉立创EDA 不算连上。把其中一个缩短一截，补上一小段导线，看起来不变。
 - 隐藏的引脚（老式芯片的电源脚）靠名字接网络，嘉立创EDA 没有这个办法。在器件边上补一小段导线，写上网络名。
+- 网络标签直接放在引脚上、没有导线的，也缩短引脚、补上导线，标签写在导线上。
 - 总线照样写成总线，名字 D[0..7] 换成嘉立创EDA 的写法 D[0:7]。哪根导线是哪个网络，看导线自己的名字。
 - 图纸符号和它的入口画成图形。图与图之间靠网络名连，不用层次图。同一张图用了几次的，每次各写一页，位号用 PCB 上的。
 """
@@ -18,14 +19,16 @@ import math
 import re
 import struct
 import zlib
+from bisect import bisect_left
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
+from functools import lru_cache
 
 from . import eprj3
 from .eprj3 import Document, IdMaker, new_document, num
 from .notes import CHANGED, PENDING, Notes
-from .schdoc import Drawing, Font, Mark, Part, Pin, Point, Port, Power, Sheet, SheetSymbol, Text, Wire
-from .schematic import Bundles, Design, Page, Segments, components, grid as _grid, members, on_segment as _on, resolve
+from .schdoc import Drawing, Entry, Font, Mark, Part, Pin, Point, Port, Power, Sheet, SheetSymbol, Text, Wire
+from .schematic import Bundles, Cables, Design, Page, Segments, components, grid as _grid, Unit, members, on_segment as _on, resolve
 
 _ALIGN = [f"{h}_{v}" for v in ("BOTTOM", "MIDDLE", "TOP") for h in ("LEFT", "CENTER", "RIGHT")]
 _FLIPPED = [2, 1, 0, 5, 4, 3, 8, 7, 6]  # 左右翻转以后的对齐方式
@@ -36,7 +39,9 @@ _PART, _NETFLAG, _NETPORT, _FRAME, _GRAPHIC, _PAIR = 2, 18, 19, 20, 21, 31  # �
 # Altium 画图时默认的颜色，换成嘉立创EDA 主题的默认色；用户自己改过的照原样
 _DEFAULT_INK = {0x800000, 0xFF0000, 0x000080, 0x000000}  # 导线和文字、器件图形、矩形和网络标签、黑色（写成 0xBBGGRR）
 _DEFAULT_FILL = {0xB0FFFF}  # 器件外形的浅黄色
-_OWN_KEYS = {"symbol", "device", "designator", "name", "unique id", "footprint", "footprints", "add into bom", "convert to pcb", "net", "global net name", "relevance", "3d model"}
+_OWN_KEYS = {  # 嘉立创EDA 自己要用的属性名。Altium 的参数叫这些名字的，后面加上 (Altium)
+    "symbol", "device", "designator", "name", "unique id", "footprint", "footprints", "add into bom", "convert to pcb", "net", "global net name", "relevance", "3d model", "3d model title", "3d model transform",
+    "channel id", "group id", "reuse block", "batch reuse", "multi-part group", "origin footprint", "symbolname", "devicename", "footprintname", "no_connect", "_netlabel_", "pin name", "pin number", "pin type"}
 
 
 def ink(color: int | None, defaults: set[int] = _DEFAULT_INK) -> str | None:
@@ -126,9 +131,10 @@ def drawing_items(d: Drawing, frame: Frame) -> list[tuple[str, dict]]:
         (x1, y1), (x2, y2), (x3, y3) = (frame((d.points[0][0] + rx * math.cos(a), d.points[0][1] + rx * math.sin(a))) for a in map(math.radians, (start, start + sweep / 2, start + sweep)))
         return [("ARC", {"startX": num(x1), "startY": num(y1), "referX": num(x2), "referY": num(y2), "endX": num(x3), "endY": num(y3), **style})]
     if d.kind == "image" and (content := picture(d.data)):
-        (x1, y1), (x2, y2) = d.points
+        (x1, y1), (x2, y2) = d.points  # 图片在图上总是正着的。客户端让它跟着器件转、跟着翻，要先往回转、先翻一次，绕着左上角
         x, y = frame((x1, y2))
-        return [("OBJ", {"fileName": "", "startX": num(x), "startY": num(y), "width": num(x2 - x1), "height": num(y2 - y1), "rotation": 0, "isMirror": False, "content": content})]
+        turn = frame.rotation if frame.mirrored else 360 - frame.rotation
+        return [("OBJ", {"fileName": "", "startX": num(x), "startY": num(y), "width": num(x2 - x1), "height": num(y2 - y1), "rotation": turn % 360, "isMirror": frame.mirrored, "content": content})]
     return []
 
 
@@ -182,6 +188,7 @@ def text_items(t: Text, value: str, frame: Frame) -> list[tuple[str, dict]]:
 # ---- 图片 ----
 
 
+@lru_cache(32)  # 每页的图框里常常是同一个标志
 def picture(data: bytes) -> str:
     """嵌入的图片写成 data: 链接。位图转成 PNG，小得多。认不出的不写。"""
     if data[:2] == b"BM":
@@ -225,8 +232,7 @@ _POWER_SHAPES = {  # 电源端口的图形，朝右画，单位 10 mil：竖着�
 }
 
 
-_UNREAD = {215: "线束连接器没有画出来", 216: "线束的入口没有画出来", 217: "线束的类型没有画出来", 218: "线束没有画出来", 225: "覆盖区域（Blanket）没有画出来，它圈住的网络属于哪个类、是不是差分对，照 PCB 上的写",
-           3: "器件符号里的 IEEE 图形，除了圆圈都没有画出来"}
+_UNREAD = {3: "器件符号里的 IEEE 图形，除了圆圈都没有画出来"}
 
 
 @dataclass
@@ -258,19 +264,25 @@ class SchematicWriter:
         self.symbols: dict[str, _Symbol] = {}
         self.titles: Counter = Counter()
         self.loose: dict[tuple[int, int], str] = {}
-        self.whole = {(u.page, u.part.index): units for units in components(schematic) for u in units}
-        self.named: dict[tuple[int, int], Pin] = {}  # 隐藏、靠名字接网络的引脚 → 写出来放在哪里
+        self.whole = {(number, part.index): [Unit(number, part)] for number, page in enumerate(schematic.pages) for part in page.sheet.parts}  # 屏蔽掉的器件不算在下面
+        self.whole |= {(u.page, u.part.index): units for units in components(schematic) for u in units}
+        self.cables = [Cables(page.sheet) for page in schematic.pages]
+        self.stubs: dict[tuple[int, int], tuple[Pin, Point]] = {}  # 单独给一小段导线的引脚 → (写出来放在哪里, 导线的另一头)
         self.placed_pins = [self._pins_by_place(number, page.sheet) for number, page in enumerate(schematic.pages)]  # 各页上靠位置接线的引脚
-        self.bare = [_bare_contacts(page.sheet, pins) for page, pins in zip(schematic.pages, self.placed_pins)]  # 各页上没有导线、直接碰在一起的点
-        self.shorter = {(number, index) for number, contacts in enumerate(self.bare) for pins in contacts.values() for index in pins}  # 要缩短的引脚
+        self.tags = [{_grid((t.x, t.y)): t for t in reversed(page.sheet.labels) if t.text and not members(t.text)} for page in schematic.pages]  # 各页上的网络标签。叠在一起的只留一个
+        self.bare = [_bare_contacts(page.sheet, pins, tags) for page, pins, tags in zip(schematic.pages, self.placed_pins, self.tags)]  # 各页上没有导线、直接碰在一起的点
+        self.idle = {(number, pin.index) for number, (page, pins) in enumerate(zip(schematic.pages, self.placed_pins)) for pin in _untouched(page.sheet, pins, self.bare[number])}  # 什么都没有接的引脚
+        self.shorter = {(number, pin.index) for number, contacts in enumerate(self.bare) for pins in contacts.values() for pin in pins if pin.length > 0}  # 要缩短的引脚
+        self.almost = {(number, index) for number, page in enumerate(schematic.pages) for index in self._almost(number, page.sheet)} - self.shorter  # 离别的导线太近，也要缩短
 
     def _pins_by_place(self, number: int, sheet: Sheet) -> list[Pin]:
-        """一页上靠位置接线的引脚。隐藏、靠名字接网络的引脚分两种：正好压在同一个网络的导线、引脚上的，和一般的引脚一样写；
-        其余的单独给一小段导线，长度改成 0，因为嘉立创EDA 里隐藏的引脚照样画出线来。那里要是有别的网络，就挪到旁边。"""
+        """一页上靠位置接线的引脚。有两种引脚不靠位置：隐藏、直接写明网络的，以及空着、靠编号相同算作接上的。
+        正好压在同一个网络的导线、引脚上的，和一般的引脚一样写；其余的单独给一小段导线。
+        隐藏的长度改成 0，因为嘉立创EDA 里隐藏的引脚照样画出线来；那里要是有别的网络，就挪到旁边。"""
         placed, named = [], []
         for part in sheet.parts:
             for pin in part.pins:
-                (named if pin.by_name else placed).append(pin)
+                (named if pin.by_name or (number, pin.index) in self.nets.spare else placed).append(pin)
         if not named:
             return placed
         nets, wires, touched, taken = self.nets, Segments(sheet.wires), defaultdict(set), {}
@@ -289,15 +301,33 @@ class SchematicWriter:
             if touched.get(spot, set()) | {nets.wires[number, index] for index in wires.at(spot)} == {net}:
                 placed.append(pin)
                 continue
-            for step in _NEARBY:
-                dx, dy = _turn(step, pin.direction)
-                moved = replace(pin, x=pin.x + dx, y=pin.y + dy, length=0)
-                ends = [_grid(p) for p in _stub(moved)]
-                if all(taken.get(p, net) == net and not busy.at(p) for p in ends):
+            if pin.hidden:
+                options = ((replace(pin, x=pin.x + dx, y=pin.y + dy, length=0), 0) for dx, dy in (_turn(step, pin.direction) for step in _NEARBY))
+            else:
+                options = ((pin, turn) for turn in (0, 90, 270, 180))
+            for moved, turn in options:
+                dx, dy = _turn((5, 0), pin.direction + turn)
+                far = moved.end[0] + dx, moved.end[1] + dy
+                ends = _grid(moved.end), _grid(far)
+                if all(taken.get(p, net) == net for p in ends) and not busy.at(ends[1]) and not (pin.hidden and busy.at(ends[0])):  # 看得见的引脚不能挪，它空着，那里就没有接线（X69 的 ANT1 压在另一个引脚的线上）
                     taken.update(dict.fromkeys(ends, net))
-                    self.named[number, pin.index] = moved
+                    self.stubs[number, pin.index] = moved, far
                     break
         return placed
+
+    def _almost(self, number: int, sheet: Sheet) -> list[int]:
+        """差一点点没有碰着导线的引脚：Altium 不算连上，嘉立创EDA 差到 2.5 mil 都算（D33 的 U1.14 差 1.5 mil，PcbDoc 里没有连）。"""
+        corners = sorted((*p, wire.index) for wire in sheet.wires if not sheet.masked(*wire.points) for p in wire.points)
+        found = []
+        for pin in self.placed_pins[number]:
+            x, y = pin.end
+            for cx, cy, wire in corners[bisect_left(corners, (x - _NEAR,)) :]:
+                if cx > x + _NEAR:
+                    break
+                if abs(cy - y) <= _NEAR and self.nets.wires[number, wire] != self.nets.pins[number, pin.index] and pin.length > 0:
+                    found.append(pin.index)
+                    break
+        return found
 
     # ---- 网络名 ----
 
@@ -305,7 +335,7 @@ class SchematicWriter:
         """每个网络写成什么名字。先用 PcbDoc 里的；板上没有的用图上的标签；都没有、又接着几个引脚的，照 Altium 的习惯取一个。"""
         names, taken = {}, set()
         for net, name in self.match.names.items():
-            if name not in taken:
+            if name not in taken or name in self.match.twins:
                 names[net] = name
                 taken.add(name)
         pins = defaultdict(list)
@@ -368,20 +398,31 @@ class SchematicWriter:
         doc.add("META", "META", {"title": symbol.title, "tags": [], "source": "", "images": [], "attributes": {"Symbol": symbol.uuid, "SymbolName": _reference(symbol.title, symbol.uuid), **attributes}})
         return doc
 
-    def part_symbol(self, page: int, part: Part) -> _Symbol:
+    def part_symbol(self, page: int, part: Part, kind: int = _PART) -> _Symbol:
         """器件的符号。几个部件分开放的，每条记录里都存着全部部件；各取画出来的那一份，合成一个符号，这样几个部件用的是同一个。"""
-        drawn, parts = {u.part.number: u for u in self.whole[page, part.index]}, []
-        for number in range(1, part.count + 1):
-            where, one = (drawn[number].page, drawn[number].part) if number in drawn else (page, part)
+        units = self.whole[page, part.index]
+        drawn, parts, part = {u.part.number: u for u in units}, [], units[0].part  # 几个部件写的库元件名可能不同（X14 的 IMU），都照第一个的，不然成了两个符号
+        for number in range(1, max(u.part.count for u in units) + 1):
+            where, one = (drawn[number].page, drawn[number].part) if number in drawn else (units[0].page, part)
             if number not in one.units:
                 continue
             frame, (pins, drawings, texts) = Frame(one.x, one.y, one.rotation, one.mirrored), one.units[number]
             items = [item for d in drawings for item in drawing_items(d, frame)] + [item for t in texts for item in text_items(t, t.text, frame)]
             if not items and not pins:  # 一个图形都没有的符号，客户端当作异常数据，整个工程都不肯更新 PCB
                 items = drawing_items(Drawing(0, "ellipse", ((one.x, one.y),), True, (3, 3)), frame)
-            parts.append((number, _letter(number) if part.count > 1 else "1", [self._pin(self.named.get((where, p.index), p), frame, _gap(p) if (where, p.index) in self.shorter else 0) for p in pins], items))
+            parts.append((number, _letter(number) if part.count > 1 else "1", [self._pin(self.stubs.get((where, p.index), (p,))[0], frame, _gap(p) if (where, p.index) in self.shorter | self.almost else 0) for p in self._apart(where, pins)], items))
         prefix = re.sub(r"[\d?]+.*$", "", part.designator.text if part.designator else "") or "U"
-        return self._symbol(part.library_reference or "符号", _PART, parts, [("Designator", _hidden(f"{prefix}?")), ("Name", _hidden(""))])
+        return self._symbol(part.library_reference or "符号", kind, parts, [("Designator", _hidden(f"{prefix}?")), ("Name", _hidden(""))])
+
+    def _apart(self, page: int, pins: tuple[Pin, ...]) -> list[Pin]:
+        """一个引脚接几个焊盘的，写成叠在一起的几个引脚。没有接线的要错开，叠在一起又不接线，客户端当作严重错误。"""
+        copies, found = Counter(), []
+        for pin in pins:
+            k = copies[pin.index]
+            copies[pin.index] += 1
+            loose = k and (page, pin.index) in self.idle
+            found.append(replace(pin, length=pin.length / (k + 1) if pin.length else 0, x=pin.x if pin.length else pin.x + k) if loose else pin)
+        return found
 
     def _pin(self, pin: Pin, frame: Frame, gap: float) -> tuple[dict, list]:
         out = round(frame.angle(pin.direction))  # 从器件往外
@@ -409,14 +450,24 @@ class SchematicWriter:
         comment = next((p for p in part.parameters if p.name.lower() == "comment"), None)
         found = [("Name", self.design.value(number, part, comment.text) if comment else part.library_reference, comment)]
         found += [("Description", part.description, None)] * bool(part.description) + [("Multi-Part Group", "", None)] * (part.count > 1)
+        same = lambda p: " ".join(self.design.value(number, part, p.text).split()) == " ".join(part.description.split())
         found.append(("Add into BOM", "no" if part.kind in (2, 4, 5) else "yes", None))
-        done = {"comment", *(["description"] * bool(part.description))}
+        done = {"comment"}
         for p in part.parameters:
             key = p.name.strip()
             if key and key.lower() not in done:
                 done.add(key.lower())
-                found.append((f"{key} (Altium)" if key.lower() in _OWN_KEYS else key, self.design.value(number, part, p.text), p))
+                own = key.lower() in _OWN_KEYS or key.lower() == "description" and bool(part.description)
+                if key.lower() != "description" or not own or not same(p):  # 另有一个叫 Description 的参数，和器件的描述一样的不用再写
+                    found.append((f"{key} (Altium)" if own else key, self.design.value(number, part, p.text), p))
         return found + [(key, value, None) for key, value in _for_the_bom({key: value for key, value, _ in found}).items()]
+
+    def _missing_pictures(self) -> None:
+        sheets = [page.sheet for page in self.schematic.pages]
+        drawn = [d for s in sheets for d in (*s.frame_drawings, *s.drawings, *(d for p in s.parts if p.number in p.units for d in p.units[p.number][1])) if d.kind == "image" and not picture(d.data)]
+        for text, count in (("图片没有嵌在 .SchDoc 里，里面只写着图片文件的路径，没有画出来", sum(not d.data for d in drawn)), ("图片的格式不认识，没有画出来", sum(bool(d.data) for d in drawn))):
+            if count:
+                self.notes.add(PENDING, text, count)
 
     # ---- 一页 ----
 
@@ -427,6 +478,7 @@ class SchematicWriter:
         self.packages = {}
         for kind, count in self.design.unread.items():
             self.notes.add(PENDING, _UNREAD.get(kind, f"原理图里类型为 {kind} 的记录，不认识，没有迁移"), count)
+        self._missing_pictures()
         for uuid, doc in (footprints or {}).items():
             self.packages.setdefault(doc.records[0].body["title"].lower(), uuid)
         uuid = self.ids.hex16("schematic", title)
@@ -451,6 +503,7 @@ class _PageWriter:
         self.w, self.number, self.page, self.sheet = writer, number, page, page.sheet
         self.devices, self.unique, self.placed, self.footprints = devices, unique, placed, footprints
         self.pins: dict[Point, list[str]] = defaultdict(list)  # 接线点 → 那里的引脚，写成 器件编号-引脚编号
+        self.tagged: set[tuple[int, int]] = set()  # 标签已经写出的接线点
         self.doc = new_document("SCH_PAGE", uuid, writer.client, writer.ms)
         self.doc.add("META", "META", {"title": name, "schematic": schematic, "source": "", "zIndex": number + 1})
         self.doc.add("CANVAS", "CANVAS", {"originX": 0, "originY": 0, "yAxisDirection": "up"})
@@ -464,6 +517,10 @@ class _PageWriter:
                 self._add(*item, "drawing", d.index)
         for symbol in self.sheet.symbols:
             self._sheet_symbol(symbol)
+        self._harnesses()
+        for x0, y0, x1, y1 in self.sheet.masks:  # 编译屏蔽，嘉立创EDA 里叫屏蔽区域，两边的规则相同
+            self._add("MASK_REGION", {"dotX1": num(x0), "dotY1": num(y1), "dotX2": num(x1), "dotY2": num(y0), "expandWidth": num(x1 - x0), "expandHeight": num(y1 - y0), "maskExpand": True,
+                                      "strokeColor": None, "strokeWidth": 1, "strokeStyle": "SOLID", "fillColor": None, "fillStyle": "SOLID"}, "mask", x0, y0, x1, y1)
         for t in self.sheet.texts:
             for k, item in enumerate(text_items(t, self._resolved(t.text), Frame())):
                 self._add(*item, "text", t.index, k)
@@ -532,13 +589,31 @@ class _PageWriter:
                 for item in text_items(t, t.text, Frame()):
                     self._add(*item, "sheet symbol text", t.index)
         for e in s.entries:
-            inward = _turn((1, 0), {0: 0, 1: 180, 2: 270, 3: 90}[e.side])
-            shape = [(e.x, e.y), (e.x + 4 * inward[0] + 3 * inward[1], e.y + 4 * inward[1] + 3 * inward[0]), (e.x + 4 * inward[0] - 3 * inward[1], e.y + 4 * inward[1] - 3 * inward[0])]
-            self._add(*drawing_items(Drawing(e.index, "poly", tuple(shape), True, color=s.color, width=1), Frame())[0], "entry", e.index)
-            align = {0: 3, 1: 5, 2: 5, 3: 3}[e.side]
-            label = Text(e.index, e.x + 7 * inward[0], e.y + 7 * inward[1], e.name, e.font, e.color, 90 if e.side > 1 else 0, align)
-            for item in text_items(label, overlined(e.name), Frame()):
-                self._add(*item, "entry text", e.index)
+            self._entry(e, s.color)
+
+    def _entry(self, e: Entry, color: int | None) -> None:
+        """图纸符号、线束连接器边上的入口：一个小三角，加上名称。"""
+        inward = _turn((1, 0), {0: 0, 1: 180, 2: 270, 3: 90}[e.side])
+        shape = [(e.x, e.y), (e.x + 4 * inward[0] + 3 * inward[1], e.y + 4 * inward[1] + 3 * inward[0]), (e.x + 4 * inward[0] - 3 * inward[1], e.y + 4 * inward[1] - 3 * inward[0])]
+        self._add(*drawing_items(Drawing(e.index, "poly", tuple(shape), True, color=color, width=1), Frame())[0], "entry", e.index)
+        label = Text(e.index, e.x + 7 * inward[0], e.y + 7 * inward[1], e.name, e.font, e.color, 90 if e.side > 1 else 0, {0: 3, 1: 5, 2: 5, 3: 3}[e.side])
+        for item in text_items(label, overlined(e.name), Frame()):
+            self._add(*item, "entry text", e.index)
+
+    def _harnesses(self) -> None:
+        """线束画成图形。嘉立创EDA 没有线束，里面的每根线靠网络名连。"""
+        for cable in self.sheet.cables:
+            for item in drawing_items(Drawing(cable.index, "poly", cable.points, color=cable.color, width=2), Frame()):
+                self._add(*item, "cable", cable.index)
+        for h in self.sheet.harnesses:
+            self.w.notes.add(CHANGED, "线束和线束连接器画成图形，里面的每根线靠网络名连接：嘉立创EDA 没有线束")
+            box = Drawing(h.index, "rect", ((h.x, h.y - h.height), (h.x + h.width, h.y)), True, color=h.color, width=1, fill=h.fill)
+            self._add(*drawing_items(box, Frame())[0], "harness", h.index)
+            if h.kind is not None and not h.kind.hidden:
+                for item in text_items(h.kind, h.kind.text, Frame()):
+                    self._add(*item, "harness text", h.index)
+            for e in h.entries:
+                self._entry(e, h.color)
 
     # ---- 总线和导线 ----
 
@@ -564,8 +639,7 @@ class _PageWriter:
 
     def _wires(self) -> None:
         """连着的导线写成一组，写明网络名；客户端只认同一组里的连接。一组上有几个标签的，按标签分成几组，每组显示一个，靠名字相连。"""
-        stops, colors = self._stops(), {w.index: w for w in self.sheet.wires}
-        spots = {_grid((t.x, t.y)): t for t in reversed(self.sheet.labels) if t.text and not members(t.text)}  # 叠在一起的标签只留一个。总线的标签另外写
+        stops, colors, spots = self._stops(), {w.index: w for w in self.sheet.wires}, self.w.tags[self.number]
         pieces, breaks = [], _Stops([*stops, *((t.x, t.y) for t in spots.values())])  # (导线的编号, 起点, 终点)：在每个接点、标签处断开
         for wire in self.sheet.wires:
             points = _broken(wire, breaks)
@@ -574,17 +648,20 @@ class _PageWriter:
         for k, (_, a, b) in enumerate(pieces):
             near[_grid(a)].append(k)
             near[_grid(b)].append(k)
-        for spot in spots.keys() - near.keys():
-            self.w.notes.add(PENDING, "没有压在导线上的网络标签，没有写出")
+        cables = Segments(self.sheet.cables)
+        for spot in sorted(spots.keys() - near.keys() - self.w.bare[self.number].keys()):  # 压在线束上的是线束的名称；悬空的本来就不起作用
+            label = spots[spot]
+            if not cables.at(spot):
+                self.w.notes.add(PENDING, "没有压在导线上的网络标签，原来就不起作用，写成了文字")
+            for item in text_items(replace(label, box=None), overlined(label.text), Frame()):
+                self._add(*item, "loose label", label.index)
         flags = {_grid((p.x, p.y)) for p in self.sheet.powers} | {_grid(end) for port in self.sheet.ports for end in port.ends}
         for number, (owned, label) in enumerate(_groups(pieces, near, spots)):
             net = self.w.nets.wires[self.number, pieces[owned[0]][0]]
             group = self._add("WIRE", {}, "wire", number)
-            if (name := self.w.names.get(net)) is not None:
+            if (name := self.w.names.get(net) or (overlined(label.text) if label is not None else None)) is not None:  # 屏蔽掉的导线没有网络，标签照原样写
                 if label is not None:
-                    shown = {"valueVisible": True, "x": num(label.x), "y": num(label.y), "rotation": label.rotation, "align": _ALIGN[label.align % 9], **_font(label.font, label.color)}
-                    if overlined(label.text) != name:
-                        self.w.notes.add(CHANGED, "网络标签改成了 PcbDoc 里的网络名：嘉立创EDA 里一个网络只有一个名字")
+                    shown = self._tag(label, name)
                 else:
                     shown = self._faint([pieces[k][1:] for k in owned], bool(flags & {end for k in owned for end in (_grid(pieces[k][1]), _grid(pieces[k][2]))}))
                 self._attr(group, "NET", name, shown)
@@ -593,33 +670,48 @@ class _PageWriter:
                 wire = colors[index]
                 self._add("LINE", _segment(group, a, b, ink(wire.color), None if wire.width <= 1 else _WIDTHS[min(wire.width, 3)]), "wire", number, j)
 
+    def _tag(self, label: Text, name: str) -> dict:
+        """网络标签写在原来的位置。"""
+        if overlined(label.text) != name:
+            self.w.notes.add(CHANGED, "网络标签改成了 PcbDoc 里的网络名：嘉立创EDA 里一个网络只有一个名字")
+        return {"valueVisible": True, "x": num(label.x), "y": num(label.y), "rotation": label.rotation, "align": _ALIGN[label.align % 9], **_font(label.font, label.color)}
+
     def _faint(self, lines: list[tuple[Point, Point]], flagged: bool) -> dict:
         """原来没有标签的网络，名字怎么写。接着电源、端口的可以不显示；别的客户端一定会显示，用浅灰色的小字写在最长的一段上，不抢眼。"""
         a, b = max(lines, key=lambda l: (abs(l[0][0] - l[1][0]) + abs(l[0][1] - l[1][1]), abs(l[0][0] - l[1][0])))
         middle = {"x": num((a[0] + b[0]) / 2), "y": num((a[1] + b[1]) / 2), "rotation": 0 if a[1] == b[1] else 90, "align": "CENTER_BOTTOM"}
         return middle if flagged else {**middle, **_font(Font(), None), "color": "#B4B4B4", "fontSize": 4, "valueVisible": True}
 
-    def _bridge(self, a: Point, b: Point, net: int | None, *key, **label) -> None:
-        """补上的一小段导线。"""
+    def _bridge(self, a: Point, b: Point, net: int | None, *key, **shown) -> None:
+        """补上的一小段导线，从接线点 a 到 b。接线点上有网络标签的，显示在这段导线上。"""
         group = self._add("WIRE", {}, "bridge", *key)
         if (name := self.w.names.get(net)) is not None:
-            self._attr(group, "NET", name, {**self._faint([(a, b)], key[0] in ("power", "port")), **label})
+            label = self.w.tags[self.number].get(_grid(a)) if _grid(a) in self.w.bare[self.number] and _grid(a) not in self.tagged else None
+            self.tagged.add(_grid(a))
+            self._attr(group, "NET", name, self._tag(label, name) if label else {**self._faint([(a, b)], key[0] in ("power", "port")), **shown})
         self._add("LINE", _segment(group, a, b), "bridge", *key)
 
     def _bridges(self) -> None:
         done = set()
         for pin in (pin for part in self.sheet.parts for pin in part.pins):
-            net = self.w.nets.pins[self.number, pin.index]
-            if (self.number, pin.index) in self.w.shorter:
+            net, (x, y) = self.w.nets.pins[self.number, pin.index], pin.end
+            if near := (self.number, pin.index) in self.w.almost:
+                comp = self.placed.get((self.number, next(part.index for part in self.sheet.parts if any(p is pin for p in part.pins))))
+                self.w.notes.add(PENDING, "引脚离导线的端点不到 3 mil，却没有连上：原设计就是这样，Altium 没有连。看一眼是不是画的时候没有对准", at=[("components", comp)] if comp is not None else ())
+            if (self.number, pin.index) in self.w.shorter or near and (self.number, pin.index) not in self.w.idle:
                 dx, dy = _turn((1, 0), pin.direction)
-                x, y = pin.end
                 self._bridge((x, y), (x - dx * _gap(pin), y - dy * _gap(pin)), net, "pin", pin.index)
-            elif (moved := self.w.named.get((self.number, pin.index))) is not None and moved.end not in done:
-                done.add(moved.end)
-                near, far = _stub(moved)
-                self.w.notes.add(CHANGED, "隐藏的引脚靠名字接到网络，嘉立创EDA 没有这个办法，在器件边上补了一小段写着网络名的导线")
-                dx, dy = _turn((3, 0), pin.direction)
-                self._bridge(near, far, net, "hidden", pin.index, x=num(far[0] + dx), y=num(far[1] + dy), align="LEFT_MIDDLE" if pin.direction < 180 else "RIGHT_MIDDLE")  # 名字从导线外面的一头往外写
+            elif (stub := self.w.stubs.get((self.number, pin.index))) is not None and stub[0].end not in done:
+                near, far = stub[0].end, stub[1]
+                done.add(near)
+                self.w.notes.add(CHANGED, "隐藏的引脚靠名字接到网络，嘉立创EDA 没有这个办法，在器件边上补了一小段写着网络名的导线" if pin.by_name else
+                                 "几个部件都画了同一个引脚，只有一处接了线。嘉立创EDA 里编号相同的引脚要接同一个网络，空着的补了一小段写着网络名的导线")
+                beyond = far[0] + (far[0] - near[0]) * 0.6, far[1] + (far[1] - near[1]) * 0.6  # 名字从导线外面的一头往外写
+                self._bridge(near, far, net, "stub", pin.index, x=num(beyond[0]), y=num(beyond[1]), align="LEFT_MIDDLE" if far[0] > near[0] or far[1] > near[1] else "RIGHT_MIDDLE")
+        for spot, pins in self.w.bare[self.number].items():  # 引脚没有长度可以缩短的，往外补一段
+            for pin in pins if len(pins) == 1 and pins[0].length <= 0 else ():
+                dx, dy = _turn((5, 0), pin.direction)
+                self._bridge(pin.end, (pin.end[0] + dx, pin.end[1] + dy), self.w.nets.pins[self.number, pin.index], "pin", pin.index)
 
     def _stops(self) -> list[Point]:
         """导线上要断开的点：别的导线的端点、引脚、电源、端口和手工结点。"""
@@ -656,7 +748,7 @@ class _PageWriter:
 
     def _port(self, p: Port) -> None:
         name = self.w.names.get(self._net_at("port", p.index), p.name)
-        if name != p.name:
+        if name != p.name and self.w.cables[self.number].of(("port", p.index)) is None:
             self.w.notes.add(CHANGED, "端口改成了 PcbDoc 里的网络名：嘉立创EDA 里一个网络只有一个名字")
         busy = {_grid(q) for q in self._stops_without(p)} | {_grid(q) for w in (*self.sheet.wires, *self.sheet.buses) for q in w.points}
         length, half, tip = p.width, p.height / 2, min(p.height / 2, p.width / 2)
@@ -675,6 +767,13 @@ class _PageWriter:
         if end == near:
             left, right = (tip if p.io in (2, 3) else 0), (tip if p.io in (1, 3) else 0)
         shape = [(left, half), (0, 0), (left, -half), (length - right, -half), (length, 0), (length - right, half), (left, half)]
+        if self.w.cables[self.number].of(("port", p.index)) is not None:
+            corners = tuple((end[0] + q[0], end[1] + q[1]) for q in (_turn(q, turn % 360) for q in shape[:-1]))
+            self._add(*drawing_items(Drawing(p.index, "poly", tuple(dict.fromkeys(corners)), True, color=p.color, width=1, fill=p.fill), Frame())[0], "port", p.index)
+            (x1, y1), (x2, y2) = sorted((near, far))
+            for item in text_items(Text(p.index, (x1 + x2) / 2, (y1 + y2) / 2, p.name, p.font, p.text_color, 90 if p.vertical else 0, 4), p.name, Frame()):
+                self._add(*item, "port text", p.index)
+            return
         items = [("POLY", {"points": _dots(dict.fromkeys(shape[:-1]), True), "closed": True, "strokeColor": ink(p.color), "strokeStyle": "SOLID", "strokeWidth": 1, "fillColor": ink(p.fill, {0x80FFFF}), "fillStyle": "SOLID"})]
         pin = ({"display": True, "x": 0, "y": 0, "length": 0, "rotation": 0, "color": None, "pinShape": "NONE"}, _plain_pin("1", ("BI", "OUT", "IN", "BI")[p.io % 4]))
         symbol = self.w._symbol(name, _NETPORT, [(1, "1", [pin], items)], [("Name", _hidden(name))])
@@ -708,15 +807,20 @@ class _PageWriter:
 
     def _part(self, part: Part) -> None:
         w = self.w
-        symbol = w.part_symbol(self.number, part)
         comp = self.placed.get((self.number, part.index))
-        designator, footprint = w.design.designator(self.number, part), ""
+        mounted = next((w.packages[f.lower()] for f in part.footprints[:1] if f.lower() in w.packages), "") if comp is None and part.kind not in (1, 2) else ""
+        plain = comp is None and not mounted and part.kind in (2, 4, 5) and not any(pins for pins, *_ in part.units.values())  # 标题栏之类：没有引脚，不在板上，也不进 BOM
+        symbol = w.part_symbol(self.number, part, _GRAPHIC if plain else _PART)
+        designator, footprint, written = w.design.designator(self.number, part), "", part.designator.text if part.designator else ""
+        if designator != written:
+            w.notes.add(PENDING if re.fullmatch(re.escape(written) + r"_\d+", designator) and (comp is None or designator != w.match.designators[comp]) else CHANGED,
+                        "位号重复的器件，图上加了序号：嘉立创EDA 按位号认器件，不能重复" if comp is None or designator != w.match.designators[comp] else "位号用 PCB 上的：同一张图用了几次，或者原设计在整块板子上另外编过位号")
         if comp is not None:
             device, _, doc = self.devices[comp]
             self.library.setdefault(device, doc)
             unique, footprint = self.unique[comp], doc.records[0].body["attributes"].get("Footprint", "")
         else:  # 板上没有。板上别处有同名封装的就用它，更新 PCB 时会补到板上，和 Altium 里一样；没有封装的写成“不转 PCB”，否则客户端整个不肯更新 PCB
-            footprint = "" if part.kind in (1, 2) else next((w.packages[f.lower()] for f in part.footprints[:1] if f.lower() in w.packages), "")
+            footprint = mounted
             device = self._own(symbol, {"Designator": re.sub(r"[\d?]+.*$", "", designator) + "?", "Name": part.library_reference, "Description": part.description, "Add into BOM": "yes",
                                         "Convert to PCB": "yes" if footprint else "no", **({"Footprint": footprint} if footprint else {})})
             unique = w.unplaced(self.number, part)
@@ -737,7 +841,7 @@ class _PageWriter:
             if text is None and key in ("Manufacturer", "Manufacturer Part", "Supplier Part"):
                 w.notes.add(CHANGED, {"Supplier Part": "器件参数里的立创商城编号，另写了一份到“供应商编号”里，出 BOM、下单时能直接用"}.get(key, "器件参数里的制造商、制造商料号，另写了一份到 BOM 认的名称里"))
         for k, pin in enumerate(part.pins):
-            if (self.number, pin.index) not in w.named:
+            if (self.number, pin.index) not in w.stubs:
                 self.pins[pin.end].append(f"{id_}-{symbol.pin_ids[part.number, k]}")
 
     def _no_connects(self) -> None:
@@ -773,26 +877,29 @@ def _for_the_bom(own: dict[str, str]) -> dict[str, str]:
     return {key: value for key, value in found.items() if key.lower() not in {k.lower() for k in own}}
 
 
+_NEAR = 0.3  # 引脚和导线的端点差这么一点，客户端就算连上了（量出来的，0.2 连，0.3 不连）
 _NEARBY = sorted(((along, aside) for along in range(-60, 61, 5) for aside in range(-100, 101, 5)), key=lambda d: (3 * abs(d[0]) + abs(d[1]), d[0] > 0, d[1] > 0))  # 引脚朝右时往哪里挪，从近到远。先往两边挪，网络名才不会叠在一起
 
 
-def _stub(pin: Pin) -> tuple[Point, Point]:
-    """隐藏的引脚上补的一小段导线，从引脚往外。"""
-    dx, dy = _turn((5, 0), pin.direction)
-    return pin.end, (pin.end[0] + dx, pin.end[1] + dy)
-
-
-def _bare_contacts(sheet: Sheet, placed: list[Pin]) -> dict[tuple[int, int], list[int]]:
-    """没有导线、几样东西直接碰在一起的点 → 其中要缩短的引脚。有电源或端口的，缩短电源、端口就行；只有引脚的，留一个，其余的缩短。"""
+def _bare_contacts(sheet: Sheet, placed: list[Pin], tags: dict[tuple[int, int], Text]) -> dict[tuple[int, int], list[Pin]]:
+    """没有导线、几样东西直接碰在一起的点 → 其中要缩短的引脚。有电源或端口的，缩短电源、端口就行；只有引脚的，留一个，其余的缩短；
+    只有一个引脚、上面是网络标签或者图纸入口的，缩短它自己。都没有长度可以缩短的，留一个，由它往外补一段。"""
     wired = [(_grid(a), _grid(b)) for w in sheet.wires for a, b in zip(w.points, w.points[1:])]
     pins, others = defaultdict(list), Counter(_grid((p.x, p.y)) for p in sheet.powers) + Counter(_grid(end) for port in sheet.ports for end in port.ends)
     for pin in placed:
         pins[_grid(pin.end)].append(pin)
-    found = {}
+    found, entries = {}, {_grid((e.x, e.y)) for s in (*sheet.symbols, *sheet.harnesses) for e in s.entries}  # 入口只画成图形，要靠导线上的网络名
     for point in pins.keys() | others.keys():
-        if len(pins.get(point, ())) + others[point] > 1 and not any(_on(point, a, b) for a, b in wired):
-            found[point] = [p.index for p in pins.get(point, ())[0 if others[point] > 1 and not pins.get(point) else 1 :] if p.length > 0]
+        here = list({p.index: p for p in reversed(pins.get(point, []))}.values())[::-1]  # 一个引脚接几个焊盘的，算一个
+        if len(here) + others[point] + (point in tags) + (point in entries) > 1 and not any(_on(point, a, b) for a, b in wired):
+            found[point] = [p for p in here[1 if others[point] or len(here) > 1 else 0 :] if p.length > 0] or ([] if others[point] else [p for p in here if p.length > 0][:1] or here[:1])
     return found
+
+
+def _untouched(sheet: Sheet, placed: list[Pin], bare: dict) -> list[Pin]:
+    """没有碰着导线，也没有碰着别的东西的引脚。"""
+    wires = Segments(sheet.wires)
+    return [pin for pin in placed if (spot := _grid(pin.end)) not in bare and not wires.at(spot)]
 
 
 def _gap(pin: Pin) -> float:

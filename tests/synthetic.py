@@ -539,8 +539,9 @@ def gerber_text(flashes=(), path=(), offset=(0, 0), file_function: str = "", reg
 # ---- 原理图 ----
 
 
-def schdoc(records: list[dict], images: dict[str, bytes] | None = None, setup: dict | None = None) -> bytes:
-    """一张原理图。每条记录是 {字段: 值}，owner 写成前面某条记录在列表里的序号，由这里换算（最前面有一条图纸设置）。"""
+def schdoc(records: list[dict], images: dict[str, bytes] | None = None, setup: dict | None = None, extra: list[dict] = ()) -> bytes:
+    """一张原理图。每条记录是 {字段: 值}，owner 写成前面某条记录在列表里的序号，由这里换算（最前面有一条图纸设置）。
+    extra 是 Additional 流里的记录（线束等），owner 是在 extra 里的序号。"""
     import zlib
 
     frame = lambda kind, raw: struct.pack("<I", kind << 24 | len(raw)) + raw
@@ -563,7 +564,8 @@ def schdoc(records: list[dict], images: dict[str, bytes] | None = None, setup: d
     for name, data in (images or {}).items():
         packed = zlib.compress(data)
         storage += frame(1, b"\xd0" + bytes([len(name)]) + name.encode() + struct.pack("<I", len(packed)) + packed)
-    return build_cfb({"FileHeader": b"".join(frame(0, text(r)) for r in (header, sheet, *records)), "Storage": storage, "Additional": frame(0, text(header))})
+    more = [{**{k: v for k, v in r.items() if k != "owner"}, **({"OwnerIndexAdditionalList": "T"} | ({"OwnerIndex": r["owner"]} if r["owner"] else {}) if "owner" in r else {})} for r in extra]  # 属于第 0 条的不写 OwnerIndex
+    return build_cfb({"FileHeader": b"".join(frame(0, text(r)) for r in (header, sheet, *records)), "Storage": storage, "Additional": b"".join(frame(0, text(r)) for r in (header, *more))})
 
 
 def sch_part(designator: str, x: float, y: float, pins: list[tuple[str, float, float, int]], uid: str, *, first: int, library: str = "RES", rotation: int = 0, mirrored: bool = False, part: int = 1,
@@ -605,3 +607,31 @@ def sch_symbol(x: float, y: float, name: str, file: str, uid: str, entries: list
     records = [{"RECORD": 15, "Location.X": x, "Location.Y": y, "XSize": size[0], "YSize": size[1], "UniqueID": uid, "IsSolid": "T", "AreaColor": 0xB0FFB0},
                {"RECORD": 32, "owner": first, "Text": name, "Location.X": x, "Location.Y": y + 10, "FontID": 1}, {"RECORD": 33, "owner": first, "Text": file, "Location.X": x, "Location.Y": y, "FontID": 1}]
     return records + [{"RECORD": 16, "owner": first, "Name": entry, "Side": side, "DistanceFromTop": down, "TextFontID": 1} for entry, side, down in entries]
+
+
+def sch_mapped(first: int, footprint: str, pads: dict[str, list[str]], current: bool = True) -> list[dict]:
+    """器件的一个封装，带引脚对应表。first 是器件的序号；这几条接在器件的记录后面，at 由调用的人算好。"""
+    return [{"RECORD": 45, "ModelName": footprint, "ModelType": "PCBLIB", **({"IsCurrent": "T"} if current else {})}, {"RECORD": 46},
+            *({"RECORD": 47, "DesIntf": pin, "DesImpCount": len(found), **{f"DesImp{k}": n for k, n in enumerate(found)}} for pin, found in pads.items())]
+
+
+def with_footprint(records: list[dict], first: int, *models: tuple[str, dict[str, list[str]], bool]) -> list[dict]:
+    """给 sch_part 的记录加上封装：每项是 (名称, {引脚号: [焊盘号]}, 是不是当前用的)。"""
+    records = [*records, {"RECORD": 44, "owner": first}]
+    group = first + len(records) - 1
+    for name, pads, current in models:
+        model, table, *rows = sch_mapped(first, name, pads, current)
+        at = first + len(records)
+        records += [{**model, "owner": group}, {**table, "owner": at}, *({**row, "owner": at + 1} for row in rows)]
+    return records
+
+
+def sch_harness(x: float, y: float, entries: list[tuple[str, float]], *, first: int, kind: str = "SPI", size: tuple[float, float] = (50, 60), side: int = 0, position: float = 30) -> list[dict]:
+    """线束连接器，写在 Additional 流里。entries 是 (名称, 离上边几个 10)，在接线束的一边的对面。"""
+    return [{"RECORD": 215, "Location.X": x, "Location.Y": y, "XSize": size[0], "YSize": size[1], "PrimaryConnectionPosition": position, **({"HarnessConnectorSide": side} if side else {}), "AreaColor": 0xFBF2ED, "Color": 0xC99F8F},
+            *({"RECORD": 216, "owner": first, "Name": name, "Side": 1 - side, "DistanceFromTop": int(down), "DistanceFromTop_Frac1": round(down % 1 * 1_000_000), "TextFontID": 1} for name, down in entries),
+            {"RECORD": 217, "owner": first, "Text": kind, "Location.X": x, "Location.Y": y, "FontID": 1}]
+
+
+def sch_cable(*points: tuple[float, float]) -> dict:
+    return sch_wire(*points) | {"RECORD": 218, "LineWidth": 2}

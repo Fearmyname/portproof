@@ -9,9 +9,11 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path, PureWindowsPath
 
-from .ir import Board
+from .ir import Board, Component
+from .project import walk
 from .schdoc import Part, Point, Sheet, SheetSymbol, Text, Wire, read_schdoc
 
 AUTOMATIC, FLAT, HIERARCHICAL, GLOBAL, STRICT = range(5)  # HierarchyMode
@@ -56,11 +58,14 @@ def _sections(text: str) -> dict[str, dict[str, str]]:
 
 
 def _read_text(path: Path) -> str:
+    """老版本的工程文件按保存者电脑的代码页存。里面写着各个文件的名字，用哪种代码页读，看读出来的文件名真的有没有。"""
     data = path.read_bytes()
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return data.decode("gbk", "replace")
+        named = [name for name in re.findall(rb"^DocumentPath=(.+?)\s*$", data, re.MULTILINE) if not name.isascii()]
+        there = lambda codepage: sum(path.parent.joinpath(*PureWindowsPath(name.decode(codepage, "replace")).parts).is_file() for name in named)
+        return data.decode(max(("gbk", "cp1251", "cp1252", "cp1250", "big5", "cp932", "cp949"), key=there), "replace")
 
 
 def open_project(project: Path) -> Schematic:
@@ -70,7 +75,7 @@ def open_project(project: Path) -> Schematic:
     listed = [s["DocumentPath"] for name, s in sections.items() if re.fullmatch(r"Document\d+", name) and s.get("DocumentPath", "").lower().endswith(".schdoc")]
     parameters = {s["Name"].lower(): s.get("Value", "") for name, s in sections.items() if re.fullmatch(r"Parameter\d+", name) and "Name" in s}
     files = [project.parent.joinpath(*PureWindowsPath(d).parts) for d in listed]
-    return arrange(files, int(design.get("HierarchyMode", 0) or 0), parameters)
+    return arrange(files, int(design.get("HierarchyMode", 0) or 0), parameters, project.parent)
 
 
 def listed_boards(project: Path) -> set[str]:
@@ -78,8 +83,9 @@ def listed_boards(project: Path) -> set[str]:
     return {PureWindowsPath(s["DocumentPath"]).name.lower() for s in _sections(_read_text(project)).values() if s.get("DocumentPath", "").lower().endswith(".pcbdoc")}
 
 
-def arrange(files: list[Path], mode: int = AUTOMATIC, parameters: dict[str, str] | None = None) -> Schematic:
-    """把几张图按图纸符号排成一层套一层，顶层在前，下面的紧跟着它。"""
+def arrange(files: list[Path], mode: int = AUTOMATIC, parameters: dict[str, str] | None = None, folder: Path | None = None) -> Schematic:
+    """把几张图按图纸符号排成一层套一层，顶层在前，下面的紧跟着它。
+    图纸符号引用的图没有列在 files 里的，按名字到 folder 里找：公用的图（Device Sheet）在工程里另外登记，写的是原来的存放位置（V20）。"""
     sheets, missing = {}, []
     for path in files:
         if path.is_file():
@@ -87,13 +93,23 @@ def arrange(files: list[Path], mode: int = AUTOMATIC, parameters: dict[str, str]
         else:
             missing.append(path.name)
     if not sheets:
-        raise SchematicError("没有找到原理图")
-    stems = {Path(name).stem: name for name in sheets}
+        raise SchematicError("没有找到原理图" + (f"：工程里登记的 {'、'.join(missing[:3])} 不在这里" if missing else ""))
 
     def target(symbol: SheetSymbol) -> str:
-        """图纸符号指的是哪个文件。老图里写的扩展名可能还是 .sch。"""
+        """图纸符号指的是哪个文件。老图里写的扩展名可能还是 .sch，公用的图不写扩展名。"""
         name = PureWindowsPath(symbol.file.text).name.lower() if symbol.file else ""
-        return name if name in sheets else stems.get(PureWindowsPath(name).stem, name)
+        return next((known for known in (name, f"{name}.schdoc", f"{PureWindowsPath(name).stem}.schdoc") if known in sheets), name)
+
+    shared, waiting = None, list(sheets.values())
+    while folder is not None and waiting:
+        for symbol in waiting.pop().symbols:
+            if not (name := target(symbol)) or name in sheets:
+                continue
+            if shared is None:
+                shared = {p.name.lower(): p for p in walk(folder, 3, [5000]) if p.suffix.lower() == ".schdoc"}
+            if found := shared.get(name if name.endswith(".schdoc") else f"{name}.schdoc"):
+                sheets[found.name.lower()] = read_schdoc(found)
+                waiting.append(sheets[found.name.lower()])
 
     used = {target(symbol) for sheet in sheets.values() for symbol in sheet.symbols}
     pages: list[Page] = []
@@ -104,8 +120,8 @@ def arrange(files: list[Path], mode: int = AUTOMATIC, parameters: dict[str, str]
         for child in sheet.symbols:
             name = target(child)
             if name in sheets and name not in above:
-                for k in channels(child):
-                    add(sheets[name], f"{path}\\{'' if k is None else k}{child.unique_id}", page, child, (*above, name), k)
+                for place, k in enumerate(channels(child), 1):  # 路径里写的是第几个，不是通道的编号：Repeat(LED,0,7) 的 0 号通道是第 1 个
+                    add(sheets[name], f"{path}\\{'' if k is None else place}{child.unique_id}", page, child, (*above, name), k)
             elif name and name not in sheets:
                 missing.append(child.file.text)
 
@@ -116,11 +132,14 @@ def arrange(files: list[Path], mode: int = AUTOMATIC, parameters: dict[str, str]
         raise SchematicError("原理图互相套着，没有顶层")
     if mode == AUTOMATIC:
         mode = HIERARCHICAL if any(s.entries for page in pages for s in page.sheet.symbols) else FLAT if any(page.sheet.ports for page in pages) else GLOBAL
+    if mode in (FLAT, GLOBAL) and len({id(page.sheet) for page in pages}) == len(pages):  # 不分层次的工程，PcbDoc 里只记器件自己的编号，不记经过哪些图纸符号
+        for page in pages:
+            page.path = ""
     return Schematic(pages, mode, parameters or {}, list(dict.fromkeys(missing)))
 
 
 def channels(symbol: SheetSymbol) -> list[int | None]:
-    """图纸符号的名称写成 Repeat(LED,1,8) 的，这张图用八次，PcbDoc 的路径里在编号前面加上序号：\\3YUJTSJBD。"""
+    """图纸符号的名称写成 Repeat(LED,1,8) 的，这张图用八次，PcbDoc 的路径里在编号前面加上第几个：\\3YUJTSJBD。"""
     found = re.fullmatch(r"\s*Repeat\s*\([^,]*,\s*(\d+)\s*,\s*(\d+)\s*\)\s*", symbol.name.text if symbol.name else "", re.IGNORECASE)
     return list(range(int(found[1]), min(int(found[2]), int(found[1]) + 999) + 1)) if found else [None]
 
@@ -195,6 +214,7 @@ class Netlist:
     wires: dict[tuple[int, int], int]
     names: dict[int, list[str]]
     others: dict[tuple[int, str, int], int] = field(default_factory=dict)  # (第几页, "power"、"port"、"label"……, 记录) → 网络
+    spare: set[tuple[int, int]] = field(default_factory=set)  # 空着的引脚，因为与接了线的引脚编号相同，也算在那个网络里
 
 
 class Bundles:
@@ -225,24 +245,66 @@ class Bundles:
         return next((found for found in labels if len(found) == len(own)), own)
 
     def channel(self, name: str, points, k: int, first: int) -> str:
-        """接到 Repeat(name) 上的总线里，第 k 个通道用的那一根。"""
+        """接到 Repeat(name) 上的总线里，第 k 个通道用的那一根：照总线标签里的次序。通道从 1 数起、总线是 D[0..7] 的，第 1 个通道用 D0。"""
         for label in self.labels.get(self.at(points), ()):
             found = members(label.text)
-            if f"{name}{k}".lower() not in {n.lower() for n in found} and 0 <= k - first < len(found):
+            if 0 <= k - first < len(found):
                 return found[k - first]
         return f"{name}{k}"
+
+
+class Cables:
+    """一张图上的线束。连着的线束算一束，连接器、端口、图纸入口接在上面。"""
+
+    def __init__(self, sheet: Sheet) -> None:
+        union, segments = _Union(), Segments(sheet.cables)
+        spots: dict[tuple[int, int], list] = defaultdict(list)  # 线束直接碰在一起的地方：连接器、端口、入口
+        for cable in sheet.cables:
+            for point in (cable.points[0], cable.points[-1]):
+                spots[grid(point)].append(cable.index)
+        for harness in sheet.harnesses:
+            union.find(harness.index)
+            spots[grid(harness.end)].append(harness.index)
+        entries = [e for s in (*sheet.symbols, *sheet.harnesses) for e in s.entries]
+        others = [(("port", port.index), port.harness, end) for port in sheet.ports for end in port.ends] + [(("entry", e.index), e.harness, (e.x, e.y)) for e in entries]
+        for item, harness, point in others:
+            if harness or grid(point) in spots or segments.at(grid(point)):  # 有的端口没有写明是线束，可是压在线束上
+                spots[grid(point)].append(item)
+        for point, found in spots.items():
+            found = [*found, *segments.at(point)]
+            for one in found[1:]:
+                union.join(found[0], one)
+        for point in sheet.junctions:
+            on = segments.at(grid(point))
+            for one in on[1:]:
+                union.join(on[0], one)
+        self.of = lambda item: union.find(item) if item in union.parent else None
+        self.named: dict[str, int] = {}  # 线束在这张图里的名称：标签、端口、图纸入口的名称
+        for name, item in [*((port.name, ("port", port.index)) for port in sheet.ports), *((entry.name, ("entry", entry.index)) for entry in entries)]:
+            if (bundle := self.of(item)) is not None:
+                self.named.setdefault(name.lower(), bundle)
+        for label in sheet.labels:
+            if found := segments.at(grid((label.x, label.y))):
+                self.named[label.text.lower()] = union.find(found[0])
 
 
 _REPEAT = re.compile(r"\s*Repeat\s*\((.*)\)\s*", re.IGNORECASE)  # 图纸入口写成 Repeat(名称)：每个通道各接总线里的一根
 
 
+def covered(sheet: Sheet, part: Part) -> bool:
+    """器件整个在编译屏蔽里面。"""
+    return bool(sheet.masks) and sheet.masked((part.x, part.y), *(p for pin in part.pins for p in (pin.end, (pin.x, pin.y))))
+
+
 def netlist(schematic: Schematic) -> Netlist:
     union, names = _Union(), defaultdict(list)
     mode = schematic.mode
-    bundles = [Bundles(page.sheet) for page in schematic.pages]
+    bundles, cables = [Bundles(page.sheet) for page in schematic.pages], [Cables(page.sheet) for page in schematic.pages]
+    inside: list[tuple] = []  # 线束里的每一根：(哪一束, 名称, 它接着什么)
+    repeats: dict[tuple[int, int], tuple] = {}  # (第几页, 写成 Repeat 的入口) → (接在哪根导线上, 导线上的标签, 导线的各个端点)
     for number, page in enumerate(schematic.pages):
         sheet, here = page.sheet, lambda kind, index: (number, kind, index)
-        segments = Segments(sheet.wires)
+        segments = Segments([w for w in sheet.wires if not sheet.masked(*w.points)])
         spots: dict[tuple[int, int], list] = defaultdict(list)  # 会接线的点上有什么
 
         def touch(node, point: Point) -> None:
@@ -250,12 +312,14 @@ def netlist(schematic: Schematic) -> Netlist:
 
         for wire in sheet.wires:
             union.find(here("wire", wire.index))
-            for end in (wire.points[0], wire.points[-1]):
+            for end in (wire.points[0], wire.points[-1]) if not sheet.masked(*wire.points) else ():
                 touch(here("wire", wire.index), end)
         for part in sheet.parts:
             for pin in part.pins:
                 node = here("pin", pin.index)
                 union.find(node)
+                if covered(sheet, part):
+                    continue
                 if not pin.by_name:
                     touch(node, pin.end)
                     continue
@@ -266,17 +330,25 @@ def netlist(schematic: Schematic) -> Netlist:
                     union.join(node, ("global", pin.net.lower()))
                 names[node].append(pin.net)
         on_bus = {label.index for found in bundles[number].labels.values() for label in found}
-        labels = [label for label in sheet.labels if label.text and label.index not in on_bus]
+        labels = [label for label in sheet.labels if label.text and label.index not in on_bus and not sheet.masked((label.x, label.y))]
+        powers = [power for power in sheet.powers if not sheet.masked((power.x, power.y))]
         for label in labels:
             touch(here("label", label.index), (label.x, label.y))
-        for power in sheet.powers:
+        for power in powers:
             touch(here("power", power.index), (power.x, power.y))
         for port in sheet.ports:
-            for end in port.ends:
+            for end in port.ends if not sheet.masked(*port.ends) else ():
                 touch(here("port", port.index), end)
         for symbol in sheet.symbols:
             for entry in symbol.entries:
                 touch(here("entry", entry.index), (entry.x, entry.y))
+        for harness in sheet.harnesses:
+            for entry in harness.entries:
+                node = here("entry", entry.index)
+                touch(node, (entry.x, entry.y))
+                inside.append((here("cable", cables[number].of(harness.index)), entry.name.strip().lower(), node))
+                if (bundle := cables[number].of(("entry", entry.index))) is not None:  # 线束里还有线束
+                    union.join(node, here("cable", bundle))
         for point, nodes in spots.items():
             on = [here("wire", index) for index in segments.at(point)]
             for node in (*nodes[1:], *on):
@@ -286,14 +358,22 @@ def netlist(schematic: Schematic) -> Netlist:
             for index in on[1:]:
                 union.join(here("wire", on[0]), here("wire", index))
 
+        for entry in (e for symbol in sheet.symbols for e in symbol.entries if _REPEAT.fullmatch(e.name)):
+            root = union.find(here("entry", entry.index))
+            ends = [p for wire in sheet.wires if union.find(here("wire", wire.index)) == root for p in (wire.points[0], wire.points[-1])]
+            repeats[number, entry.index] = root, [label.text for label in labels if union.find(here("label", label.index)) == root], [(entry.x, entry.y), *ends]
+
         # 名字相同的连在一起
         for label in labels:
             node, name = here("label", label.index), label.text.lower()
             union.join(node, here("name", name))
+            bundle, dot, member = name.rpartition(".")
+            if dot and bundle in cables[number].named:  # 写成 线束.名称 的，就是线束里的那一根
+                inside.append((here("cable", cables[number].named[bundle]), member, node))
             if mode == GLOBAL:
                 union.join(node, ("global", name))
             names[node].append(label.text)
-        for power in sheet.powers:
+        for power in powers:
             node, name = here("power", power.index), power.net.lower()
             union.join(node, here("name", name))
             if mode != STRICT and not power.off_sheet:
@@ -304,10 +384,20 @@ def netlist(schematic: Schematic) -> Netlist:
                 union.join(node, ("global", name))
             names[node].append(power.net)
         for port in sheet.ports:
+            if sheet.masked(*port.ends):
+                continue
             node, name, above = here("port", port.index), port.name.lower(), []
             if mode in (HIERARCHICAL, STRICT) and page.symbol is not None:
                 parent = next(k for k, p in enumerate(schematic.pages) if p is page.parent)
                 above = [(parent, entry) for entry in page.symbol.entries]
+            if (bundle := cables[number].of(("port", port.index))) is not None:  # 线束：两边的线束是同一束，里面的各根按名称对应
+                union.join(node, here("cable", bundle))
+                for parent, entry in above:
+                    if entry.name.lower() == name and (up := cables[parent].of(("entry", entry.index))) is not None:
+                        union.join(node, (parent, "cable", up))
+                if not above:
+                    union.join(node, ("cable", name))
+                continue
             if members(port.name):  # 总线：里面的每一根分别相连
                 for k, (own, local) in enumerate(zip(members(port.name), bundles[number].names(port.name, port.ends))):
                     union.join(here("name", local.lower()), (number, "member", port.index, k))
@@ -321,11 +411,37 @@ def netlist(schematic: Schematic) -> Netlist:
                 if entry.name.lower() == name:
                     union.join(node, (parent, "entry", entry.index))
                 elif page.channel is not None and (found := _REPEAT.fullmatch(entry.name)) and found[1].strip().lower() == name:
-                    union.join(node, (parent, "name", bundles[parent].channel(found[1].strip(), [(entry.x, entry.y)], page.channel, channels(page.symbol)[0]).lower()))
+                    wire, called, ends = repeats[parent, entry.index]  # 入口外面的导线代表每个通道各一根，标签是 RLY 的，第 3 个通道用 RLY3
+                    union.join(node, (parent, "channel", wire, page.channel))
+                    for text in [f"{text}{page.channel}" for text in called] or [bundles[parent].channel(found[1].strip(), ends, page.channel, channels(page.symbol)[0])]:
+                        union.join(node, (parent, "name", text.lower()))
             if not above:
                 union.join(node, ("global", name))
             union.join(node, here("port name", name))
             names[node].append(port.name)
+    while inside:  # 同一束线束里名称相同的是同一根。连上以后可能又有两束变成一束，所以要反复做到不再变
+        first, changed = {}, False
+        for bundle, name, node in inside:
+            other = first.setdefault((union.find(bundle), name), node)
+            if union.find(other) != union.find(node):
+                union.join(other, node)
+                changed = True
+        if not changed:
+            break
+    # 一个器件里编号相同的引脚是同一个焊盘。有的接了线，有的空着，空着的也算接上了：几个部件都画了电源脚，只接一处（D35、X6）
+    spare, crowd = set(), Counter(union.find(node) for node in list(union.parent) if len(node) == 3 and node[1] == "pin")
+    called_by = {union.find(node) for node in names}
+    for units in components(schematic):
+        same = defaultdict(list)
+        for unit in units:
+            for pin in unit.part.pins:
+                same[pin.number].append((unit.page, "pin", pin.index))
+        for nodes in same.values():
+            loose = [node for node in dict.fromkeys(nodes) if crowd[root := union.find(node)] == 1 and root not in called_by]
+            if loose and (joined := next((node for node in nodes if node not in loose), None)):
+                for node in loose:
+                    union.join(node, joined)
+                    spare.add((node[0], node[2]))
     roots: dict = {}
     number_of = lambda node: roots.setdefault(union.find(node), len(roots))
     pins = {(node[0], node[2]): number_of(node) for node in list(union.parent) if len(node) == 3 and node[1] == "pin"}
@@ -334,7 +450,7 @@ def netlist(schematic: Schematic) -> Netlist:
     for node, found in names.items():
         called[number_of(node)] += [n for n in found if n not in called[number_of(node)]]
     others = {node: number_of(node) for node in list(union.parent) if len(node) == 3 and isinstance(node[2], int) and node[1] not in ("pin", "wire")}
-    return Netlist(pins, wires, dict(called), others)
+    return Netlist(pins, wires, dict(called), others, spare)
 
 
 # ---- 与 PcbDoc 对照 ----
@@ -351,6 +467,8 @@ def components(schematic: Schematic) -> list[list[Unit]]:
     groups: dict[tuple, list[Unit]] = defaultdict(list)
     for number, page in enumerate(schematic.pages):
         for part in page.sheet.parts:
+            if covered(page.sheet, part):
+                continue
             called = part.designator.text if part.designator else ""
             groups[("whole", called) if part.count > 1 and called and not called.endswith("?") else (number, part.index)].append(Unit(number, part))
     found = []
@@ -375,30 +493,40 @@ class Match:
     component: dict[tuple[int, int], int]  # (第几页, 器件记录) → PcbDoc 里的第几个器件
     matched: int  # 两边都有的引脚
     different: list[tuple[str, str]]  # 接的不一样
+    unlike: list[tuple[int, int]]  # 同上，写成 (第几页, 引脚记录)
     only_schematic: list[tuple[str, str]]
     only_board: list[tuple[str, str]]
     names: dict[int, str]  # 原理图上的网络 → PcbDoc 里的网络名
     designators: dict[int, str]  # PcbDoc 里的第几个器件 → 板上的位号
+    twins: frozenset[str] = frozenset()  # PcbDoc 里有几个网络重名的。客户端把同名的当成一个，PCB 和原理图都一样
 
 
-def match(schematic: Schematic, nets: Netlist, board: Board) -> Match:
-    """器件靠原理图上的编号对应，不看位号：两边的位号可能没有同步。网络不看名字，只看连着的是不是同一批引脚。
+def mounted(schematic: Schematic, board: Board) -> list[tuple[list[Unit], Component | None]]:
+    """图上的每个器件，和它在板上的样子。靠原理图上的编号对应，不看位号：两边的位号可能没有同步。
     很老的 PcbDoc 里没有存编号，那样的器件才按位号对应。"""
     by_id = {c.source_id.split("@")[0]: c for c in board.components if c.source_id}  # @ 后面是装配变体的名字
     name_of = lambda c: c.source_designator or c.designator
     called = Counter(map(name_of, board.components))
     by_name = {name_of(c): c for c in board.components if not c.source_id and name_of(c) and called[name_of(c)] == 1}
-    pads: dict[tuple[int, str], int | None] = {}
-    for pad in board.pads:
-        if pad.component is not None and pad.name:
-            pads.setdefault((pad.component, pad.name), pad.net)
-    component, ours, theirs, only_schematic = {}, {}, {}, []
+    result = []
     for units in components(schematic):
         # 几个部件分在几张图上的，PcbDoc 里记的是第一个部件那张图的路径，加上最后一个部件的编号（C3 的 U3）
         places, ids = {schematic.pages[u.page].path for u in units}, {u.part.unique_id for u in units}
         found = next((c for place in places for one in ids if (c := by_id.get(f"{place}\\{one}"))), None)
         if found is None and by_name and units[0].part.designator:
             found = by_name.get(units[0].part.designator.text)
+        result.append((units, found))
+    return result
+
+
+def match(schematic: Schematic, nets: Netlist, board: Board) -> Match:
+    """原理图和 PcbDoc 逐个引脚对照。网络不看名字，只看连着的是不是同一批引脚。"""
+    pads: dict[tuple[int, str], int | None] = {}
+    for pad in board.pads:
+        if pad.component is not None and pad.name and pads.get(key := (pad.component, pad.name)) is None:  # 编号相同的几个焊盘，有的接了网络，有的没有：接了的算数
+            pads[key] = pad.net
+    component, ours, theirs, where, only_schematic = {}, {}, {}, defaultdict(list), []
+    for units, found in mounted(schematic, board):
         for unit in units:
             if found:
                 component[unit.page, unit.part.index] = found.index
@@ -406,21 +534,23 @@ def match(schematic: Schematic, nets: Netlist, board: Board) -> Match:
                 if found and (found.index, pin.number) in pads:
                     key = found.designator, pin.number
                     ours[key], theirs[key] = nets.pins[unit.page, pin.index], pads[found.index, pin.number]
+                    where[key].append((unit.page, pin.index))
                 else:
                     only_schematic.append((unit.part.designator.text if unit.part.designator else "", pin.number))
     left, right = defaultdict(set), defaultdict(set)
     for key, net in ours.items():
         left[net].add(key)
+    alone = lambda key: ("none", where[key][-1])  # 没有接网络的焊盘，各自一组；同一个引脚的几个焊盘是一组
     for key, net in theirs.items():
-        right[net if net is not None else key].add(key)
-    different = sorted(key for key in ours if left[ours[key]] != right[theirs[key] if theirs[key] is not None else key])
+        right[net if net is not None else alone(key)].add(key)
+    different = sorted(key for key in ours if left[ours[key]] != right[theirs[key] if theirs[key] is not None else alone(key)])
     only_board = sorted((board.components[c].designator, name) for c, name in pads if (board.components[c].designator, name) not in theirs)
     votes: dict[int, Counter] = defaultdict(Counter)
     for key, net in ours.items():
         if theirs[key] is not None:
             votes[net][board.net_name(theirs[key])] += 1
-    return Match(component, len(ours), different, sorted(only_schematic), only_board, {net: count.most_common(1)[0][0] for net, count in votes.items()},
-                 {c.index: c.designator for c in board.components})
+    return Match(component, len(ours), different, [place for key in different for place in where[key]], sorted(only_schematic), only_board, {net: count.most_common(1)[0][0] for net, count in votes.items()},
+                 {c.index: c.designator for c in board.components}, frozenset(name for name, count in Counter(n.name for n in board.nets).items() if count > 1))
 
 
 @dataclass
@@ -434,6 +564,9 @@ class Design:
 
     @classmethod
     def of(cls, schematic: Schematic, board: Board, project: Path | None = None) -> "Design":
+        footprint = {(unit.page, unit.part.index): found.footprint for units, found in mounted(schematic, board) if found for unit in units}
+        for number, page in enumerate(schematic.pages):  # 引脚号换成板上那个封装的焊盘号
+            page.sheet.parts = [part.on(name if (name := footprint.get((number, part.index), "")) in part.footprints else (*part.footprints, "")[0]) for part in page.sheet.parts]
         nets = netlist(schematic)
         return cls(schematic, nets, match(schematic, nets, board), project)
 
@@ -458,18 +591,44 @@ class Design:
         return found * 2 >= len(board.components) and found > 0 and len(self.match.different) * 5 <= self.match.matched  # 只靠位号对应的，接法也要大致相同
 
     def designator(self, number: int, part: Part) -> str:
-        """位号照图上的。同一张图用了几次的，图上的位号会重复，用 PCB 上的；板上没有的加上第几次。"""
-        called, pages = part.designator.text if part.designator else "", self.schematic.pages
-        same = [k for k, page in enumerate(pages) if page.sheet is pages[number].sheet]
-        if len(same) == 1:
-            return called
-        comp = self.match.component.get((number, part.index))
-        return self.match.designators[comp] if comp is not None else f"{called}_{same.index(number) + 1}"
+        """第几页上的这个器件写成什么位号。"""
+        return self.designators.get((number, part.index), part.designator.text if part.designator else "")
+
+    @cached_property
+    def designators(self) -> dict[tuple[int, int], str]:
+        """位号照图上的。同一张图用了几次的，图上的位号会重复，用 PCB 上的；位号在整块板子上另外编过的（Board Level Annotate，V20）也用 PCB 上的。
+        嘉立创EDA 按位号认器件，不能重复，还有重复的加上序号：先保证板上有的器件不改。"""
+        pages, found, used = self.schematic.pages, {}, set()
+        groups = [(units, self.match.component.get((units[0].page, units[0].part.index))) for units in components(self.schematic)]
+        text = lambda units: units[0].part.designator.text if units[0].part.designator else ""
+        sheets: dict[int, list[int]] = defaultdict(list)
+        for number, page in enumerate(pages):
+            sheets[id(page.sheet)].append(number)
+        called = defaultdict(set)
+        for units, comp in groups:
+            if comp is not None and len(sheets[id(pages[units[0].page].sheet)]) == 1:
+                called[text(units)].add(self.match.designators[comp])
+        elsewhere = any(len(names) > 1 for names in called.values())
+        for units, comp in sorted(groups, key=lambda g: g[1] is None):
+            twice, name = sheets[id(pages[units[0].page].sheet)], text(units)
+            if comp is not None and (elsewhere or len(twice) > 1):
+                name = self.match.designators[comp]
+            elif len(twice) > 1:
+                name = f"{name}_{twice.index(units[0].page) + 1}"
+            base, k = name, 1
+            while name.lower() in used:
+                k += 1
+                name = f"{base}_{k}"
+            used.add(name.lower())
+            found.update({(u.page, u.part.index): name for u in units})
+        return found
 
     @property
     def descriptions(self) -> dict[int, str]:
-        """PcbDoc 里的第几个器件 → 原理图上的描述。两边不同时照原理图的写：PcbDoc 里的在竖线处被截断（C3 的 L1），而且更新 PCB 时本来就会改成图上的。"""
-        parts = {(number, part.index): part.description for number, page in enumerate(self.schematic.pages) for part in page.sheet.parts}
+        """PcbDoc 里的第几个器件 → 原理图上的描述。两边不同时照原理图的写：PcbDoc 里的在竖线处被截断（C3 的 L1），而且更新 PCB 时本来就会改成图上的。
+        器件自己的描述空着、另有一个叫 Description 的参数的，用参数里的（X26 的 R22）。"""
+        written = lambda number, part: part.description or next((self.value(number, part, p.text) for p in part.parameters if p.name.strip().lower() == "description"), "")
+        parts = {(number, part.index): written(number, part) for number, page in enumerate(self.schematic.pages) for part in page.sheet.parts}
         return {comp: parts[key] for key, comp in reversed(self.match.component.items()) if parts[key]}
 
     def parameter(self, number: int, name: str) -> str | None:

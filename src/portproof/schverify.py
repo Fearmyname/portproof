@@ -12,8 +12,6 @@ from .precheck import Check
 from .project import sha256
 from .schematic import Design, components
 
-HARNESS = {215, 216, 217, 218}  # 线束的几种记录，会影响连接
-
 
 @dataclass
 class SchematicReport:
@@ -46,17 +44,19 @@ class _Expected:
     """图上的一个器件，几个部件合在一起。"""
 
     designator: str
+    aside: bool = False  # 不在板上，也没有封装可用，写成“不转到 PCB”
     pins: dict[str, int] = field(default_factory=dict)  # 引脚号 → 网络
     parameters: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))  # 小写的名称 → 值；几个部件写得不同的，都算
 
 
-def _expected(design: Design) -> dict[tuple, _Expected]:
+def _expected(design: Design, board: Board) -> dict[tuple, _Expected]:
     """→ {器件: 图上的样子}。键是 PcbDoc 里的第几个器件；板上没有的，用它在图上的位置。"""
-    found = {}
+    found, footprints = {}, {c.footprint.lower() for c in board.components}
     for units in components(design.schematic):
         first = units[0]
         comp = design.match.component.get((first.page, first.part.index))
-        one = found.setdefault(("board", comp) if comp is not None else ("sheet", first.page, first.part.index), _Expected(design.designator(first.page, first.part)))
+        aside = comp is None and (first.part.kind in (1, 2) or not first.part.footprints or first.part.footprints[0].lower() not in footprints)
+        one = found.setdefault(("board", comp) if comp is not None else ("sheet", first.page, first.part.index), _Expected(design.designator(first.page, first.part), aside))
         for unit in units:
             for pin in unit.part.pins:
                 one.pins[pin.number] = design.nets.pins[unit.page, pin.index]
@@ -84,20 +84,19 @@ def check_schematic(design: Design, board: Board, read: dict) -> Check:
     fatal = [p for p in read["problems"] if p.get("type") == "fatalError"]
     if read["netlist"] is None:
         return Check("schematic", "原理图", "fail", "客户端没有给出原理图的网表" + (f"，检查时有 {len(fatal)} 处严重错误" if fatal else ""), {"pages": pages}, [_problem(p) for p in fatal[:10]])
-    wanted, problems = _expected(design), []
+    wanted, problems = _expected(design, board), []
     parts = defaultdict(list)
     for c in json.loads(read["netlist"])["components"].values():
         parts[c["props"].get("Designator", "")].append(c)
     names, alone = Counter(w.designator for w in wanted.values()), _alone(design)
     if len(design.schematic.pages) != pages:
         problems.append(f"原图有 {len(design.schematic.pages)} 页，客户端读到 {pages} 页")
-    here, there, differ, compared, texts, chinese, repeated = {}, {}, [], 0, 0, 0, 0
+    here, there, differ, compared, texts, chinese, unlisted = {}, {}, [], 0, 0, 0, 0
+    apart = {design.nets.pins[key] for key in design.match.unlike}  # 原设计里两边接法不同的网络，名字对不上不奇怪，只比哪些引脚连在一起
     for w in wanted.values():
         found = parts.get(w.designator, [])
-        if names[w.designator] > 1:  # 位号重复，分不清谁是谁，只比个数
-            repeated += 1
-            if len(found) != names[w.designator]:
-                problems.append(f"位号都是 {w.designator} 的器件，图上有 {names[w.designator]} 个，客户端读到 {len(found)} 个")
+        if not found and (w.aside or not w.pins):  # 不转到 PCB 的，和标题栏、安装孔这样没有引脚的，客户端的网表里不列
+            unlisted += 1
             continue
         if not found:
             problems.append(f"少了器件 {w.designator}")
@@ -109,8 +108,9 @@ def check_schematic(design: Design, board: Board, read: dict) -> Check:
                 problems.append(f"{w.designator} 少了引脚 {number}")
                 continue
             compared += 1
-            here[key], there[key] = net, read_pins[number].get("net") or key
-            if (name := design.match.names.get(net)) is not None and there[key] != name and not (net in alone and there[key] == key):
+            name = design.match.names.get(net)
+            here[key], there[key] = name if name in design.match.twins else net, read_pins[number].get("net") or key
+            if name is not None and net not in apart and there[key] != name and not (net in alone and there[key] == key):
                 problems.append(f"{w.designator}.{number}：PcbDoc 里是 {name}，客户端为 {read_pins[number].get('net') or '未连接'}")
         problems += [f"{w.designator} 多了引脚 {number}" for number in read_pins.keys() - w.pins.keys()]
         for name, values in w.parameters.items():
@@ -126,13 +126,13 @@ def check_schematic(design: Design, board: Board, read: dict) -> Check:
     for key in here:
         ours[here[key]].add(key)
         theirs[there[key]].add(key)
-    apart = [key for key in here if ours[here[key]] != theirs[there[key]]]
-    problems += [f"{'.'.join(key)} 连着的引脚与图上不同" for key in apart if not any(p.startswith(".".join(key) + "：") for p in problems)]
-    details = {"pages": pages, "components": len(wanted), "pins": compared, "nets": len(ours), "parameters": texts, "chinese": chinese, "repeated": repeated, "mismatch": len(problems), "fatal": len(fatal)} | ({"parameters_differ": differ[:50]} if differ else {})
+    wrong = [key for key in here if ours[here[key]] != theirs[there[key]]]
+    problems += [f"{'.'.join(key)} 连着的引脚与图上不同" for key in wrong if not any(p.startswith(".".join(key) + "：") for p in problems)]
+    details = {"pages": pages, "components": len(wanted) - unlisted, "unlisted": unlisted, "pins": compared, "nets": len(ours), "parameters": texts, "chinese": chinese, "mismatch": len(problems), "fatal": len(fatal)} | ({"parameters_differ": differ[:50]} if differ else {})
     if problems:
-        return Check("schematic", "原理图", "fail", f"{len(wanted)} 个器件、{compared} 个引脚，有 {len(problems)} 处与 SchDoc 不同", details, problems[:10])
-    text = f"{pages} 页，{len(wanted)} 个器件、{compared} 个引脚、{texts} 条参数" + (f"（含中文 {chinese} 条）" if chinese else "") + "逐个核对，客户端读到的都与 SchDoc 一致，网络名与 PcbDoc 相同"
-    text += f"；有 {repeated} 个器件位号重复，只比了个数" if repeated else ""
+        return Check("schematic", "原理图", "fail", f"{len(wanted) - unlisted} 个器件、{compared} 个引脚，有 {len(problems)} 处与 SchDoc 不同", details, problems[:10])
+    text = f"{pages} 页，{len(wanted) - unlisted} 个器件、{compared} 个引脚、{texts} 条参数" + (f"（含中文 {chinese} 条）" if chinese else "") + "逐个核对，客户端读到的都与 SchDoc 一致，网络名与 PcbDoc 相同"
+    text += f"；另有 {unlisted} 个不在板上、也没有封装可用的，或者没有引脚的（标题栏、安装孔之类），客户端的网表里不列，没有核对" if unlisted else ""
     return Check("schematic", "原理图", "pass", text, details)
 
 
@@ -146,7 +146,7 @@ def check_sync(design: Design, board: Board, read: dict) -> tuple[Check, list[di
 
     原设计里两边本来就不同步的，更新时照样会变，和在 Altium 里同步一样，说清楚是哪些；除此以外什么都不该变。
     """
-    found, wanted = design.match, _expected(design)
+    found, wanted = design.match, _expected(design, board)
     details = {"matched": found.matched, "different": len(found.different), "updated": read["updated"]}
     alike = f"原设计里两边都有的 {found.matched} 个引脚" + (f"，有 {len(found.different)} 个接法不同" if found.different else "，接法全部相同")
     if read["updated"] is None:  # 不是工程的问题，器件、参数和网络在上一项里已经核对过
@@ -168,12 +168,21 @@ def check_sync(design: Design, board: Board, read: dict) -> tuple[Check, list[di
         if a[2:4] != b[2:4] or (a[4] - b[4]) % 360 or a[5] != b[5]:
             problems.append(f"{a[1]} 挪了位置")
     different, now = {".".join(p) for p in found.different}, {p[0]: p for p in after["pads"]}
-    alone, net_of, single = _alone(design), {f"{board.components[k[1]].designator}.{n}": net for k, w in wanted.items() if k[0] == "board" for n, net in w.pins.items()}, []
+    missing, freed, filled = {".".join(p) for p in found.only_board}, [], []
+    alone, lonely = _alone(design), {net for net, count in Counter(design.nets.pins.values()).items() if count == 1}  # 只接着一个引脚的网络，写了名字的也算
+    net_of, single = {f"{board.components[k[1]].designator}.{n}": net for k, w in wanted.items() if k[0] == "board" for n, net in w.pins.items()}, []
+    same_number = defaultdict(set)  # 同一个器件里编号相同的焊盘，原来接在哪些网络上
+    for p in before["pads"]:
+        same_number[p[5], p[1]].add(p[4])
     for p in before["pads"]:
         name = f"{old[p[5]][1] if p[5] in old else ''}.{p[1]}"
         if p[0] not in now or now[p[0]][4] == p[4] or name in different:
             continue
-        if net_of.get(name) in alone:
+        if name in missing and not now[p[0]][4]:
+            freed.append(name)
+        elif not p[4] and p[5] and now[p[0]][4] in same_number[p[5], p[1]]:
+            filled.append(name)
+        elif net_of.get(name) in alone or net_of.get(name) in lonely and not p[4]:
             single.append(name)
         else:
             problems.append(f"{name} 的网络由 {p[4] or '未连接'} 变成 {now[p[0]][4] or '未连接'}")
@@ -187,8 +196,12 @@ def check_sync(design: Design, board: Board, read: dict) -> tuple[Check, list[di
         remind(f"板上有、原理图上没有的器件（{_several(board_only)}）：在客户端里更新 PCB 时会被删掉，和 Altium 一样。要留着的，更新时不要勾选", sum(board_only.values()))
     if renamed:
         remind(f"两边位号不同的器件（{_several(f'板上 {a}，图上 {b}' for a, b in sorted(renamed))}）：更新 PCB 时会改成图上的", len(renamed))
+    if freed:
+        remind(f"图上没有对应引脚、板上却接了网络的焊盘（{_several(freed)}）：原设计就没有同步，更新 PCB 时网络会去掉，和 Altium 一样。要留着的，更新时不要勾选", len(freed))
+    if filled:
+        remind(f"编号相同的几个焊盘，板上只有一部分接了网络（{_several(filled)}）：更新 PCB 时会全都接到同一个网络", len(filled))
     if single:
-        remind(f"图上只接了一小段导线、没有连到别处的引脚（{_several(single)}）：Altium 不给它们网络，嘉立创EDA 会给一个，更新 PCB 时写到焊盘上，不影响连接", len(single))
+        remind(f"图上接了导线或者写了网络名、却没有连到别处的引脚（{_several(single)}）：Altium 不给它们网络，嘉立创EDA 会给一个，更新 PCB 时写到焊盘上，不影响连接", len(single))
     if problems:
         return Check("sync", "原理图与 PCB", "fail", f"在工程的副本里按原理图更新 PCB，有 {len(problems)} 处不该变的变了", details, problems[:10]), notes
     text = f"{alike}；在工程的副本里按原理图更新 PCB，"

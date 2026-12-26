@@ -34,6 +34,9 @@ class ClientError(RuntimeError):
     """找不到客户端，或者命令执行失败。"""
 
 
+_BREATHER = 5  # 窗口打不开时，等几秒再试
+
+
 class Silent(ClientError):
     """客户端没有在规定的时间内回答。"""
 
@@ -196,7 +199,7 @@ class Client:
             raise ClientError(f"客户端的回答看不懂：{' '.join(args[:2])}：{(out + err).strip()[:300]}") from exc
         if not reply.get("ok"):
             error = reply.get("error")
-            gone = isinstance(error, dict) and (error.get("code") in ("SESSION_DEAD", "REQUEST_TIMEOUT") or _STUCK in str(error.get("message")))
+            gone = isinstance(error, dict) and (error.get("code") in ("SESSION_DEAD", "REQUEST_TIMEOUT", "BRIDGE_NOT_READY") or _STUCK in str(error.get("message")))
             kind = WindowGone if gone else ClientError
             raise kind(f"客户端报错：{' '.join(args[:2])}：{json.dumps(error, ensure_ascii=False)[:400]}")
         return reply["value"]
@@ -343,7 +346,14 @@ class Client:
         """在新的隐藏窗口里打开工程，执行一段脚本，然后关掉这个窗口。"""
         budget = _budget(index)
         source = f"const patience = {_patience(index) * 1000};\n{source}"
-        session = self.call("open", "--path", str(index.resolve()), "--headless", "true", timeout=budget)["sessionId"]
+        try:
+            session = self.call("open", "--path", str(index.resolve()), "--headless", "true", timeout=budget)["sessionId"]
+        except WindowGone:  # 电脑很忙时，窗口 20 秒还没有准备好就算打不开。关掉这个半开的窗口，等一下再试
+            for s in self.sessions():
+                if s.get("status") != "closed" and s.get("path") and Path(s["path"]) == index.resolve():
+                    self.call("session", "close", "--session", s["sessionId"], "--destroy")
+            self.stop.wait(_BREATHER)
+            raise
         with workspace() as folder:
             def execute(code: str) -> str:
                 script = Path(folder) / "script.js"

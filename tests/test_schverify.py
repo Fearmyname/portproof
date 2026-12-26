@@ -5,7 +5,7 @@ import json
 import pytest
 import sheets
 from fake_client import CASES, FakeClient, board_of, fab_as_export, fab_of, run, valid
-from synthetic import build_cfb, parts_pcbdoc, sch_label, sch_part, sch_power, sch_wire, schdoc
+from synthetic import build_cfb, parts_pcbdoc, sch_label, sch_part, sch_power, sch_wire, with_footprint
 from test_schematic import project, resistor
 
 from portproof import certificate, eprj3, migrate
@@ -13,11 +13,15 @@ from portproof.cases import default_data_dir, load_cases
 from portproof.pcbdoc import read_pcbdoc
 from portproof.schematic import Design
 from portproof.schverify import SchematicReport, check_schematic, check_sync
-from portproof.verify import VerifyError
 from portproof.writer import convert
 
 BOARD = [("R1", "\\UR1", {"1": "VCC", "2": "MID"}), ("R2", "\\UR2", {"1": "MID", "2": "GND"})]
 DIVIDER = [("R1", 100, 100), ("R2", 200, 100), sch_wire((120, 100), (180, 100)), sch_label(150, 100, "MID"), sch_power(80, 100, "VCC"), sch_power(220, 100, "GND", 4, 270)]
+
+
+def fitted(name, x, y, uid=None):
+    """板上没有的电阻，带着板上别处用过的封装：更新 PCB 时会补到板上，所以客户端的网表里有它。"""
+    return lambda first: with_footprint(resistor(name, x, y, first, uid), first, ("PKG2", {}, True))
 
 
 def written(tmp_path, items, *parts):
@@ -68,7 +72,7 @@ def test_every_kind_of_mistake_in_the_schematic_is_named(tmp_path):
 
 def test_pins_that_come_together_or_apart_are_found_without_net_names(tmp_path):
     """板上没有的网络没有名字可比，就比哪些引脚连在一起。"""
-    items = [("R1", 100, 100), ("R2", 200, 100), sch_wire((120, 100), (180, 100)), ("R3", 100, 300)]
+    items = [fitted("R1", 100, 100), fitted("R2", 200, 100), sch_wire((120, 100), (180, 100)), ("R3", 100, 300)]
     design, board, read = written(tmp_path, items, ("R3", "\\UR3", {"1": "A", "2": None}))
     assert check_schematic(design, board, read).status == "pass"
     parts = json.loads(read["netlist"])
@@ -77,11 +81,13 @@ def test_pins_that_come_together_or_apart_are_found_without_net_names(tmp_path):
     assert found.examples == ["R1.2 连着的引脚与图上不同", "R2.1 连着的引脚与图上不同"]
 
 
-def test_repeated_designators_are_only_counted(tmp_path):
-    items = [lambda first: resistor("R?", 100, 100, first, "UA"), lambda first: resistor("R?", 200, 200, first, "UB"), ("R3", 300, 300)]
-    design, board, read = written(tmp_path, items, ("R3", "\\UR3", {"1": "A"}))
+def test_repeated_designators_get_a_number_and_parts_without_pins_are_only_counted(tmp_path):
+    """嘉立创EDA 按位号认器件。板上有的那个不改，别的加上序号。没有引脚的不在客户端的网表里。"""
+    items = [fitted("R3", 100, 100, "UA"), lambda first: resistor("R3", 200, 200, first, "UB"), ("R3", 300, 300), lambda first: sch_part("*", 0, 0, [], "UT", first=first)]
+    design, board, read = written(tmp_path, items, ("R3", "\\UR3", {"1": "A", "2": None}))
+    assert sorted(design.designators.values()) == ["*", "R3", "R3_2", "R3_3"]
     found = check_schematic(design, board, read)
-    assert found.status == "pass" and "有 2 个器件位号重复，只比了个数" in found.summary
+    assert found.status == "pass" and "2 个器件" in found.summary and "另有 2 个不在板上" in found.summary  # 没有封装可用的 R3_3 和标题栏
 
 
 def test_what_an_update_changes_must_be_what_the_design_left_unsynchronised(tmp_path):
@@ -118,6 +124,30 @@ def test_a_pin_that_goes_nowhere_may_be_called_anything(tmp_path):
     assert check_schematic(design, board, read).status == "pass"
     sync, notes = check_sync(design, board, read)
     assert sync.status == "pass" and sync.details["single"] == 2 and [n["count"] for n in notes] == [2] and "R3.1" in notes[0]["note"] and "R3.2" in notes[0]["note"]
+
+
+def test_pads_without_a_pin_on_the_sheet_lose_their_net(tmp_path):
+    """散热焊盘在板上接了 GND，图上没有这个引脚：更新 PCB 时网络会去掉，和 Altium 一样，提醒一声（B2、V16）。"""
+    design, board, read = written(tmp_path, DIVIDER, ("R1", "\\UR1", {"1": "VCC", "2": "MID", "9": "GND"}), BOARD[1])
+    sync, notes = check_sync(design, board, read)
+    assert sync.status == "pass" and "本来就没有同步的变了" in sync.summary and [n["count"] for n in notes] == [1] and "（R1.9）" in notes[0]["note"]
+
+
+def test_pads_that_share_a_number_all_get_the_net(tmp_path):
+    """模块的 1 脚有两个焊盘，板上只有一个接了网络（X11 的 WT1）：更新时两个都接上，只提醒。"""
+    design, board, read = written(tmp_path, DIVIDER, *BOARD)
+    for when, net in (("before", ""), ("after", "VCC")):
+        first = next(p for p in read[when]["pads"] if p[4] == "VCC")
+        read[when]["pads"].append(["twin", *first[1:4], net, first[5]])
+    sync, notes = check_sync(design, board, read)
+    assert sync.status == "pass" and [n["count"] for n in notes] == [1] and "编号相同的几个焊盘" in notes[0]["note"], sync.examples
+
+
+def test_nets_that_were_never_synchronised_are_compared_by_their_pins_only(tmp_path):
+    """板上 R1.2 和 R2.1 是同一个网络，图上断开了：名字只能归其中一边，另一边叫别的名字不算错。"""
+    items = [("R1", 100, 100), ("R2", 200, 100), sch_power(80, 100, "VCC"), sch_power(220, 100, "GND", 4, 270), ("R3", 400, 100), sch_wire((120, 100), (120, 200)), sch_wire((180, 100), (180, 300), (380, 300), (380, 100))]
+    design, board, read = written(tmp_path, items, ("R1", "\\UR1", {"1": "VCC", "2": "MID"}), ("R2", "\\UR2", {"1": "MID", "2": "GND"}), ("R3", "\\UR3", {"1": "MID", "2": None}))
+    assert design.match.different == [("R1", "2"), ("R2", "1"), ("R3", "1")] and check_schematic(design, board, read).status == "pass"
 
 
 def test_an_update_the_client_refuses_is_a_failure(tmp_path):

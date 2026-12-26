@@ -14,7 +14,7 @@ from .excellon import ExcellonError
 from .gerber import GerberError
 from .ir import Board
 from .precheck import FabSet, PrecheckError, load_sources, precheck
-from .project import is_result
+from .project import is_result, walk
 from .schdoc import SchDocError
 from .schematic import Design, SchematicError, arrange, listed_boards, open_project, related
 
@@ -26,23 +26,6 @@ _MAX_CANDIDATES = 8
 
 class LocateError(ValueError):
     """不知道用户说的是哪块板。说明里列出找到的，用户或 AI 助手看了就能指定。"""
-
-
-def walk(root: Path, depth: int, budget: list[int]):
-    """root 下的文件，最多往里 depth 层，总数受 budget 限制。不跟随链接，跳过隐藏目录和本工具以前的输出。"""
-    try:
-        entries = sorted(root.iterdir())
-    except OSError:
-        return
-    for entry in entries:
-        if budget[0] <= 0 or entry.name.startswith(".") or entry.is_symlink():
-            continue
-        if entry.is_dir():
-            if depth > 0 and not is_result(entry):
-                yield from walk(entry, depth - 1, budget)
-        else:
-            budget[0] -= 1
-            yield entry
 
 
 # ---- 哪块板 ----
@@ -154,7 +137,8 @@ def find_schematic(pcbdoc: Path, board: Board) -> tuple[Design | None, dict[Path
             continue
         if design.fits(board):
             return design, others
-        others[project] = "里面的原理图与这块板子对不上"
+        gone = design.schematic.missing
+        others[project] = "里面的原理图与这块板子对不上" + (f"，工程里登记的 {'、'.join(gone[:3])} 找不到" if gone else "")
     sheets = [p for p in near if p.suffix.lower() == ".schdoc"]
     if not sheets:
         with contextlib.suppress(OSError):

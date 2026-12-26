@@ -6,7 +6,7 @@ import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from .ir import Board
+from .ir import MULTI_LAYER, UNITS_PER_MIL, Board
 from .notes import PENDING
 from .precheck import Check
 from .project import sha256
@@ -141,6 +141,37 @@ def _problem(p: dict) -> str:
     return {"MISSFOOTPRINT": "没有封装", "OVERLAPPIN": "引脚叠在一起又没有接线", "NUMBERTOPIN": "同一个引脚号接到不同的网络", "IRRNETNAME": "网络名里有客户端不认的字符", "MISSDEVICE": "没有对应的器件"}.get(p.get("rule"), p.get("rule") or "异常数据") + (f"：{who}" if who else "")
 
 
+_SAME = 0.1  # mil：线条的形状差这么一点，算一样
+
+
+def _redrawn(board: Board, lines: dict) -> list[str]:
+    """按原理图更新 PCB 以后，样子变了的线条。客户端会顺手整理走线：中途经过焊盘中心的断成两段（V7、B29），接成一条直线的并成一根（D14），
+    整根落在焊盘里的去掉（V5）。铜的形状都没有变，不算。lines 的每一行是 [层, 起点, 终点, 线宽]，单位 mil，坐标和 PcbDoc 一致。"""
+    from shapely.geometry import LineString, Point
+    from shapely.ops import unary_union
+
+    from .artwork import pad_copper
+    from .writer import LayerMap
+
+    rows: dict[str, dict[int, list]] = {key: defaultdict(list) for key in ("gone", "added", "near")}
+    for key, found in rows.items():
+        for layer, x1, y1, x2, y2, width in lines[key]:
+            found[layer].append((LineString([(x1, y1), (x2, y2)]) if (x1, y1) != (x2, y2) else Point(x1, y1)).buffer(width / 2, quad_segs=16))
+    place, problems = LayerMap(board), []
+    source = {place(layer.id): layer.id for layer in board.layers}
+    for layer in sorted(rows["gone"].keys() | rows["added"].keys()):
+        was, now, beside = (unary_union(rows[key][layer]) for key in ("gone", "added", "near"))
+        for change, area in (("少了", was.difference(now.buffer(_SAME))), ("多了", now.difference(was.buffer(_SAME)))):
+            area = area.difference(beside.buffer(_SAME))
+            if not area.is_empty and layer in source:
+                x1, y1, x2, y2 = area.bounds
+                near = [p for p in board.placed_pads if p.layer in (MULTI_LAYER, source[layer]) and x1 - 500 < p.x / UNITS_PER_MIL < x2 + 500 and y1 - 500 < p.y / UNITS_PER_MIL < y2 + 500]
+                area = area.difference(unary_union([pad_copper(board, p, source[layer], 1 / UNITS_PER_MIL) for p in near]).buffer(_SAME))
+            spots = [p.centroid for p in getattr(area, "geoms", [area]) if p.area > _SAME]
+            problems += [f"线条{change}一截，在 ({round(p.x * 0.0254, 2) + 0.0:.2f}, {round(p.y * 0.0254, 2) + 0.0:.2f}) mm" for p in spots]
+    return problems
+
+
 def check_sync(design: Design, board: Board, read: dict) -> tuple[Check, list[dict]]:
     """按原理图更新 PCB 以后，板子变了没有。返回核对结果，和要提醒用户的说明。
 
@@ -186,7 +217,8 @@ def check_sync(design: Design, board: Board, read: dict) -> tuple[Check, list[di
             single.append(name)
         else:
             problems.append(f"{name} 的网络由 {p[4] or '未连接'} 变成 {now[p[0]][4] or '未连接'}")
-    problems += [f"{k} 由 {n} 个变成 {after['count'].get(k)} 个" for k, n in before["count"].items() if after["count"].get(k) != n and not gone]
+    redrawn = _redrawn(board, read["redrawn"]) if read.get("redrawn") and not gone else None
+    problems += [f"{k} 由 {n} 个变成 {after['count'].get(k)} 个" for k, n in before["count"].items() if after["count"].get(k) != n and not gone and (k != "LINE" or redrawn is None)] + (redrawn or [])
     details |= {"added": len(extra), "removed": len(gone), "renamed": len(renamed), "single": len(single), "unexpected": len(problems)}
     notes = []
     remind = lambda text, count: notes.append({"note": text, "count": count, "effect": PENDING})

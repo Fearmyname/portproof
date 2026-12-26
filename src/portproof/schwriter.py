@@ -268,22 +268,25 @@ class SchematicWriter:
         self.whole |= {(u.page, u.part.index): units for units in components(schematic) for u in units}
         self.cables = [Cables(page.sheet) for page in schematic.pages]
         self.stubs: dict[tuple[int, int], tuple[Pin, Point]] = {}  # 单独给一小段导线的引脚 → (写出来放在哪里, 导线的另一头)
+        self.unused: set[tuple[int, int]] = set()  # 隐藏、什么都不接的引脚
+        self.aside: dict[tuple[int, int], Pin] = {}  # 隐藏、什么都不接的引脚，原来的地方有别的东西 → 写出来放在哪里
         self.placed_pins = [self._pins_by_place(number, page.sheet) for number, page in enumerate(schematic.pages)]  # 各页上靠位置接线的引脚
         self.tags = [{_grid((t.x, t.y)): t for t in reversed(page.sheet.labels) if t.text and not members(t.text)} for page in schematic.pages]  # 各页上的网络标签。叠在一起的只留一个
         self.bare = [_bare_contacts(page.sheet, pins, tags) for page, pins, tags in zip(schematic.pages, self.placed_pins, self.tags)]  # 各页上没有导线、直接碰在一起的点
-        self.idle = {(number, pin.index) for number, (page, pins) in enumerate(zip(schematic.pages, self.placed_pins)) for pin in _untouched(page.sheet, pins, self.bare[number])}  # 什么都没有接的引脚
+        self.idle = self.unused | {(number, pin.index) for number, (page, pins) in enumerate(zip(schematic.pages, self.placed_pins)) for pin in _untouched(page.sheet, pins, self.bare[number])}  # 什么都没有接的引脚
         self.shorter = {(number, pin.index) for number, contacts in enumerate(self.bare) for pins in contacts.values() for pin in pins if pin.length > 0}  # 要缩短的引脚
         self.almost = {(number, index) for number, page in enumerate(schematic.pages) for index in self._almost(number, page.sheet)} - self.shorter  # 离别的导线太近，也要缩短
 
     def _pins_by_place(self, number: int, sheet: Sheet) -> list[Pin]:
         """一页上靠位置接线的引脚。有两种引脚不靠位置：隐藏、直接写明网络的，以及空着、靠编号相同算作接上的。
         正好压在同一个网络的导线、引脚上的，和一般的引脚一样写；其余的单独给一小段导线。
-        隐藏的长度改成 0，因为嘉立创EDA 里隐藏的引脚照样画出线来；那里要是有别的网络，就挪到旁边。"""
-        placed, named = [], []
+        隐藏的长度改成 0，因为嘉立创EDA 里隐藏的引脚照样画出线来；那里要是有别的网络，就挪到旁边。
+        隐藏、又没有写网络的什么都不接。压在别的东西上时也要挪开，嘉立创EDA 会当成接上了。"""
+        placed, named, dead = [], [], []
         for part in sheet.parts:
             for pin in part.pins:
-                (named if pin.by_name or (number, pin.index) in self.nets.spare else placed).append(pin)
-        if not named:
+                (named if pin.by_name or (number, pin.index) in self.nets.spare else dead if pin.hidden else placed).append(pin)
+        if not named and not dead:
             return placed
         nets, wires, touched, taken = self.nets, Segments(sheet.wires), defaultdict(set), {}
         for pin in placed:
@@ -313,6 +316,13 @@ class SchematicWriter:
                     taken.update(dict.fromkeys(ends, net))
                     self.stubs[number, pin.index] = moved, far
                     break
+        for pin in dead:
+            spot = _grid(pin.end)
+            if spot in touched or spot in taken or busy.at(spot):  # 电源端口缩短以后补的导线也要让开（V4 的 U6）
+                nearby = (replace(pin, x=pin.x + dx, y=pin.y + dy, length=0) for dx, dy in (_turn(step, pin.direction) for step in _NEARBY))
+                pin = self.aside[number, pin.index] = next((moved for moved in nearby if _grid(moved.end) not in taken and not busy.at(_grid(moved.end))), pin)
+            taken[_grid(pin.end)] = None
+            self.unused.add((number, pin.index))
         return placed
 
     def _almost(self, number: int, sheet: Sheet) -> list[int]:
@@ -410,11 +420,11 @@ class SchematicWriter:
             items = [item for d in drawings for item in drawing_items(d, frame)] + [item for t in texts for item in text_items(t, t.text, frame)]
             if not items and not pins:  # 一个图形都没有的符号，客户端当作异常数据，整个工程都不肯更新 PCB
                 items = drawing_items(Drawing(0, "ellipse", ((one.x, one.y),), True, (3, 3)), frame)
-            parts.append((number, _letter(number) if part.count > 1 else "1", [self._pin(self.stubs.get((where, p.index), (p,))[0], frame, _gap(p) if (where, p.index) in self.shorter | self.almost else 0) for p in self._apart(where, pins)], items))
+            parts.append((number, _letter(number) if part.count > 1 else "1", [self._pin(self.stubs.get((where, p.index), (p,))[0], frame, _gap(p) if (where, p.index) in self.shorter | self.almost else 0) for p in self._apart(where, [self.aside.get((where, p.index), p) for p in pins])], items))
         prefix = re.sub(r"[\d?]+.*$", "", part.designator.text if part.designator else "") or "U"
         return self._symbol(part.library_reference or "符号", kind, parts, [("Designator", _hidden(f"{prefix}?")), ("Name", _hidden(""))])
 
-    def _apart(self, page: int, pins: tuple[Pin, ...]) -> list[Pin]:
+    def _apart(self, page: int, pins: list[Pin]) -> list[Pin]:
         """一个引脚接几个焊盘的，写成叠在一起的几个引脚。没有接线的要错开，叠在一起又不接线，客户端当作严重错误。"""
         copies, found = Counter(), []
         for pin in pins:

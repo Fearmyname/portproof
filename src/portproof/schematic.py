@@ -303,7 +303,7 @@ def netlist(schematic: Schematic) -> Netlist:
     inside: list[tuple] = []  # 线束里的每一根：(哪一束, 名称, 它接着什么)
     repeats: dict[tuple[int, int], tuple] = {}  # (第几页, 写成 Repeat 的入口) → (接在哪根导线上, 导线上的标签, 导线的各个端点)
     for number, page in enumerate(schematic.pages):
-        sheet, here = page.sheet, lambda kind, index: (number, kind, index)
+        sheet, here, hidden = page.sheet, lambda kind, index: (number, kind, index), []
         segments = Segments([w for w in sheet.wires if not sheet.masked(*w.points)])
         spots: dict[tuple[int, int], list] = defaultdict(list)  # 会接线的点上有什么
 
@@ -321,11 +321,11 @@ def netlist(schematic: Schematic) -> Netlist:
                 if covered(sheet, part):
                     continue
                 if not pin.by_name:
-                    touch(node, pin.end)
+                    if not pin.hidden:  # 隐藏、又没有写网络的引脚什么都不接，正好压在导线上也一样（V14 的 U16）
+                        touch(node, pin.end)
                     continue
                 union.join(node, here("name", pin.net.lower()))  # 和放了一个电源端口一样
-                if mode != STRICT:
-                    union.join(node, ("power", pin.net.lower()))
+                hidden.append((node, pin.net.lower()))
                 if mode == GLOBAL:
                     union.join(node, ("global", pin.net.lower()))
                 names[node].append(pin.net)
@@ -374,9 +374,16 @@ def netlist(schematic: Schematic) -> Netlist:
                 union.join(node, ("global", name))
             names[node].append(label.text)
         for power in powers:
+            union.join(here("power", power.index), here("name", power.net.lower()))
+        # 电源端口在整个工程里有效。层次设计里，接到本页端口上的那个电源只在本页有效，和别的页靠端口、图纸入口相连（D14；官方文档里的 Localizing a Power Net）
+        tied = {union.find(here("port", port.index)) for port in sheet.ports if not sheet.masked(*port.ends)} if mode == HIERARCHICAL else set()
+        local = {power.net.lower() for power in powers if not power.off_sheet and union.find(here("power", power.index)) in tied}
+        for node, name in hidden:
+            if mode != STRICT and name not in local:
+                union.join(node, ("power", name))
+        for power in powers:
             node, name = here("power", power.index), power.net.lower()
-            union.join(node, here("name", name))
-            if mode != STRICT and not power.off_sheet:
+            if mode != STRICT and not power.off_sheet and name not in local:
                 union.join(node, ("power", name))
             elif power.off_sheet:
                 union.join(node, ("off sheet", name))

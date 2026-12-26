@@ -51,6 +51,21 @@ def test_the_last_of_two_stops_it(tmp_path):
     assert not program.state["running"]
 
 
+def test_it_is_stopped_even_after_many_windows(tmp_path, monkeypatch):
+    """窗口的清单只留最近几十个。成批地转板子，启动时的那个窗口早就不在里面了，也要认得出客户端是自己启动的。"""
+    program = Program(tmp_path)
+    monkeypatch.setattr(eda.Client, "_running", lambda self: {4242} if program.state["running"] else set())
+    first = eda.Client(program.path).__enter__()
+    program.set(sessions=[])
+    second = eda.Client(program.path).__enter__()
+    assert second._window is not None  # 后来的也认得出，自己开一个窗口占着
+    first.__exit__()
+    assert program.state["running"]
+    program.set(sessions=[])
+    second.__exit__()
+    assert not program.state["running"]
+
+
 def test_nobody_joins_a_client_that_is_being_stopped(tmp_path, monkeypatch):
     """一个正要关掉客户端，另一个这时来了：要等它关完再启动，不能接上一个马上就没有的。"""
     program, leaving = Program(tmp_path), threading.Event()

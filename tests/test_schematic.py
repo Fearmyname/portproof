@@ -63,6 +63,22 @@ def test_a_hidden_power_pin_is_on_its_net(tmp_path):
     assert nets(project(tmp_path, FLAT, a=[("R1", 100, 100), sch_wire((50, 100), (80, 100)), sch_label(60, 100, "GND"), chip, ("R2", 30, 0)])) == {"R1.1 U1.7", "R1.2", "R2.1", "R2.2"}
 
 
+def test_a_hidden_pin_without_a_net_is_not_connected(tmp_path):
+    """隐藏的空脚正好压在别的引脚和导线上，Altium 不接（V14 的 U16）。"""
+    chip = lambda first: [r | ({"PinConglomerate": 0x3C} if r.get("Designator") == "4" else {}) for r in sch_part("U1", 0, 0, [("6", 0, 0, 0), ("4", 0, 0, 0)], "UU1", first=first)]
+    assert nets(project(tmp_path, a=[chip, sch_wire((10, 0), (80, 0)), ("R1", 100, 0)])) == {"R1.1 U1.6", "U1.4", "R1.2"}
+
+
+def test_power_wired_to_a_port_stays_on_its_sheet(tmp_path):
+    """层次设计里，电源端口接到本页的端口上，这个电源就只在本页有效，和上一层靠图纸入口相连（D14）。"""
+    child = [("R1", 100, 100), sch_power(80, 100, "GND"), ("R2", 300, 100), sch_power(280, 100, "GND"), sch_wire((280, 100), (240, 100)), sch_port(190, 100, "GND"), ("R4", 100, 300), sch_power(80, 300, "VCC")]
+    top = [lambda first: sch_symbol(300, 300, "舵机", "Child.SchDoc", "SYMA", [("GND", 1, 2)], first=first), ("R3", 470, 280), sch_wire((400, 280), (450, 280)), sch_label(420, 280, "GND2"),
+           ("R5", 100, 100), sch_power(80, 100, "GND"), ("R6", 100, 300), sch_power(80, 300, "VCC")]
+    assert nets(project(tmp_path, top=top, child=child)) == {"R1.1 R2.1 R3.1", "R5.1", "R4.1 R6.1", "R1.2", "R2.2", "R3.2", "R4.2", "R5.2", "R6.2"}
+    # 不分层次的工程里，电源和端口都是全局的
+    assert "R1.1 R2.1 R5.1" in nets(project(tmp_path, FLAT, top=top, child=child))
+
+
 def test_ports_join_by_name_when_flat_and_through_the_sheet_symbol_otherwise(tmp_path):
     child = [("R1", 100, 100), sch_port(120, 100, "OUT", 1), sch_port(400, 100, "LOOSE")]
     top = [lambda first: sch_symbol(300, 300, "电源", "Child.SchDoc", "SYMA", [("OUT", 1, 2)], first=first), ("R2", 470, 280), sch_wire((400, 280), (450, 280)), ("R3", 100, 100), sch_port(120, 100, "LOOSE")]

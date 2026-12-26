@@ -15,6 +15,7 @@ from portproof.cases import default_data_dir, load_cases, repo_root
 from portproof.locate import find_schematic
 from portproof.pcbdoc import read_pcbdoc
 from portproof.schematic import Design, arrange, resolve
+from portproof.schverify import _alone
 from portproof.schwriter import overlined, picture
 from portproof.writer import convert
 
@@ -139,6 +140,17 @@ def test_hidden_pins_get_a_short_wire_with_their_net(tmp_path):
     stubs = {attributes(page, r.body["lineGroup"])["NET"]["value"]: (r.body["startX"], r.body["startY"]) for r in page.records if r.type == "LINE" and (r.body["startX"], r.body["startY"]) in (*pins["U1", "7"], *pins["U1", "14"])}
     assert stubs == {"GND": pins["U1", "7"][0], "VCC": pins["U1", "14"][0]}
     assert any("隐藏的引脚" in n["note"] and n["count"] == 2 for n in done.notes.to_list())
+
+
+def test_hidden_pins_without_a_net_are_moved_clear(tmp_path):
+    """什么都不接的隐藏引脚。4 压在 6 脚接的导线上（V14）；3 旁边的电源端口直接放在 5 脚上，要补一段导线，正好补到它那里（V4）；9 那里什么都没有，不用动。"""
+    blind = lambda first: [r | ({"PinConglomerate": r["PinConglomerate"] | 4} if r.get("Designator") in ("3", "4", "9") else {}) for r in
+                           sch_part("U1", 100, 100, [("6", 100, 100, 0), ("4", 100, 100, 0), ("5", 100, 60, 0), ("3", 100, 50, 0), ("9", 100, 20, 0)], "UU1", first=first)]
+    items = [blind, sch_wire((110, 100), (180, 100)), ("R1", 200, 100), sch_power(110, 60, "GND", 4, 270), ("R2", 200, 0), sch_power(180, 0, "GND", 4, 270)]
+    pages, _ = converted(tmp_path, project(tmp_path, a=items), ("U1", "\\UU1", {"6": "SCL", "4": None, "5": "GND", "3": None, "9": None}), ("R1", "\\UR1", {"1": "SCL", "2": None}), ("R2", "\\UR2", {"1": "GND", "2": None}))
+    assert as_the_client_reads_it(pages) == {"R1.1 U1.6", "R2.1 U1.5", "U1.3", "U1.4", "U1.9", "R1.2", "R2.2"}
+    pins = placed_pins(pages["a"])
+    assert pins["U1", "9"] == [(110, 20)] and len({*pins["U1", "3"], *pins["U1", "4"], *pins["U1", "5"], *pins["U1", "6"]}) == 4
 
 
 def test_every_gate_of_a_chip_brings_its_hidden_power_pins(tmp_path):
@@ -439,7 +451,10 @@ def test_real_projects_keep_every_connection_of_the_board(case_id, count, pins, 
     ("B9", 3, 68, 0),  # 工程文件是俄文系统存的
     ("B18", 14, 350, 0),  # 线束套着线束
     ("B20", 10, 464, 0),  # 重复通道直接相连，引脚对应表
+    ("D14", 4, 231, 0),  # 电源端口接到端口上，只在本页有效
     ("D26", 7, 300, 0),  # 公制，坐标差一点点
+    ("V4", 1, 175, 0),  # 隐藏的空脚旁边是要补导线的电源
+    ("V14", 16, 1062, 0),  # 隐藏的空脚压在导线上
     ("V20", 13, 676, 0),  # 公用的图，位号在板子上另外编过
     ("W2", 8, 274, 0),  # 重复通道接总线
     ("X73", 9, 412, 138),  # 板上用的不是图上当前的封装；按键的四个脚是在板上直接接的
@@ -453,5 +468,5 @@ def test_boards_from_the_trial_stay_connected(case_id, count, pins, different):
     board = read_pcbdoc(path)
     design, _ = find_schematic(path, board)
     assert (len(design.schematic.pages), design.match.matched, len(design.match.different), design.schematic.missing) == (count, pins, different, [])
-    unlike = {name for net, name in design.match.names.items() if net in {design.nets.pins[key] for key in design.match.unlike}}
+    unlike = {name for net, name in design.match.names.items() if net in {design.nets.pins[key] for key in design.match.unlike} | _alone(design)}  # 只有一个引脚的网络，图上没有地方写名字（V14 的 U8.10）
     read_back(convert(board, schematic=design, ms=0), unlike)

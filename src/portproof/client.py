@@ -241,9 +241,9 @@ class Client:
                 if not doctor.get("connected"):
                     raise ClientError("嘉立创EDA 专业版没有启动成功，请手动打开它再试")
             else:
-                known = [s["sessionId"] for s in self.sessions()] if note.read() else []
-                if note.read().get("session") in known:  # 另一个 portproof 进程启动的，它走的时候会想关掉
-                    self._known = known
+                sessions = self.sessions() if note.read() else []
+                if self._ours(note, sessions):  # 另一个 portproof 进程启动的，它走的时候会想关掉
+                    self._known = [s["sessionId"] for s in sessions]
                     self._window = self.call("open", "--headless", "true")["sessionId"]
                 elif self._online():
                     raise ClientError("嘉立创EDA 正开着，运行模式是“全在线”。打开本地工程会把它切到“半离线”，可能影响你正开着的在线工程。请先保存好，退出嘉立创EDA，再试一次")
@@ -276,12 +276,17 @@ class Client:
             note.write()  # 已经给用户打开了工程，从此算用户自己的
             return
         sessions = self.sessions()
-        if note.read().get("session") not in [s["sessionId"] for s in sessions] or any(s.get("status") == "alive" for s in sessions):
+        if not self._ours(note, sessions) or any(s.get("status") == "alive" for s in sessions):
             return
         self.call("stop")
         self._processes = set(note.read()["processes"])
         self._wait_until_gone()
         note.write()
+
+    def _ours(self, note: "_Note", sessions: list[dict]) -> bool:
+        """正开着的客户端是不是 portproof 启动的。窗口的清单只留最近几十个，开得多了，启动时的那个就不在里面了，这时看进程是不是还是那一个。"""
+        started = note.read()
+        return bool(started) and (started["session"] in [s["sessionId"] for s in sessions] or bool(set(started["processes"]) & self._running()))
 
     @contextlib.contextmanager
     def _in_turn(self, stop: threading.Event | None = None, patience: float = 60):
@@ -522,11 +527,20 @@ const snapshot = async () => {
   return { count, comps: parts.map(c => [c.getState_PrimitiveId(), c.getState_Designator(), c.getState_X(), c.getState_Y(), c.getState_Rotation(), c.getState_Layer()]),
     pads: (await eda.pcb_PrimitivePad.getAll()).map(p => [p.getState_PrimitiveId(), p.getState_PadNumber(), p.getState_X(), p.getState_Y(), p.getState_Net() || '', owner.get(p.getState_PrimitiveId()) || '']) };
 };
-const before = await snapshot(), result = { pages: sheets.map(s => s.page.map(p => p.name)), netlist, problems: Array.isArray(problems) ? problems : [], before, updated: null, after: null };
+// 更新的时候客户端会顺手整理走线：一根断成几段，几段并成一根。所以不能光数根数，把前后不一样的几根和它们旁边的带回来，比铜的形状
+const drawn = async () => new Map((await eda.pcb_PrimitiveLine.getAll()).map(x => [x.getState_PrimitiveId(), [x.getState_Layer(), x.getState_StartX(), x.getState_StartY(), x.getState_EndX(), x.getState_EndY(), x.getState_LineWidth()]]));
+const close = (a, b) => a[0] === b[0] && [1, 2].every(k => Math.min(a[k], a[k + 2]) - a[5] <= Math.max(b[k], b[k + 2]) + b[5] && Math.min(b[k], b[k + 2]) - b[5] <= Math.max(a[k], a[k + 2]) + a[5]);
+const compare = (was, now) => {
+  const alike = (id, v) => String(was.get(id)) === String(v) && String(now.get(id)) === String(v);
+  const gone = [...was].filter(([id, v]) => !alike(id, v)).map(([, v]) => v), added = [...now].filter(([id, v]) => !alike(id, v)).map(([, v]) => v), moved = gone.concat(added);
+  if (moved.length > 5000) return null;
+  return { gone, added, near: moved.length ? [...now].filter(([id, v]) => alike(id, v) && moved.some(m => close(m, v))).map(([, v]) => v) : [] };
+};
+const before = await snapshot(), was = await drawn(), result = { pages: sheets.map(s => s.page.map(p => p.name)), netlist, problems: Array.isArray(problems) ? problems : [], before, updated: null, after: null };
 if (!eda.pcb_Document.importChanges) return { ...result, untried: '这一版客户端没有按原理图更新 PCB 的接口' };
 const late = Symbol(), done = await Promise.race([eda.pcb_Document.importChanges(undefined, true), new Promise(r => setTimeout(() => r(late), 120000))]);
 if (done === late) return { ...result, untried: '按原理图更新 PCB，两分钟没有做完' };
-return { ...result, updated: Boolean(done), after: await snapshot() };
+return { ...result, updated: Boolean(done), after: await snapshot(), redrawn: compare(was, await drawn()) };
 """
 _MOVE_AND_SAVE = _OPEN + f"""
 const c = comps[0];

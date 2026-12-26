@@ -100,6 +100,25 @@ def test_what_an_update_changes_must_be_what_the_design_left_unsynchronised(tmp_
     assert "（R3）" in notes[0]["note"] and "（H1）" in notes[1]["note"] and "板上 R20，图上 R2" in notes[2]["note"]
 
 
+@pytest.mark.parametrize("gone, added, near, told", [
+    ([[1, 0, 0, 100, 0, 10]], [[1, 0, 0, 40, 0, 10], [1, 40, 0, 100, 0, 10]], [], ""),  # 断成两段
+    ([[1, 0, 0, 40, 0, 10], [1, 40, 0, 100, 0, 10]], [[1, 100, 0, 0, 0, 10]], [], ""),  # 并成一根
+    ([[1, 20, 0, 22, 0, 10]], [], [[1, 0, 0, 100, 0, 10]], ""),  # 压在别的走线里的一小截去掉了
+    ([[1, 200, 700, 202, 700, 10]], [], [], ""),  # 整根落在焊盘里
+    ([[1, 0, 0, 100, 0, 10]], [[1, 0, 0, 90, 0, 10]], [], "线条少了一截，在 (2.51, 0.00) mm"),
+    ([[1, 0, 0, 100, 0, 10]], [[1, 0, 0, 100, 0, 12]], [], "线条多了一截"),
+    ([[1, 0, 0, 100, 0, 10]], [[2, 0, 0, 100, 0, 10]], [], "线条少了一截"),  # 换了一层
+    ([[3, 200, 700, 202, 700, 10]], [], [], "线条少了一截"),  # 丝印和焊盘不相干
+])
+def test_lines_are_compared_by_shape_when_the_client_tidies_them(tmp_path, gone, added, near, told):
+    """按原理图更新 PCB 时，客户端会顺手把走线断开、并起来，铜的形状不变（V7、B29、D14、V5）。"""
+    design, board, read = written(tmp_path, DIVIDER, *BOARD)
+    read["after"] = json.loads(json.dumps(read["before"]))
+    read["after"]["count"]["LINE"] = 99  # 根数变了不要紧
+    sync, _ = check_sync(design, board, {**read, "redrawn": {"gone": gone, "added": added, "near": near}})
+    assert sync.status == ("fail" if told else "pass") and told in " ".join(sync.examples), sync.examples
+
+
 @pytest.mark.parametrize("change, told", [
     (lambda r: r["after"]["comps"][0].__setitem__(2, 5), "R1 挪了位置"),
     (lambda r: r["after"]["comps"][0].__setitem__(1, "R7"), "R1 改名为 R7"),

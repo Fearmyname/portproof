@@ -65,12 +65,12 @@ class Trial:
 
 
 def certificate(board: Path) -> dict:
-    """证书的内容。板子和 4 页原理图都要通过。"""
+    """证书的内容。板子和 4 页原理图都要通过，图上的立创商城编号也都核对过。"""
     folder = board.with_name(f"{board.stem}-portproof")
     assert (folder / "certificate.html").is_file()
     data = json.loads((folder / "certificate.json").read_text(encoding="utf-8"))
     checks = {c["key"]: c["status"] for c in data["checks"]}
-    assert data["verdict"] == "PASS" and data["schematic"]["pages"] == 4 and checks["schematic"] == checks["sync"] == "pass", (data["conclusion"], data["schematic"], checks)
+    assert data["verdict"] == "PASS" and data["schematic"]["pages"] == 4 and checks["schematic"] == checks["sync"] == checks["parts"] == "pass", (data["conclusion"], data["schematic"], checks)
     return data
 
 

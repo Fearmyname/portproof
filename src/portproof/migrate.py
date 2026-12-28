@@ -12,6 +12,7 @@ from pathlib import Path
 from . import certificate, client as eda
 from .ir import Board
 from .locate import find_fab, find_schematic, open_schematic
+from .parts import Catalogue, check_parts
 from .pcbdoc import read_pcbdoc
 from .precheck import FabSet, PrecheckError
 from .project import find_project, project_digest, read_record, sha256, write_record
@@ -158,22 +159,43 @@ def write_project(conversion: Conversion, source: Path, out: Path, client: str |
     return folder, project
 
 
+def _catalogue(app: eda.Client, look_up: bool, progress: Progress) -> Catalogue:
+    return Catalogue(app, say=progress) if look_up else Catalogue(trouble="按要求不查")
+
+
+def _drop_wrong_numbers(board: Board, drawing: SchematicReport | None, progress: Progress) -> bool:
+    """到嘉立创的元件库里查图上写着的编号。有对不上的返回 True，要重新转换：它们不能写进 BOM。"""
+    if drawing is None or drawing.design is None or drawing.catalogue.trouble or not (report := check_parts(board, drawing.design, drawing.catalogue)):
+        return False
+    wrong = report.to_check().details.get("wrong", 0)
+    progress(f"{report.total} 个器件的编号" + (f"没有核对：{report.trouble}" if report.trouble else f"里有 {wrong} 个对不上，不写进 BOM" if wrong else "没有发现对不上的"))
+    drawing.design.rejected = report.rejected
+    return bool(report.rejected)
+
+
 def run(board: Board, source: Path, out: Path, *, fab: Path | FabSet | None, drawing: SchematicReport | None = None, client: str | Path | None = None, show: bool = False,
-        progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
+        look_up: bool = True, progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
     """转换 board，核对并出证书，写到 out 下。没有客户端时只转换，证书的结论是没有验完。
 
     全程在临时目录里做，做完才放进 out：不管在哪一步中断，用户的文件夹里都不会出现没有核对过的半成品。
+    look_up：把图上写着的立创商城编号发到嘉立创的元件库里核对。
     """
-    progress("转换")
-    conversion = convert_all(board, drawing, progress)
-    notes = conversion.notes.to_list()
     with eda.workspace() as temp:
-        staged = Path(temp) / "result"
-        draft = conversion.write(staged)
-        write_record(draft, source, notes, origin(drawing and drawing.design))
+        def draw_up(name: str) -> tuple[Conversion, list[dict], Path, Path]:
+            conversion, folder = convert_all(board, drawing, progress), Path(temp) / name
+            written = conversion.write(folder)
+            write_record(written, source, conversion.notes.to_list(), origin(drawing and drawing.design))
+            return conversion, conversion.notes.to_list(), folder, written
+
+        progress("转换")
+        conversion, notes, staged, draft = draw_up("result")
         progress("连接嘉立创EDA")
         try:
             with eda.Client(client, stop) as app:
+                if drawing:
+                    drawing.catalogue = _catalogue(app, look_up, progress)
+                if _drop_wrong_numbers(board, drawing, progress):
+                    conversion, notes, staged, draft = draw_up("again")
                 cert = verify(board, source, draft, fab=fab, client=app, notes=notes, exported=staged / "gerber", schematic=drawing, progress=progress)
                 result = _publish(cert, staged, draft, out, client)
                 if show:
@@ -205,14 +227,14 @@ def _publish(cert: Certificate, staged: Path, draft: Path, out: Path, client: st
     return Result(folder, cert.project, cert, folder / "certificate.json", folder / "certificate.html")
 
 
-def migrate(source: Path, out: Path | None = None, *, fab: Path | None = None, search: bool = True, schematic: Path | None = None, search_schematic: bool = True,
+def migrate(source: Path, out: Path | None = None, *, fab: Path | None = None, search: bool = True, schematic: Path | None = None, search_schematic: bool = True, look_up: bool = True,
             client: str | Path | None = None, show: bool = False, codepage: str | None = None, progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
     """迁移一块板的全部步骤。没有指定 fab、search 为真时，在 PcbDoc 附近找原厂制造文件；原理图也一样。"""
     progress("读取 PcbDoc")
     board = read_pcbdoc(source, codepage=codepage)
     drawing = _drawing(source, board, schematic, search_schematic, progress)
     fab = _reference(source, board, fab, search, progress)
-    return run(board, source, out or default_folder(source), fab=fab, drawing=drawing, client=client, show=show, progress=progress, stop=stop)
+    return run(board, source, out or default_folder(source), fab=fab, drawing=drawing, client=client, show=show, look_up=look_up, progress=progress, stop=stop)
 
 
 def _recorded(record: dict | None, project: Path, board: Board) -> SchematicReport | None:
@@ -229,8 +251,8 @@ def _recorded(record: dict | None, project: Path, board: Board) -> SchematicRepo
         return SchematicReport(None, f"没有核对：原来的原理图读不了（{exc}）")
 
 
-def check(project: Path, source: Path | None = None, out: Path | None = None, *, fab: Path | None = None, search: bool = True, schematic: Path | None = None, client: str | Path | None = None,
-          codepage: str | None = None, progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
+def check(project: Path, source: Path | None = None, out: Path | None = None, *, fab: Path | None = None, search: bool = True, schematic: Path | None = None, look_up: bool = True,
+          client: str | Path | None = None, codepage: str | None = None, progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
     """核对一个已有的工程，出证书，写在工程目录旁边。由本工具转换的工程，源文件可以不给。
 
     没有客户端就没法核对，直接报错：不能用一份“没有验完”盖掉已有的证书。
@@ -251,6 +273,8 @@ def check(project: Path, source: Path | None = None, out: Path | None = None, *,
     out = out or project.resolve().parent
     progress("连接嘉立创EDA")
     with eda.Client(client, stop) as app:
+        if drawing:
+            drawing.catalogue = _catalogue(app, look_up, progress)
         cert = verify(board, source, project, fab=fab, client=app, notes=notes, converted=record is not None, schematic=drawing, progress=progress)
     if record and record.get("digest"):
         cert.changed = record["digest"] != project_digest(project)

@@ -6,6 +6,7 @@ import io
 import json
 import re
 import zipfile
+from pathlib import Path
 
 from shapely import STRtree
 from shapely.affinity import translate
@@ -18,6 +19,7 @@ from portproof import client as eda, eprj3, migrate
 from portproof.artwork import Source, board_contours
 from portproof.cases import default_data_dir, load_cases
 from portproof.ir import UNITS_PER_MIL, from_mm, mm
+from portproof.parts import _KINDS, _PREFIXES, board_lands, marked
 from portproof.pcbdoc import read_pcbdoc
 from portproof.precheck import _iter_files, align, load_sources
 from portproof.reference import read_fab
@@ -43,14 +45,28 @@ def pack(files):
     return base64.b64encode(buffer.getvalue()).decode()
 
 
+def as_drawn(board, design):
+    """元件库里的料，正好都是图上标的、板上画的那样：{编号: client.look_up() 给的那几项，加上 lands}。"""
+    found = {}
+    for part in marked(design):
+        kinds = _PREFIXES.get(re.match("[A-Z]*", part.designator)[0], ())
+        text = next((f"{_KINDS[k][3]}:{t}" + ";常温频差:±10ppm" * (k == "Y") for k in kinds for _, t in part.labels if _KINDS[k][1](t, True)), "")
+        lands = [[n, *(round(v / 0.0254, 2) for v in (x - w / 2, y - h / 2, x + w / 2, y + h / 2)), hole] for n, x, y, w, h, hole in board_lands(board, part.component)] if part.component is not None else []
+        found.setdefault(part.number, {"name": next((t for _, t in part.labels), ""), "size": "", "text": text, "lands": lands})
+    return found
+
+
 class FakeClient:
-    """冒充客户端：读回的内容照工程文件给，导出的制造文件是给定的。change 可以在交出之前改动它们。"""
+    """冒充客户端：读回的内容照工程文件给，导出的制造文件是给定的。change 可以在交出之前改动它们。
+
+    library 是元件库里的料，见 as_drawn；不给时照板子自己的原理图编。asked 是查过的编号，一次一组。
+    """
 
     version = "fake"
 
     def __init__(self, board, files, change=None, change_sheets=None):
         self.board, self.files, self.change, self.change_sheets = board, files, change or (lambda read: None), change_sheets or (lambda read: None)
-        self.shown, self.problems, self.sheet_problems = [], [], []
+        self.shown, self.problems, self.sheet_problems, self.library, self.asked = [], [], [], None, []
 
     def __enter__(self):
         return self
@@ -65,6 +81,15 @@ class FakeClient:
 
     def show(self, index):
         self.shown.append(index)
+
+    def ask(self, source, seconds):
+        assert "getByLcscIds" in source
+        numbers = json.loads(re.search(r"numbers = (\[.*?\])", source)[1])
+        self.asked.append(numbers)
+        if self.library is None:
+            self.library = as_drawn(self.board, migrate.nearby_schematic(Path(self.board.path), self.board).design)
+        known = {n: self.library[n] for n in numbers if n in self.library} | {"C25744": self.library.get("C25744", {"name": "0402WGF1002TCE", "size": "0402", "text": "阻值:10kΩ", "lands": []})}
+        return {"parts": {n: {k: part[k] for k in ("name", "size", "text")} | {"footprint": n} for n, part in known.items()}, "lands": {n: part["lands"] for n, part in known.items()}, "trouble": ""}
 
     def run(self, index, source):
         _, pcb = project_files(index.parent)

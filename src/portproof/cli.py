@@ -203,8 +203,8 @@ def cmd_migrate(args: argparse.Namespace) -> int:
 
     path, case = _resolve_target(args)
     out = args.out or (Path("out/migrate") / case.id if case else None)
-    return _finish(migrate.migrate(path, out, **_fab(args, case), schematic=args.schematic, search_schematic=not args.no_schematic, client=args.client, show=not args.no_open, codepage=args.codepage,
-                                   progress=_progress), args.json, args.browse)
+    return _finish(migrate.migrate(path, out, **_fab(args, case), schematic=args.schematic, search_schematic=not args.no_schematic, look_up=not args.no_part_check, client=args.client,
+                                   show=not args.no_open, codepage=args.codepage, progress=_progress), args.json, args.browse)
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
@@ -214,7 +214,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if args.source is not None:
         args.target = args.source
         path, case = _resolve_target(args)
-    return _finish(migrate.check(args.project, path, args.out, **_fab(args, case), schematic=args.schematic, client=args.client, codepage=args.codepage, progress=_progress), args.json)
+    return _finish(migrate.check(args.project, path, args.out, **_fab(args, case), schematic=args.schematic, look_up=not args.no_part_check, client=args.client, codepage=args.codepage, progress=_progress),
+                   args.json)
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -262,6 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--json", action="store_true", help="输出证书的 JSON")
         p.add_argument("--codepage", default=None, help="8 位文本的代码页，例如 gbk；默认自动判定")
         p.add_argument("--schematic", type=as_path, default=None, metavar="原理图", help="原理图：.PrjPcb、.SchDoc，或放着它们的文件夹；默认在 PcbDoc 附近自动找")
+        p.add_argument("--no-part-check", action="store_true", help="不核对图上写着的立创商城编号；默认把编号（只有编号）发到嘉立创的元件库去查")
 
     p = sub.add_parser("migrate", parents=[common], help="一条命令完成迁移：转换、在客户端里核对、出等价证书、打开工程")
     p.add_argument("target", metavar="文件或用例", help="PcbDoc 路径；也可以给它所在的文件夹、.PrjPcb，或用例编号（如 C1）")

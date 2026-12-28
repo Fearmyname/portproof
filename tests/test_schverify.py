@@ -226,10 +226,13 @@ def test_pins_that_differ_from_the_board_ask_for_a_look(tmp_path, monkeypatch):
     client = FakeClient(board, fab_as_export("C1"))
     monkeypatch.setattr(migrate.eda, "Client", lambda *given: client)
     monkeypatch.setattr(migrate.eda, "open_projects", lambda *given: [])
-    data = migrate.run(board, source, tmp_path / "out", fab=fab_of("C1"), drawing=report).data
+    result = migrate.run(board, source, tmp_path / "out", fab=fab_of("C1"), drawing=report)
+    data = result.data
     valid(data, certificate.schema())
     assert data["verdict"] == "REVIEW" and "有 1 个引脚与 PcbDoc 里的不同" in data["conclusion"] and data["schematic"]["board"]["different"] == ["U1.1"]
-    assert "U1.1" in certificate.to_text(data) and "PCB 的各项比对都与原厂制造文件一致" in data["conclusion"]
+    assert "U1.1" in certificate.to_text(data) and "PCB 的各项比对都与原厂制造文件一致" in data["conclusion"] and "<li>U1.1</li>" in result.html.read_text(encoding="utf-8")
+    look, *others = certificate.advice(data)
+    assert "那 1 个引脚" in look and not any("Gerber" in line for line in others)  # 已经和原厂文件对过了，不用再去找
 
 
 @pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")

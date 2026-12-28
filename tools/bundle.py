@@ -70,7 +70,8 @@ GUIDE = """迁证 PortProof {version}
 
 其他
 
-程序只在你的电脑上运行，不联网。
+程序在你的电脑上运行，不上传板子。只有一处要联网：图上写着立创商城编号的，到嘉立创的元件库里查这些编号，发出去的只有编号。
+不想发的，在命令提示符里运行 portproof.cmd migrate 你的板子.PcbDoc --no-part-check。
 用法、限制和测试结果：https://github.com/Fearmyname/portproof
 遇到问题：https://github.com/Fearmyname/portproof/issues
 

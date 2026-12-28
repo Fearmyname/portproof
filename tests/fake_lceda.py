@@ -92,8 +92,8 @@ def _worked_out(now: dict, session: str, code: str) -> object:
     sys.path.insert(1, str(Path(__file__).resolve().parents[1] / "src"))
     from fake_client import FakeClient, board_of, fab_as_export
 
-    index = Path(next(s["path"] for s in now["sessions"] if s["sessionId"] == session))
-    return FakeClient(board_of(now["case"]), fab_as_export(now["case"])).run(index, code)
+    client, path = FakeClient(board_of(now["case"]), fab_as_export(now["case"])), next(s["path"] for s in now["sessions"] if s["sessionId"] == session)
+    return client.run(Path(path), code) if path else client.ask(code, 0)  # 没有打开工程的窗口，只用来查元件库
 
 
 def _invoke(folder: Path, now: dict, args: list[str]) -> dict | None:

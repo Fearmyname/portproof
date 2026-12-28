@@ -339,6 +339,79 @@
             "only_schematic",
             "only_board"
           ]
+        },
+        "parts": {
+          "type": "object",
+          "description": "图上写着的立创商城编号，到嘉立创的元件库里查过以后与图上、板上对照。图上没有编号的没有这一项",
+          "properties": {
+            "components": {
+              "type": "integer",
+              "description": "写着编号的器件"
+            },
+            "trouble": {
+              "type": "string",
+              "description": "不为空：没有核对，写着原因"
+            },
+            "numbers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "number": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "wrong",
+                      "doubt",
+                      "unknown",
+                      "good"
+                    ],
+                    "description": "wrong：和图上的值或者板上的封装对不上；doubt：型号或规格和图上写的不同；unknown：商城里查不到；good：没有发现对不上的"
+                  },
+                  "in_bom": {
+                    "type": "boolean",
+                    "description": "编号在工程的 BOM 里"
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "查到的厂家型号"
+                  },
+                  "size": {
+                    "type": "string",
+                    "description": "查到的封装"
+                  },
+                  "components": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "reasons": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "number",
+                  "status",
+                  "in_bom",
+                  "name",
+                  "size",
+                  "components",
+                  "reasons"
+                ]
+              }
+            }
+          },
+          "required": [
+            "components",
+            "trouble",
+            "numbers"
+          ]
         }
       },
       "required": [
@@ -415,8 +488,10 @@
             "enum": [
               "pass",
               "fail",
-              "skip"
-            ]
+              "skip",
+              "warn"
+            ],
+            "description": "warn：不影响结论，但要用户确认，例如料号"
           },
           "summary": {
             "type": "string"

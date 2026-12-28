@@ -389,18 +389,32 @@ class Client:
                     self.call("session", "close", "--session", s["sessionId"], "--destroy")
             self.stop.wait(_BREATHER)
             raise
+        try:
+            return self._evaluate(session, source, budget)
+        finally:
+            with contextlib.suppress(ClientError):  # 窗口已经崩溃时关不掉，不能盖住真正的原因
+                self.call("session", "close", "--session", session, "--destroy")
+
+    def ask(self, source: str, seconds: int) -> dict:
+        """执行一段与工程无关的脚本，在一个没有打开工程的隐藏窗口里：占位的窗口正好；用的是用户自己的客户端时没有它，另开一个。"""
+        session = self._window or self.call("open", "--headless", "true")["sessionId"]
+        try:
+            return self._evaluate(session, source, seconds)
+        finally:
+            if session != self._window:
+                with contextlib.suppress(ClientError):
+                    self.call("session", "close", "--session", session, "--destroy")
+
+    def _evaluate(self, session: str, source: str, seconds: int) -> dict:
+        """执行脚本，取回它的结果。结果可以很大，分段取。"""
         with workspace() as folder:
             def execute(code: str) -> str:
                 script = Path(folder) / "script.js"
                 script.write_text(code, encoding="utf-8")
-                return self.call("invoke", "--session", session, "--code-file", str(script), "--timeout", str(budget * 1000), timeout=budget + 30)
+                return self.call("invoke", "--session", session, "--code-file", str(script), "--timeout", str(seconds * 1000), timeout=seconds + 30)
 
-            try:
-                length = int(execute(_KEEP % source))
-                return json.loads("".join(execute(_TAKE % (at, at + _PART)) for at in range(0, length, _PART)))
-            finally:
-                with contextlib.suppress(ClientError):  # 窗口已经崩溃时关不掉，不能盖住真正的原因
-                    self.call("session", "close", "--session", session, "--destroy")
+            length = int(execute(_KEEP % source))
+            return json.loads("".join(execute(_TAKE % (at, at + _PART)) for at in range(0, length, _PART)))
 
     def show(self, index: Path) -> None:
         """在看得见的窗口里打开工程，留给用户。"""
@@ -628,6 +642,40 @@ def move_save_reopen(client: Client, index: Path) -> tuple[dict, dict]:
 def read_schematic(client: Client, index: Path) -> dict:
     """打开工程，读出原理图的网表和检查结果，再按原理图更新 PCB，返回更新前后板上的器件和焊盘。不保存。"""
     return client.run(index, _READ_SCHEMATIC)
+
+
+_LOOK_UP = """
+const parts = {}, lands = {};
+const work = async () => {
+  const library = await eda.lib_LibrariesList.getSystemLibraryUuid();
+  for (let k = 0; k < numbers.length; k += 50) {
+    for (const found of await eda.lib_Device.getByLcscIds(numbers.slice(k, k + 50)) || []) {
+      const own = found.otherProperty || {}, number = own['Supplier Part'];
+      if (number) parts[number] ??= { name: own['Manufacturer Part'] || found.name || '', size: own['Supplier Footprint'] || '', text: found.description || own.Description || '', footprint: found.footprintUuid || found.footprint?.uuid || '' };
+    }
+  }
+  const wanted = [...new Set(Object.values(parts).map(p => p.footprint).filter(Boolean))], drilled = p => Boolean(p.holeDiameter || p.holeType);
+  let next = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (next < wanted.length) {
+      const id = wanted[next++], shape = await eda.lib_Footprint.getGeometry(id, library).catch(() => undefined);
+      lands[id] = (shape?.pads || []).filter(p => !(drilled(p) && p.plated === false)).map(p => [String(p.padNumber ?? ''), p.bbox.minX, p.bbox.minY, p.bbox.maxX, p.bbox.maxY, drilled(p)]);
+    }
+  }));
+  return { parts, lands, trouble: '' };
+};
+const late = new Promise(done => setTimeout(() => done({ parts: {}, lands: {}, trouble: `等了 ${seconds} 秒没有回答` }), seconds * 1000));
+return await Promise.race([work().catch(e => ({ parts: {}, lands: {}, trouble: String(e?.message ?? e) })), late]);
+"""
+
+
+def look_up(client: Client, numbers: list[str]) -> dict:
+    """到嘉立创的元件库里查立创商城编号，发出去的只有编号。70 个编号大约 2 秒。
+
+    返回 {"parts": {编号: {name, size, text, footprint}}, "lands": {封装: [[焊盘号, 左, 下, 右, 上（mil）, 有没有孔], …]}, "trouble": 没有查成的原因}。查不到的编号不在里面。
+    """
+    seconds = 30 + len(numbers) // 10
+    return client.ask(f"const numbers = {json.dumps(numbers)}, seconds = {seconds};{_LOOK_UP}", seconds + 30)
 
 
 def unpack(archive: str, folder: Path) -> Path:

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from .ir import MULTI_LAYER, UNITS_PER_MIL, Board
 from .notes import PENDING
+from .parts import Catalogue, PartsReport
 from .precheck import Check
 from .project import sha256
 from .schematic import Design, components
@@ -20,6 +21,8 @@ class SchematicReport:
     design: Design | None
     trouble: str = ""
     facts: dict = field(default_factory=dict)
+    catalogue: Catalogue | None = None  # 到哪里查图上的立创商城编号；None：不核对料号
+    parts: PartsReport | None = None  # None：图上没有编号
 
     @property
     def doubts(self) -> list[tuple[str, str]]:
@@ -31,7 +34,8 @@ class SchematicReport:
             return {"files": [], "project": None, "trouble": self.trouble}
         found = self.design.match
         return {"files": [{"file": p.name, "sha256": sha256(p)} for p in self.design.files], "project": self.design.project.name if self.design.project else None, "trouble": "", "pages": len(self.design.schematic.pages),
-                **self.facts, "board": {"matched": found.matched, "different": [".".join(p) for p in found.different[:200]], "only_schematic": len(found.only_schematic), "only_board": len(found.only_board)}}
+                **self.facts, "board": {"matched": found.matched, "different": [".".join(p) for p in found.different[:200]], "only_schematic": len(found.only_schematic), "only_board": len(found.only_board)},
+                **({"parts": self.parts.to_dict()} if self.parts else {})}
 
 
 def _several(names, limit: int = 5) -> str:

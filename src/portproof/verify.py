@@ -27,6 +27,7 @@ from .connectivity import Connectivity, ConnectivityReport, compare_connectivity
 from .fonts import drawn_shape
 from .ir import MULTI_LAYER, TOP_LAYER, UNITS_PER_MIL, Board, is_plane, mm
 from .notes import ASSUMED, LOST, PENDING
+from .parts import check_parts
 from .precheck import Check, FabSet, PrecheckReport, _iter_files, align, load_sources, precheck
 from .project import VerifyError, project_digest, sha256
 from .schverify import SchematicReport, check_schematic, check_sync
@@ -93,6 +94,15 @@ class Certificate:
 
     @property
     def conclusion(self) -> str:
+        """料号对不上是原设计的事，不影响结论，可是照着 BOM 下单会买错料，要跟在后面说。"""
+        found = next((c.details for c in self.checks if c.key == "parts" and c.details.get("wrong")), None) if self.verdict in ("PASS", "REVIEW") else None
+        if not found:
+            return self._conclusion()
+        wrong, kept = found["wrong"], found["wrong_in_bom"]
+        where = "没有写进 BOM" if not kept else f"{f'其中 {kept} 个' if kept < wrong else ''}还写在工程的 BOM 里"
+        return f"{self._conclusion()}另外，有 {wrong} 个器件的立创商城编号和图上的值或者板上的封装对不上，{where}。"
+
+    def _conclusion(self) -> str:
         against = "原厂制造文件" if self.reference == "fab" else "由 PcbDoc 推出的结果"
         if self.verdict == "PASS":
             drawn = "原理图的器件、参数和网表与 SchDoc 一致，和 PCB 对得上。" if self.schematic and self.schematic.design else ""
@@ -682,13 +692,13 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | FabSet | No
         cert.exported = exported
         if kind != "fab" and (exported or (project.parent / "gerber").is_dir()):
             cert.reference_note += "。与工程放在一起的 gerber 文件夹是这份工程自己导出的，不能当参照"
-    order = ["format", "counts", "netlist", "groups", "schematic", "sync", "connectivity", "copper", "openings", "drills", "outline", "silk", "planes", "repour", "texts", "drc", "round_trip"]
+    order = ["format", "counts", "netlist", "groups", "schematic", "sync", "parts", "connectivity", "copper", "openings", "drills", "outline", "silk", "planes", "repour", "texts", "drc", "round_trip"]
     cert.checks.sort(key=lambda c: order.index(c.key))
     return cert
 
 
 def _check_drawing(cert: Certificate, board: Board, reading) -> None:
-    """原理图的两项。客户端没有读出来的，不影响 PCB 的核对。"""
+    """原理图的两项，图上写着立创商城编号的再加一项。客户端没有读出来的，不影响 PCB 的核对。"""
     design = cert.schematic.design
     try:
         read = reading.result()
@@ -701,6 +711,12 @@ def _check_drawing(cert: Certificate, board: Board, reading) -> None:
     cert.schematic.facts = {k: sheet.details[k] for k in ("components", "pins", "parameters") if k in sheet.details}
     if reminders:
         cert.notes = [*(cert.notes or []), *reminders]
+    if cert.schematic.catalogue is None:
+        return
+    now = {c["props"].get("Designator", ""): str(c["props"].get("Supplier Part") or "") for c in json.loads(read["netlist"])["components"].values()} if read["netlist"] else None
+    if report := check_parts(board, design, cert.schematic.catalogue, now):
+        cert.schematic.parts = report
+        cert.checks.append(report.to_check())
 
 
 def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: Path | None, fab_sources, motions: dict[int, Motion], places: dict[int, tuple[float, float]]) -> None:

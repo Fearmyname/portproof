@@ -348,7 +348,7 @@ Altium 的参数要是正好叫客户端自己用的名字，例如从嘉立创E
 
 更新的时候，图上没有对应引脚的焊盘，板上原来的网络会去掉（B2、V16 的散热焊盘）。Altium 也是这样，核对时只提醒。只要有一处要更新，客户端还会顺手整理走线：中途经过焊盘中心的，在那里断成两段（V7、B29）；首尾相接成一条直线的，并成一根（D14）；整根落在焊盘里的，去掉（V5）。铜的形状不变，所以核对时比形状，不数根数。
 
-**BOM 认的名称** 是 `Manufacturer`、`Manufacturer Part`、`Supplier`、`Supplier Part`，最后一个是立创商城编号。写在别的名称下面的，例如 `LCSC Part #`、`MPN`、`厂家型号`，另写一份过去，原来的参数也留着。
+**BOM 认的名称** 是 `Manufacturer`、`Manufacturer Part`、`Supplier`、`Supplier Part`，最后一个是立创商城编号。写在别的名称下面的，例如 `LCSC Part #`、`MPN`、`厂家型号`，另写一份过去，原来的参数也留着。立创商城编号先[核对](part-numbers.md)一遍，和图上的值或者板上的封装对不上的不写；图上的参数正好就叫 `Supplier Part` 的，改名为 `Supplier Part (Altium)`。
 
 ## 已核对
 

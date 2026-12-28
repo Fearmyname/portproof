@@ -17,7 +17,7 @@ from .project import project_digest
 from .shapes import polygons_in
 from .verify import VERDICTS, Certificate
 
-STATUS = {"pass": "通过", "fail": "没通过", "skip": "没有做"}
+STATUS = {"pass": "通过", "fail": "没通过", "skip": "没有做", "warn": "要确认"}
 CAUSES = {
     "conversion": "PcbDoc 里不是这样，是转换或客户端造成的",
     "moved": "器件挪了位置造成的",
@@ -66,7 +66,36 @@ def not_covered(data: dict) -> list[str]:
         drawn = "原理图的样子：逐个核对了器件、参数、引脚和网络，图形、文字摆在哪里没有逐个比"
     else:
         drawn = f"原理图{one_line(found['trouble'])}" if found else "原理图：没有迁移" if by_portproof(data) else "原理图：没有核对"
-    return [*lines[:-1], drawn, lines[-1]]
+    looked_up = ["料号：只比了值、型号、封装、精度和耐压，功率、温度系数、库存这些没有看"] if (c := _parts_check(data)) and c["status"] != "skip" else []
+    return [*lines[:-1], drawn, *looked_up, lines[-1]]
+
+
+def _parts_check(data: dict) -> dict | None:
+    """料号那一项。图上没有立创商城编号的没有。"""
+    return next((c for c in data["checks"] if c["key"] == "parts"), None)
+
+
+def different_pins(data: dict) -> list[str]:
+    """从原理图上读出来的接法与 PcbDoc 不同的引脚，写成 位号.引脚号。"""
+    return ((data.get("schematic") or {}).get("board") or {}).get("different") or []
+
+
+def part_numbers(data: dict) -> list[str]:
+    """对不上、或者要确认的立创商城编号，每个编号一条。"""
+    found = _parts_check(data)
+    return [one_line(e, 200) for e in found["examples"]] if found else []
+
+
+def _about_parts(data: dict) -> list[str]:
+    """料号要用户做什么。"""
+    counts, lines = (_parts_check(data) or {}).get("details", {}), []
+    if wrong := counts.get("wrong"):
+        kept = counts["wrong_in_bom"]
+        what = "没有写进 BOM，贴片下单之前要补上对的" if not kept else f"{'其中 ' + str(kept) + ' 个' if kept < wrong else ''}还写在工程里，贴片下单之前要改掉"
+        lines.append(f"有 {wrong} 个器件的立创商城编号对不上，{what}。是哪些、为什么，证书的“料号”那一项里都列着。在嘉立创EDA 里把对的填进器件的“供应商编号”，再核对一次，新填的也会查。")
+    if doubt := counts.get("doubt"):
+        lines.append(f"有 {doubt} 个器件的立创商城编号和图上写的型号或规格不同，可能是有意用的替代料，下单之前看一眼。")
+    return lines
 
 
 def schematic_line(data: dict) -> str | None:
@@ -87,6 +116,10 @@ def causes_of(data: dict) -> dict[str, str]:
 
 def advice(data: dict) -> list[str]:
     """接下来该做什么。命令行里给人看，AI 助手也照这个转告用户。"""
+    return _advice(data) + (_about_parts(data) if data["verdict"] != "INCOMPLETE" else [])
+
+
+def _advice(data: dict) -> list[str]:
     verdict, recheck = data["verdict"], "手上有这块板的 Gerber 和钻孔文件时，拿来再核对一次"
     if verdict == "PASS":
         pending = any(n["effect"] == PENDING for n in data["exceptions"])
@@ -102,6 +135,10 @@ def advice(data: dict) -> list[str]:
     if verdict == "REVIEW" and unmatched(data):
         return ["先确认手上的 Gerber 和 PcbDoc 是不是同一个版本，确认之前不要拿去制板。", "是别的版本：找到同一版本的 Gerber 和钻孔文件，再核对一次。",
                 f"是同一个版本：说明本工具没有读对，不要用这份工程，请到 {ISSUES} 反馈。"] + [confirm] * doubtful
+    unsure = data["reference"]["kind"] != "fab" and doubtful
+    if verdict == "REVIEW" and (pins := different_pins(data)):
+        return [f"请对照原设计，看一遍原理图上的接法和 PCB 不同的那 {len(pins)} 个引脚，“原理图与 PCB”那一项里列着。原设计的原理图和 PCB 本来就没有同步，就可以接着用；"
+                f"不是这样，说明本工具没有读对，请到 {ISSUES} 反馈。"] + [confirm, f"{recheck}，更稳妥。"] * unsure
     if verdict == "REVIEW":
         return [confirm, f"{recheck}，就能得出明确的结论。"]
     if verdict == "INCOMPLETE":
@@ -134,7 +171,8 @@ def to_text(data: dict, project: str | None = None, page: str | None = None, out
     lines += ([f"证书：{page}"] if page else []) + [f"参照：{one_line(reference['note'])}", f"客户端：{data['client']['version'] or '没有用到'}", "", "核对项目："]
     for c in data["checks"]:
         lines.append(f"  [{STATUS[c['status']]}] {c['title']}：{one_line(c['summary'], 500)}")
-        lines += ["      · 原文见证书"] if c["key"] == "texts" and c["examples"] else [f"      · {one_line(e, 160)}" for e in c["examples"][:5]]
+        lines += ["      · 原文见证书"] if c["key"] == "texts" and c["examples"] else [f"      · {one_line(e, 200)}" for e in c["examples"][:5]]
+        lines += [f"      · 其余 {len(c['examples']) - 5} 种见证书"] if c["key"] == "parts" and len(c["examples"]) > 5 else []
     if data["differences"]:
         lines += ["", f"差异 {len(data['differences'])} 处（坐标与 Altium、嘉立创EDA 界面上显示的相同，单位 mm）："]
         listed = largest(data)
@@ -335,7 +373,7 @@ main{max-width:1080px;margin:0 auto;padding:32px 20px 64px}h1{font-size:20px;mar
 .PASS{--tone:var(--good)}.FAIL{--tone:var(--bad)}.REVIEW{--tone:var(--warn)}.INCOMPLETE{--tone:var(--idle)}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 18px;margin:16px 0}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
 table{border-collapse:collapse;width:100%;background:var(--card);border:1px solid var(--line);border-radius:8px}td,th{padding:9px 14px;border-top:1px solid var(--line);text-align:left;vertical-align:top}tr:first-child td{border-top:0}
-td.state{white-space:nowrap;font-weight:600}.pass{color:var(--good)}.fail{color:var(--bad)}.skip{color:var(--idle)}td ul{margin:4px 0 0;padding-left:18px;color:var(--muted)}td.name{white-space:nowrap}
+td.state{white-space:nowrap;font-weight:600}.pass{color:var(--good)}.fail{color:var(--bad)}.skip{color:var(--idle)}.warn{color:var(--warn)}td ul{margin:4px 0 0;padding-left:18px;color:var(--muted)}td.name{white-space:nowrap}
 .layers{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:zoom-in}
 figure.bad{border-color:var(--bad)}figure.big{grid-column:1/-1;cursor:zoom-out}figure svg{display:block;width:100%;height:auto;max-height:86vh}figcaption{padding:10px 14px;display:grid;grid-template-columns:1fr auto;gap:2px 10px}figcaption small{grid-column:1/-1}
 .tag{font-size:13px;color:var(--good)}.bad .tag{color:var(--bad)}path{fill-rule:evenodd;stroke:none}.edge{fill:var(--edge)}.copper{fill:var(--copper)}.plane{fill:var(--plane)}.solder{fill:var(--solder)}.paste{fill:var(--paste)}.silk{fill:var(--silk)}
@@ -345,12 +383,21 @@ figure.bad{border-color:var(--bad)}figure.big{grid-column:1/-1;cursor:zoom-out}f
 """
 
 
+def _listed(data: dict, check: dict) -> list[str]:
+    """一项检查里要用户看的。料号要逐个去改，全部列出来，位号也列全；原理图上接法不同的引脚也列全。"""
+    if check["status"] not in ("fail", "warn"):
+        return [escape("、".join(different_pins(data)))] if check["key"] == "sync" and different_pins(data) else []
+    if check["key"] != "parts":
+        return [escape(e) for e in check["examples"][:8]]
+    return [escape(line) + (f'<br>全部 {len(n["components"])} 个：{escape("、".join(n["components"]))}' if len(n["components"]) > 6 else "") for line, n in zip(check["examples"], data["schematic"]["parts"]["numbers"])]
+
+
 def to_html(cert: Certificate) -> str:
     data = cert.to_dict()
     b = data["board"]
     checks = "".join(
         f'<tr><td class="name">{escape(c["title"])}</td><td class="state {c["status"]}">{STATUS[c["status"]]}</td><td>{escape(c["summary"])}'
-        + (f'<ul>{"".join(f"<li>{escape(e)}</li>" for e in c["examples"][:8])}</ul>' if c["examples"] and c["status"] == "fail" else "") + "</td></tr>" for c in data["checks"])
+        + (f'<ul>{"".join(f"<li>{e}</li>" for e in listed)}</ul>' if (listed := _listed(data, c)) else "") + "</td></tr>" for c in data["checks"])
     sheets = [("原理图", drawn)] if (drawn := schematic_line(data)) else []
     parts = [
         f'<h1>等价证书 · {escape(data["source"]["file"])}</h1><p class="muted">Altium Designer → 嘉立创EDA 专业版，由迁证 PortProof {escape(data["tool"]["version"])} 核对</p>',

@@ -24,10 +24,11 @@ from . import __version__, client as eda, eprj3
 from .artwork import (LayerResult, Motion, Source, board_contours, compare_contours, compare_layer, explain, gerber_files, gerber_lines, gerber_shape, joined,
                       layer_list, outline_shape, owner)
 from .connectivity import Connectivity, ConnectivityReport, compare_connectivity, connect, holes_from_board, holes_from_drills, settled_holes, split_off, unique_holes
+from .fill import needs_of
 from .fonts import drawn_shape
 from .ir import MULTI_LAYER, TOP_LAYER, UNITS_PER_MIL, Board, is_plane, mm
 from .notes import ASSUMED, LOST, PENDING
-from .parts import check_parts
+from .parts import PartsReport, check_parts
 from .precheck import Check, FabSet, PrecheckReport, _iter_files, align, load_sources, precheck
 from .project import VerifyError, project_digest, sha256
 from .schverify import SchematicReport, check_schematic, check_sync
@@ -714,9 +715,11 @@ def _check_drawing(cert: Certificate, board: Board, reading) -> None:
     if cert.schematic.catalogue is None:
         return
     now = {c["props"].get("Designator", ""): str(c["props"].get("Supplier Part") or "") for c in json.loads(read["netlist"])["components"].values()} if read["netlist"] else None
-    if report := check_parts(board, design, cert.schematic.catalogue, now):
-        cert.schematic.parts = report
-        cert.checks.append(report.to_check())
+    filling = cert.schematic.filling
+    cert.schematic.unnumbered = sum(len(n.designators) for n in needs_of(board, design, now).needs)
+    if (report := check_parts(board, design, cert.schematic.catalogue, now)) or filling:
+        cert.schematic.parts = report = report or PartsReport(0)
+        cert.checks.append(report.to_check(filling))
 
 
 def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: Path | None, fab_sources, motions: dict[int, Motion], places: dict[int, tuple[float, float]]) -> None:

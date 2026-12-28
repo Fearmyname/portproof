@@ -10,6 +10,7 @@ from .cfb import CFBError
 from .client import ClientError
 from .eprj3 import Eprj3Error
 from .excellon import ExcellonError
+from .fill import FillError
 from .gerber import GerberError
 from .locate import LocateError
 from .masks import MaskError
@@ -22,7 +23,7 @@ from .schematic import SchematicError
 from .scope import RuleError
 
 _KINDS = (CaseError, FetchError, CFBError, ClientError, Eprj3Error, ExcellonError, GerberError, LocateError, MaskError, PcbDocError, PlaneError,
-          PrecheckError, VerifyError, SchDocError, SchematicError, RuleError, OSError)
+          PrecheckError, VerifyError, SchDocError, SchematicError, RuleError, FillError, OSError)
 
 
 def is_expected(exc: BaseException) -> bool:

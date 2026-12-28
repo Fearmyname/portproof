@@ -12,7 +12,7 @@ from test_schematic import project
 from portproof import certificate, client as eda, eprj3, mcp_server, migrate
 from portproof.cases import default_data_dir, load_cases
 from portproof.cli import main
-from portproof.parts import DOUBT, GOOD, WRONG, Catalogue, Marked, Stock, amount, check_parts, farads, henries, hertz, impedance, judge, marked, misfit, number_of, ohms, same_model
+from portproof.parts import DOUBT, GOOD, WRONG, Catalogue, Marked, Stock, _is_fitted, amount, check_parts, farads, henries, hertz, impedance, judge, marked, misfit, number_of, ohms, same_model
 from portproof.pcbdoc import read_pcbdoc
 from portproof.schematic import Design
 from portproof.writer import convert
@@ -255,7 +255,7 @@ def test_right_numbers_go_into_the_bom(c1, tmp_path):
     valid(data, certificate.schema())
     assert data["verdict"] == "PASS" and found["status"] == "pass" and "34 个器件写着立创商城编号，共 21 种：逐个查过，没有发现对不上的" in found["summary"]
     assert len(c1.asked) == 1 and len(c1.asked[0]) == 21 and all(n[0] == "C" and n[1:].isdigit() for n in c1.asked[0])  # 只问一次，只发编号
-    assert "商城" not in data["conclusion"] and not any("商城" in line for line in certificate.advice(data)) and any(line.startswith("料号：只比了") for line in certificate.not_covered(data))
+    assert "商城" not in data["conclusion"] and not any("对不上" in line for line in certificate.advice(data)) and any(line.startswith("料号：只比了") for line in certificate.not_covered(data))
     assert numbers_in(result.project)["R3"] == "C25741" and {n["status"] for n in data["schematic"]["parts"]["numbers"]} == {"good"}
 
 
@@ -403,6 +403,15 @@ def test_what_counts_as_the_label(tmp_path):
     found, = marked(design)
     assert found.labels == [(True, "10000")] and found.limits["V"] == "50V" and found.models == ["RC0402"] and found.written and found.component == 0
     assert check_parts(board, small(tmp_path, drawn("R1", 100))[1], Catalogue(Shop())) is None  # 图上没有编号：没有这一项，也不去问
+
+
+@pytest.mark.parametrize("labels, parameters, fitted", [
+    (["10k"], {}, True), (["NC"], {}, False), (["0.1uF±10%/16V/NC"], {}, False), (["10K, DNP"], {}, False), (["不贴"], {}, False), (["Do not populate"], {}, False), (["Not Fitted"], {}, False), (["NF"], {}, False),
+    (["47 nF"], {}, True), (["NCP1117"], {}, True), (["NC7SZ125"], {}, True),  # 单位和型号里的不算
+    (["10k"], {"DNP": "DNP"}, False), (["10k"], {"Do Not Install": "DNI"}, False), (["10k"], {"Assembly Instruction": "DNP"}, False), (["10k"], {"Mounted": "No"}, False), (["10k"], {"Fitted": "Not Fitted"}, False),
+    (["10k"], {"DNP": "No"}, True), (["10k"], {"Mounted": "Yes"}, True), (["10k"], {"Mounting Type": "Surface Mount"}, True), (["10k"], {"Add into BOM": "no"}, False)])
+def test_parts_that_are_not_to_be_fitted(labels, parameters, fitted):
+    assert _is_fitted(labels, parameters) == fitted
 
 
 def test_the_project_counts_not_the_drawing(tmp_path):

@@ -412,6 +412,182 @@
             "trouble",
             "numbers"
           ]
+        },
+        "filling": {
+          "type": "object",
+          "description": "补料号的结果：给图上没有立创商城编号的器件找到的编号。没有要求补的没有这一项",
+          "properties": {
+            "trouble": {
+              "type": "string",
+              "description": "不为空：没有做成，写着原因"
+            },
+            "unfitted": {
+              "type": "integer",
+              "description": "图上标着不装、没有找的器件"
+            },
+            "unused": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "挑好的编号里没有用上的位号"
+            },
+            "filled": {
+              "type": "array",
+              "description": "补上的，已经写进工程",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "number": {
+                    "type": "string",
+                    "description": "立创商城编号"
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "厂家型号"
+                  },
+                  "size": {
+                    "type": "string",
+                    "description": "封装"
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "商城里写的各项参数"
+                  },
+                  "maker": {
+                    "type": "string",
+                    "description": "厂家"
+                  },
+                  "basic": {
+                    "type": "boolean",
+                    "description": "在嘉立创贴片的基础库里"
+                  },
+                  "how": {
+                    "type": "string",
+                    "enum": [
+                      "model",
+                      "value",
+                      "given"
+                    ],
+                    "description": "model：型号和图上的一样；value：没有型号、或者商城里没有这个型号，值、尺寸和规格都够；given：用户或者 AI 助手挑的"
+                  },
+                  "remark": {
+                    "type": "string",
+                    "description": "不为空：要用户看一眼的"
+                  },
+                  "label": {
+                    "type": "string",
+                    "description": "图上写的"
+                  },
+                  "components": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "位号"
+                  }
+                },
+                "required": [
+                  "number",
+                  "name",
+                  "size",
+                  "text",
+                  "maker",
+                  "basic",
+                  "how",
+                  "remark",
+                  "label",
+                  "components"
+                ]
+              }
+            },
+            "left": {
+              "type": "array",
+              "description": "没有补上的",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "description": "图上写的"
+                  },
+                  "package": {
+                    "type": "string",
+                    "description": "PcbDoc 里的封装名"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "components": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "位号"
+                  },
+                  "options": {
+                    "type": "array",
+                    "description": "可以从这里面挑",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "number": {
+                          "type": "string",
+                          "description": "立创商城编号"
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "厂家型号"
+                        },
+                        "size": {
+                          "type": "string",
+                          "description": "封装"
+                        },
+                        "text": {
+                          "type": "string",
+                          "description": "商城里写的各项参数"
+                        },
+                        "maker": {
+                          "type": "string",
+                          "description": "厂家"
+                        },
+                        "basic": {
+                          "type": "boolean",
+                          "description": "在嘉立创贴片的基础库里"
+                        }
+                      },
+                      "required": [
+                        "number",
+                        "name",
+                        "size",
+                        "text",
+                        "maker",
+                        "basic"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "label",
+                  "package",
+                  "reason",
+                  "components",
+                  "options"
+                ]
+              }
+            }
+          },
+          "required": [
+            "trouble",
+            "unfitted",
+            "unused",
+            "filled",
+            "left"
+          ]
+        },
+        "unnumbered": {
+          "type": "integer",
+          "description": "要买、又没有立创商城编号的器件"
         }
       },
       "required": [

@@ -1,4 +1,4 @@
-"""命令行入口：portproof migrate | verify | report | convert | inspect | precheck | cases | fetch | mcp。"""
+"""命令行入口：portproof migrate | verify | report | parts | convert | inspect | precheck | cases | fetch | mcp。"""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from .locate import as_path, boards_in, listed, locate
 from .pcbdoc import read_pcbdoc
 from .precheck import PrecheckError, load_sources, precheck
 from .project import write_record
-from .render import conversion_report, display, render_conversion, render_precheck, render_summary, row, size
+from .render import conversion_report, display, render_conversion, render_filling, render_found, render_precheck, render_summary, row, size
 from .writer import convert
 
 # ---- cases ----
@@ -203,8 +203,26 @@ def cmd_migrate(args: argparse.Namespace) -> int:
 
     path, case = _resolve_target(args)
     out = args.out or (Path("out/migrate") / case.id if case else None)
-    return _finish(migrate.migrate(path, out, **_fab(args, case), schematic=args.schematic, search_schematic=not args.no_schematic, look_up=not args.no_part_check, client=args.client,
+    return _finish(migrate.migrate(path, out, **_fab(args, case), schematic=args.schematic, search_schematic=not args.no_schematic, look_up=not args.no_part_check, fill_parts=args.fill_parts, numbers=_numbers(args.numbers), client=args.client,
                                    show=not args.no_open, codepage=args.codepage, progress=_progress), args.json, args.browse)
+
+
+def _numbers(given: str) -> dict[str, str]:
+    """挑好的编号：直接写，或者写在一个文件里。"""
+    from .fill import read_choices
+
+    with contextlib.suppress(OSError, ValueError):  # 太长、带着换行的，不会是文件名
+        if given and as_path(given).is_file():
+            given = as_path(given).read_text(encoding="utf-8-sig")
+    return read_choices(given)
+
+
+def cmd_parts(args: argparse.Namespace) -> int:
+    from . import migrate
+
+    found = migrate.find_parts(_resolve_target(args)[0], args.search, args.designator, schematic=args.schematic, client=args.client, codepage=args.codepage, progress=_progress)
+    print(render_found(found, args.search, args.designator) if isinstance(found, list) else render_filling(found))
+    return 0
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
@@ -271,6 +289,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-schematic", action="store_true", help="只迁移 PCB，不找原理图")
     p.add_argument("--no-open", action="store_true", help="做完后不打开工程")
     p.add_argument("--browse", action="store_true", help="做完后在浏览器里打开证书")
+    p.add_argument("--fill-parts", action="store_true", help="给没有立创商城编号的器件找编号，写进工程；要把型号、值和尺寸发到嘉立创的元件库去搜，默认不做")
+    p.add_argument("--numbers", default="", metavar="编号", help="挑好的编号，写成 \"C61,C62=C336196; X1=C2450562\"，或者写着它们的文件；也要过值和封装的核对")
     fab_options(p)
     p.set_defaults(func=cmd_migrate)
 
@@ -280,6 +300,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--out", type=Path, default=None, help="证书写到哪个目录；默认与工程目录并列")
     fab_options(p)
     p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("parts", parents=[common], help="只找料号，不转换：给没有立创商城编号的器件找编号，列出定不了的；也可以自己给词去搜")
+    p.add_argument("target", metavar="文件或用例", help="PcbDoc 路径、文件夹，或用例编号（如 C3）。要有原理图")
+    p.add_argument("--search", default="", metavar="词", help="在商城里搜，例如 \"24MHz 无源晶振 SMD2520-4P\"，或者一个编号")
+    p.add_argument("--for", dest="designator", default="", metavar="位号", help="和 --search 一起用：逐个和这个器件的值、焊盘对照")
+    p.add_argument("--schematic", type=as_path, default=None, metavar="原理图", help="原理图：.PrjPcb、.SchDoc，或放着它们的文件夹；默认在 PcbDoc 附近自动找")
+    p.add_argument("--client", type=Path, default=None, help="嘉立创EDA 专业版的可执行文件；默认自动查找")
+    p.add_argument("--codepage", default=None, help="8 位文本的代码页，例如 gbk；默认自动判定")
+    p.set_defaults(func=cmd_parts)
 
     p = sub.add_parser("report", help="读证书，打印结论、差异和未迁移的对象")
     p.add_argument("certificate", metavar="证书", help="certificate.json，或者它所在的目录、工程目录")
@@ -328,7 +357,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-COMMANDS = ("migrate", "verify", "report", "cases", "fetch", "inspect", "precheck", "convert", "mcp")
+COMMANDS = ("migrate", "verify", "report", "parts", "cases", "fetch", "inspect", "precheck", "convert", "mcp")
 
 
 def _cut_short(number: int, _frame) -> None:

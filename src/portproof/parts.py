@@ -17,7 +17,8 @@ import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -25,6 +26,9 @@ from . import client as eda
 from .ir import BOTTOM_LAYER, MM_PER_UNIT, TOP_LAYER, Board, Pad, natural_key
 from .precheck import Check
 from .schematic import Design, components
+
+if TYPE_CHECKING:
+    from .fill import Filling
 
 Land = tuple[str, float, float, float, float, bool]  # 一个焊盘：编号、中心 x、y、宽、高（mm）、有没有孔
 WRONG, DOUBT, UNKNOWN, GOOD = "wrong", "doubt", "unknown", "good"
@@ -48,9 +52,9 @@ def number_of(parameters: dict[str, str]) -> str:
 
 @dataclass
 class Marked:
-    """图上写着编号的一个器件。"""
+    """图上的一个器件，和它写着的编号。"""
 
-    number: str
+    number: str  # 没有写的是空的
     written: bool  # 编号在工程的 BOM 里。对不上的不写进去
     designator: str
     units: list[tuple[int, int]]  # 它的各个部件：(第几页, 器件记录)
@@ -59,10 +63,23 @@ class Marked:
     models: list[str]  # 写厂家型号的参数
     others: list[str]  # 说明、库元件名：常是照搬来的，和标注矛盾时不算数
     limits: dict[str, str]  # 单独写着的精度、耐压
+    description: str = ""
+    fitted: bool = True  # 图上标着不装的（NC、DNP）是假
+    original: str = ""  # 图上写的编号。和 number 不同的，是补上的，或者用户后来填的
 
 
-def marked(design: Design, project: dict[str, str] | None = None) -> list[Marked]:
-    """图上写着立创商城编号的器件，不进 BOM 的不算。
+_UNFITTED = re.compile(r"(?<![A-Za-z0-9])(?:NC|N/C|DN[PFIMS]|不贴|不焊|空贴|[Uu]npopulated|(?:[Dd]o )?[Nn]ot? ?(?:[Ff]itted|[Mm]ount(?:ed)?|[Pp]opulated?|[Pp]laced?|[Ss]tuff(?:ed)?|[Aa]ssembled?|[Ii]nstall(?:ed)?|[Ff]it|[Pp]op))(?![A-Za-z0-9])")
+_LEAVE_OUT = re.compile(r"dn[pfi]$|do ?not|not? ?fit", re.IGNORECASE)  # 这样的参数，写着“是”的不装
+_PUT_IN = re.compile(r"fitted|mounted|populated?|installed|assembl\w*|add ?in(?:to)? ?bom", re.IGNORECASE)  # 这样的参数，写着“否”的不装
+
+
+def _is_fitted(labels: Iterable[str], parameters: dict[str, str]) -> bool:
+    said = lambda names, values: any(names.match(k) and re.fullmatch(values, v.strip(), re.IGNORECASE) for k, v in parameters.items())
+    return not (any(_UNFITTED.search(t) or t.strip() in ("NF", "NM", "NP") for t in labels) or said(_LEAVE_OUT, r"yes|true|1|x|dn\w|是") or said(_PUT_IN, r"no|false|0|dn\w|not? .*|否"))
+
+
+def drawn(design: Design, project: dict[str, str] | None = None) -> list[Marked]:
+    """图上的器件，不进 BOM 的不算。
 
     project：工程里现在的“供应商编号”，位号 → 编号，没有的是空的。用户可能已经改过、补过，以它为准。
     """
@@ -70,16 +87,22 @@ def marked(design: Design, project: dict[str, str] | None = None) -> list[Marked
     for units in components(design.schematic):
         page, part = units[0].page, units[0].part
         texts = {t.name.strip(): (design.value(page, part, t.text).strip(), t.hidden) for t in reversed(part.parameters) if t.name.strip()}
-        drawn, designator = number_of({k: v for k, (v, _) in texts.items()}), design.designator(page, part)
+        original, designator = number_of({k: v for k, (v, _) in texts.items()}), design.designator(page, part)
         now = (project or {}).get(designator)
-        number, written = (now.strip(), True) if now and _CODE.fullmatch(now.strip()) else (drawn, now is None and (page, part.index) not in design.rejected)
-        if part.kind in (2, 4, 5) or not number:
+        number, written = (now.strip(), True) if now and _CODE.fullmatch(now.strip()) else (original, bool(original) and now is None and (page, part.index) not in design.rejected)
+        if part.kind in (2, 4, 5):
             continue
         labels = sorted((rank, hidden, v) for k, (v, hidden) in texts.items() if v and v != designator and (rank := next((n for n, name in enumerate(_LABELS) if name.match(k)), None)) is not None)
         limits = {kind: next((v for k, (v, _) in texts.items() if re.search(names, k, re.IGNORECASE) and v), "") for kind, names in (("%", "tolerance|精度"), ("V", "voltage|耐压|额定电压"))}
         found.append(Marked(number, written, designator, [(u.page, u.part.index) for u in units], design.match.component.get((page, part.index)), [(hidden, v) for _, hidden, v in labels],
-                            [v for k, (v, _) in texts.items() if _MODEL.search(k) and v and not _CODE.fullmatch(v)], [t for t in (part.description, part.library_reference) if t], limits))
+                            [v for k, (v, _) in texts.items() if _MODEL.search(k) and v and not _CODE.fullmatch(v)], [t for t in (part.description, part.library_reference) if t], limits, part.description,
+                            _is_fitted([v for _, _, v in labels], {k: v for k, (v, _) in texts.items()}), original))
     return found
+
+
+def marked(design: Design, project: dict[str, str] | None = None) -> list[Marked]:
+    """图上写着立创商城编号的器件，见 drawn()。"""
+    return [part for part in drawn(design, project) if part.number]
 
 
 # ---- 从文字里读出数值 ----
@@ -99,7 +122,7 @@ def _tokens(text: str) -> list[str]:
     text = re.sub(r"(?<=\d) *MOHMS?(?![A-Za-z])", "?", text)  # 全用大写的，分不清是毫欧还是兆欧
     text = re.sub(r"(?i)\s*(?:ohms?(?![a-z])|欧姆?)", "Ω", text)
     text = re.sub(r"(?i)(?<=\d)\s*(kilo|mega?)(?=Ω|\b)", lambda m: "k" if m[1][0] in "kK" else "M", text)
-    text = re.sub(r"(?<=\d)\s+(?=(?:[pnumkKMG]?[ΩFfHhR]|[kKM]?[Hh][Zz]|[pnukKM])(?![A-Za-z0-9]))|\s*(?=@)|(?<=@)\s*", "", text)
+    text = re.sub(r"(?<=\d)\s+(?=(?:[pnumkKMG]?[ΩFfHhR]|[PNU][FH]|[kKM]?[Hh][Zz]|[pnukKM])(?![A-Za-z0-9]))|\s*(?=@)|(?<=@)\s*", "", text)
     return [t for t in (re.sub(r"^\.(?!\d)|\.$", "", t.strip("~=:<>\"'")) for t in re.split(r"[\s,_/\\|;()\[\]{}+\-、]+", text)) if t]
 
 
@@ -207,6 +230,9 @@ class Stock:
     size: str  # 封装，例如 0603、SOIC-8
     text: str  # 各项参数，例如“阻值:10kΩ;精度:±1%;功率:62.5mW”
     lands: tuple[Land, ...] = ()
+    maker: str = ""
+    basic: bool = False  # 在嘉立创贴片的基础库里：不另收换料费
+    footprint: str = ""  # 封装在元件库里的编号
 
     def stated(self, name: str) -> str:
         found = re.search(rf"(?:^|[;；])\s*[^:：;；]{{0,6}}{name}[^:：;；]*[:：]\s*([^;；]+)", self.text)
@@ -227,13 +253,21 @@ class Stock:
         return "，".join(filter(None, [amount(self.measure[1], _KINDS[self.measure[0]][2]) if self.measure else self.name, size]))
 
 
-def _read_stock(found: dict) -> dict[str, Stock]:
-    """client.look_up() 的回答 → {编号: 料}。封装的尺寸以 mil 为单位。"""
-    lands = {key: tuple((str(n), (x0 + x1) / 2 * 0.0254, (y0 + y1) / 2 * 0.0254, (x1 - x0) * 0.0254, (y1 - y0) * 0.0254, bool(hole)) for n, x0, y0, x1, y1, hole in pads) for key, pads in found["lands"].items()}
-    return {n: Stock(n, str(p["name"]), str(p["size"]), str(p["text"]), lands.get(p["footprint"], ())) for n, p in found["parts"].items()}
+def _read_lands(found: dict) -> dict[str, tuple[Land, ...]]:
+    """客户端给的封装 → 焊盘。原来以 mil 为单位。"""
+    return {key: tuple((str(n), (x0 + x1) / 2 * 0.0254, (y0 + y1) / 2 * 0.0254, (x1 - x0) * 0.0254, (y1 - y0) * 0.0254, bool(hole)) for n, x0, y0, x1, y1, hole in pads) for key, pads in found["lands"].items()}
+
+
+def _read_stock(part: dict, number: str = "") -> Stock:
+    """客户端给的一个料。说明里有的参数写了两遍，只留一遍。"""
+    text = "".join(dict.fromkeys(re.findall(r"[^;；]+[;；]?", str(part["text"]))))
+    return Stock(number or str(part["number"]), str(part["name"]), str(part["size"]), text, (), str(part.get("maker", "")), bool(part.get("basic")), str(part.get("footprint", "")))
 
 
 _SHOP_ONLY = "C2295", "C8304"  # 商城里有、客户端自带的元件库里没有的。一个都查不到，就是没有联网，回答的是自带的那份
+
+
+_OUT_OF_REACH = "嘉立创的元件库查不了，多半是没有联网，或者客户端在“全离线”模式"
 
 
 @dataclass
@@ -245,22 +279,68 @@ class Catalogue:
     say: Callable[[str], None] = lambda text: None  # 发出去之前先告诉用户
     found: dict[str, Stock] = field(default_factory=dict)
     asked: set[str] = field(default_factory=set)
+    answers: dict[eda.Question, list[Stock]] = field(default_factory=dict)  # 搜过的
+    shapes: dict[str, tuple[Land, ...]] = field(default_factory=dict)  # 取过的封装
 
     def look_up(self, numbers: Iterable[str]) -> None:
         wanted = sorted(set(numbers) - self.asked, key=natural_key)
         if self.trouble or not wanted:
             return
-        self.say(f"到嘉立创的元件库查图上写着的 {len(wanted)} 种立创商城编号，只发编号")
+        self.say(f"到嘉立创的元件库查 {len(wanted)} 种立创商城编号，只发编号")
+        self._ask(wanted)
+
+    def _ask(self, wanted: list[str]) -> None:
+        """照编号查，连同固定的那两个：它们查不到，就是没有联网。"""
         try:
             reply = eda.look_up(self.client, [n for n in wanted if n not in _SHOP_ONLY] + [*_SHOP_ONLY])  # 固定的放在最后：查到它们时还连着网，前面的也都是到商城查的
         except eda.ClientError as exc:
             self.trouble = f"查询时客户端出错了（{str(exc)[:200]}）"
             return
         if reply["trouble"] or not any(n in reply["parts"] for n in _SHOP_ONLY):
-            self.trouble = f"嘉立创的元件库查不了，多半是没有联网，或者客户端在“全离线”模式{'（' + str(reply['trouble'])[:200] + '）' if reply['trouble'] else ''}"
+            self.trouble = _OUT_OF_REACH + (f"（{str(reply['trouble'])[:200]}）" if reply["trouble"] else "")
             return
-        self.found |= _read_stock(reply)
-        self.asked |= set(wanted)
+        lands = _read_lands(reply)
+        self.found |= {n: replace(_read_stock(p, n), lands=lands.get(p["footprint"], ())) for n, p in reply["parts"].items()}
+        self.asked |= {*wanted, *_SHOP_ONLY}
+
+    def search(self, questions: list[eda.Question]) -> list[list[Stock]]:
+        """在元件库里搜，见 client.search。问过的不再问；没有封装的焊盘，要用的再取。
+
+        搜到的先不作数，搜完再查一次固定的那两个编号，查得到才留下：搜到一半断了网，后面的是客户端自带的旧元件库回答的，分不清从哪一个开始。
+        """
+        new, again, got = [q for q in dict.fromkeys(questions) if q not in self.answers], True, {}
+        if new and not self.trouble and not self.asked:  # 还没有和商城说上过话，先看看是不是真的联着网：断了网，客户端会拿自带的旧元件库来搜
+            self._ask([])
+        while new and not self.trouble:
+            some, new = new[:40], new[40:]
+            try:
+                reply = eda.search(self.client, some)
+            except eda.ClientError as exc:
+                self.trouble = f"搜索时客户端出错了（{str(exc)[:200]}）"
+                break
+            if reply["trouble"] or again and all(answer is None for answer in reply["found"]):
+                self.trouble = _OUT_OF_REACH + (f"（{str(reply['trouble'])[:200]}）" if reply["trouble"] else "")
+                break
+            got |= {q: [_read_stock(p) for p in answer] for q, answer in zip(some, reply["found"]) if answer is not None}
+            if missed := [q for q in some if q not in got]:  # 没有问成的不能当成商城里没有：再问一遍，还不行就不做了
+                new, again, self.trouble = [*new, *missed], False, "" if again else f"有 {len(missed)} 个词没有搜成，过一会儿再试"
+        if got and not self.trouble:
+            self._ask([])
+        if not self.trouble:
+            self.answers |= got
+        return [self.answers.get(q, []) for q in questions]
+
+    def with_lands(self, stocks: Iterable[Stock]) -> dict[str, Stock]:
+        """取这些料的封装：{编号: 带着焊盘的料}。取不到的，焊盘是空的。"""
+        stocks = {s.number: s for s in stocks}
+        new = [f for f in dict.fromkeys(s.footprint for s in stocks.values()) if f and f not in self.shapes]
+        for at in range(0, len(new) if not self.trouble else 0, 150):
+            try:
+                self.shapes |= {f: lands for f, lands in _read_lands(eda.footprints(self.client, new[at : at + 150])).items() if lands}  # 没有取到的不记，下次再取
+            except eda.ClientError as exc:
+                self.trouble = f"取封装时客户端出错了（{str(exc)[:200]}）"
+                break
+        return {n: replace(s, lands=self.shapes.get(s.footprint, ())) for n, s in stocks.items()}
 
 
 # ---- 装不装得上 ----
@@ -287,13 +367,12 @@ _LIKE = "板上的焊盘像 "
 _DRAWN = 0.93, 1.1  # 平常画的焊盘：中心距是料长的几倍，焊盘宽是料宽的几倍
 
 
-def _chip_like(lands: Sequence[Land], size: str) -> tuple[str, float, float]:
-    """两个贴片焊盘最像哪个尺寸：(尺寸, 离 size 多远, 离它多远)。中心距和焊盘宽一起看：0805 的小焊盘，光看中心距和 0603 的差不多。"""
+def chip_sizes(lands: Sequence[Land]) -> dict[str, float]:
+    """两个贴片焊盘离每个尺寸多远，最像的在前。中心距和焊盘宽一起看：0805 的小焊盘，光看中心距和 0603 的差不多。"""
     (_, x0, y0, w0, h0, _), (_, x1, y1, w1, h1, _) = lands
     along, across = math.hypot(x1 - x0, y1 - y0), min(h0, h1) if abs(x1 - x0) >= abs(y1 - y0) else min(w0, w1)
     away = {s: math.hypot(math.log(along / length / _DRAWN[0]), math.log(across / width / _DRAWN[1])) for s, (length, width) in _CHIPS.items()} if along > 0 else dict.fromkeys(_CHIPS, 0.0)
-    near = min(away, key=away.get)
-    return near, away[size], away[near]
+    return dict(sorted(away.items(), key=lambda s: s[1]))
 
 
 def _overlay(board: Sequence[Land], stock: Sequence[Land]) -> tuple[float, int, float, float]:
@@ -336,8 +415,8 @@ def misfit(board: Sequence[Land], stock: Stock) -> str:
     if not ours and theirs == count:
         return "是直插的，板上是贴片焊盘"
     if len(board) == count == 2 and stock.size in _CHIPS and not ours:
-        near, own, other = _chip_like(board, stock.size)
-        return _LIKE + near if own >= 0.4 and own - other >= 0.25 else ""
+        near, away = next(iter(sizes := chip_sizes(board))), sizes[stock.size]
+        return _LIKE + near if away >= 0.4 and away - sizes[near] >= 0.25 else ""
     mean, lost, used, gap = _overlay(board, stock.lands)
     apart = count > 4 and not ours and not theirs and gap >= 0.75 and mean < 0.75  # 宽体的装在窄体的焊盘上，引脚只搭着一半
     if mean >= 0.55 and lost <= count // 5 and used >= 0.6 and not apart:
@@ -354,7 +433,7 @@ def misfit(board: Sequence[Land], stock: Stock) -> str:
 # ---- 逐个判断 ----
 
 
-_PACKED = re.compile(r"(?:[-/#,. ]*(?:TRPBF|TRG4|TR13|T/R|TR|TAPE|REEL7|REEL|RL7|RL|R7|PBF|NOPB|G4|E4)|-(?:7-F|13-F|7|13|TP|F|G)|,\d{3})+$", re.IGNORECASE)  # 只说包装方式的后缀
+_PACKED = re.compile(r"(?:[-/#,. ]*(?:TRPBF|TRG4|TR13|T/R|TR|TAPE|REEL7|REEL|RL7|RL|R7|PBF|NOPB|[RT]?(?:G4|E4|M3))|-(?:7-F|13-F|7|13|TP|F|G)|,\d{3})+$", re.IGNORECASE)  # 只说包装方式的后缀
 
 
 def _plain(text: str) -> str:
@@ -459,7 +538,7 @@ class Finding:
 class PartsReport:
     """trouble 不为空：没有核对，写着原因。"""
 
-    total: int  # 写着编号的器件有几个
+    total: int  # 有编号的器件有几个
     findings: list[Finding] = field(default_factory=list)  # 对不上的在前，还写在 BOM 里的最前；然后是要确认的
     trouble: str = ""
 
@@ -471,22 +550,33 @@ class PartsReport:
         """编号对不上的器件，不能写进 BOM。"""
         return frozenset(unit for f in self.of(WRONG) for p in f.parts for unit in p.units)
 
-    def to_check(self) -> Check:
-        start = f"图上 {self.total} 个器件写着立创商城编号" if self.total else "图上写着立创商城编号"
+    def to_check(self, filling: Filling | None = None) -> Check:
+        """filling：这一次还补了料号。"""
+        how_many = lambda right: len({p.designator for f in self.findings for p in f.parts if right(p)})
+        changed, added = how_many(lambda p: p.original and p.number != p.original), how_many(lambda p: not p.original)
+        start = f"图上 {self.total - added} 个器件写着立创商城编号" if self.total > added else "图上没有写立创商城编号" if added or filling else "图上写着立创商城编号"
+        start += f"，其中 {changed} 个后来换过" * bool(changed) + f"，{'另有 ' if self.total > added else ''}{added} 个是后来补上的" * bool(added)
+        left, lines = (sum(len(n.designators) for n in filling.left), filling.lines) if filling else (0, [])
+        both = bool(filling and filling.trouble == self.trouble)
+        if filling and filling.trouble and not both:
+            start += f"，补料号没有做完：{filling.trouble}"
         if self.trouble:
-            return Check("parts", "料号", "skip", f"{start}，没有核对：{self.trouble}。写进 BOM 的是图上原来的编号，下单之前要自己对一遍", {"components": self.total})
+            return Check("parts", "料号", "skip", f"{start}，没有核对{'，也没有补料号' * both}：{self.trouble}。写进 BOM 的是图上原来的编号，下单之前要自己对一遍", {"components": self.total})
         count = lambda found: sum(len(f.designators) for f in found)
         wrong, doubt, unknown = self.of(WRONG), self.of(DOUBT), self.of(UNKNOWN)
         bare = [f for f in self.findings if f.stock and not f.stock.lands]
         kept, dropped = ([f for f in wrong if f.written == written] for written in (True, False))
         numbers = {f.number for f in self.findings}
         details = {"components": self.total, "numbers": len(numbers), "wrong": count(wrong), "wrong_in_bom": count(kept), "doubt": count(doubt), "unknown": count(unknown)}
+        remarked = sum(len(n.designators) for n in filling.filled if n.remark) if filling else 0
+        details |= {k: v for k, v in (("changed", changed), ("added", added), ("remarked", remarked), ("left", left)) if v}
         found = [f"有 {count(kept)} 个和图上的值或者板上的封装对不上，还写在工程的 BOM 里"] * bool(kept) + [f"有 {count(dropped)} 个和图上的值或者板上的封装对不上，没有写进 BOM"] * bool(dropped)
         found += [f"有 {count(doubt)} 个的型号或规格和图上写的不同，可能是有意用的替代料"] * bool(doubt)
-        found = found or ["逐个查过，没有发现对不上的"]
+        found = found or ["逐个查过，没有发现对不上的"] * bool(numbers)
         found += [f"有 {count(unknown)} 个的编号在商城里查不到（{_several([f.number for f in unknown], 3)}）"] * bool(unknown)
         found += [f"有 {count(bare)} 个没有取到封装，只比了值和型号"] * bool(bare)
-        return Check("parts", "料号", "warn" if wrong or doubt else "pass", f"{start}，共 {len(numbers)} 种：" + "；".join(found), details, [f.line for f in (*wrong, *doubt)])
+        found += [f"补上的里有 {remarked} 个要看一眼"] * bool(remarked) + [f"还有 {left} 个没有补上"] * bool(left)
+        return Check("parts", "料号", "warn" if wrong or doubt or lines else "pass", f"{start}，共 {len(numbers)} 种：" + "；".join(found) if numbers else f"{start}，" + ("；".join(found) or "也没有要补的"), details, [f.line for f in (*wrong, *doubt)] + lines)
 
     def to_dict(self) -> dict:
         return {"components": self.total, "trouble": self.trouble, "numbers": [

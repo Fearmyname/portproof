@@ -24,6 +24,7 @@ import time
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 MOVE = 100  # mil：保存重开检查里把器件移动多远
 _CLEANUP = {"session", "stop", "doctor"}  # 取消以后还要执行的命令：关掉自己打开的窗口
@@ -644,42 +645,119 @@ def read_schematic(client: Client, index: Path) -> dict:
     return client.run(index, _READ_SCHEMATIC)
 
 
+_LIBRARY = """
+const offline = () => eda.sys_Environment?.isOfflineMode?.();
+const trim = found => {
+  const own = found.otherProperty || {}, value = own.Value || '', called = { 'Ω': '阻值', F: '容值', H: '电感值' }[value.slice(-1)] || '';
+  let text = found.description || own.Description || '';
+  if (called || own['Impedance @ Frequency']) for (const [name, said] of [[called, value], ['阻抗@频率', own['Impedance @ Frequency']], ['精度', own.Tolerance], ['额定电压', own['Voltage Rating']], ['额定电流', own['Current Rating']], ['功率', own['Power(Watts)']], ['温度系数', own['Temperature Coefficient']]])
+    if (name && said && said !== '-' && !text.includes(name)) text += `${text && !/[;；]$/.test(text) ? ';' : ''}${name}:${said};`;
+  return { number: own['Supplier Part'] || '', name: own['Manufacturer Part'] || found.name || '', size: own['Supplier Footprint'] || '', text, maker: own.Manufacturer || '',
+           basic: own['JLCPCB Part Class'] === 'Basic Part', footprint: found.footprintUuid || found.footprint?.uuid || '' };
+};
+const drilled = p => Boolean(p.holeDiameter || p.holeType);
+const together = async (jobs, lanes) => {
+  let next = 0;
+  await Promise.all(Array.from({ length: lanes }, async () => { while (next < jobs.length) await jobs[next++](); }));
+};
+const measure = async (library, wanted, lands) => together(wanted.map(id => async () => {
+  const shape = await eda.lib_Footprint.getGeometry(id, library).catch(() => undefined);
+  lands[id] = (shape?.pads || []).filter(p => !(drilled(p) && p.plated === false)).map(p => [String(p.padNumber ?? ''), p.bbox.minX, p.bbox.minY, p.bbox.maxX, p.bbox.maxY, drilled(p)]);
+}), 6);
+const within = async (work, empty) => {
+  const late = new Promise(done => setTimeout(() => done({ ...empty, trouble: `等了 ${seconds} 秒没有回答` }), seconds * 1000));
+  return Promise.race([work().catch(e => ({ ...empty, trouble: String(e?.message ?? e) })), late]);
+};
+"""
+
 _LOOK_UP = """
 const parts = {}, lands = {};
-const work = async () => {
-  if (eda.sys_Environment?.isOfflineMode?.()) return { parts, lands, trouble: '' };
+return within(async () => {
+  if (offline()) return { parts, lands, trouble: '' };
   const library = await eda.lib_LibrariesList.getSystemLibraryUuid();
   for (let k = 0; k < numbers.length; k += 50) {
-    for (const found of await eda.lib_Device.getByLcscIds(numbers.slice(k, k + 50)) || []) {
-      const own = found.otherProperty || {}, number = own['Supplier Part'];
-      if (number) parts[number] ??= { name: own['Manufacturer Part'] || found.name || '', size: own['Supplier Footprint'] || '', text: found.description || own.Description || '', footprint: found.footprintUuid || found.footprint?.uuid || '' };
-    }
+    for (const found of (await eda.lib_Device.getByLcscIds(numbers.slice(k, k + 50)) || []).map(trim)) if (found.number) parts[found.number] ??= found;
   }
-  const wanted = [...new Set(Object.values(parts).map(p => p.footprint).filter(Boolean))], drilled = p => Boolean(p.holeDiameter || p.holeType);
-  let next = 0;
-  await Promise.all(Array.from({ length: 6 }, async () => {
-    while (next < wanted.length) {
-      const id = wanted[next++], shape = await eda.lib_Footprint.getGeometry(id, library).catch(() => undefined);
-      lands[id] = (shape?.pads || []).filter(p => !(drilled(p) && p.plated === false)).map(p => [String(p.padNumber ?? ''), p.bbox.minX, p.bbox.minY, p.bbox.maxX, p.bbox.maxY, drilled(p)]);
-    }
-  }));
+  await measure(library, [...new Set(Object.values(parts).map(p => p.footprint).filter(Boolean))], lands);
   return { parts, lands, trouble: '' };
-};
-const late = new Promise(done => setTimeout(() => done({ parts: {}, lands: {}, trouble: `等了 ${seconds} 秒没有回答` }), seconds * 1000));
-return await Promise.race([work().catch(e => ({ parts: {}, lands: {}, trouble: String(e?.message ?? e) })), late]);
+}, { parts: {}, lands: {} });
+"""
+
+_SEARCH = """
+const found = questions.map(() => null);
+return within(async () => {
+  if (offline()) return { found, trouble: '' };
+  const library = await eda.lib_LibrariesList.getSystemLibraryUuid();
+  const ask = async (words, category, count) => {
+    for (let tries = 0; ; tries++) {
+      try { return await eda.lib_Device.search(words, library, category.length ? category : undefined, undefined, count, 1) || []; } catch (e) {
+        if (tries >= (e?.code === 'DOCUMENT_NOT_READY' ? 40 : 2)) return null;
+        await new Promise(done => setTimeout(done, 500));
+      }
+    }
+  };
+  await together(questions.map(([words, category, size, count, start, rounds], k) => async () => {
+    const every = new Map();
+    for (let round = 0, total = 0; round < rounds; round++) {
+      const some = await ask(words, category, count);
+      if (!some) return;
+      total = Math.max(total, some.length);
+      for (const one of some) every.set(one.uuid, one);
+      if (every.size >= total) break;
+    }
+    found[k] = [...every.values()].map(trim).filter(p => /^C(?!99\\d{8}$)\\d+$/.test(p.number) && (!size || p.size === size) && p.name.toUpperCase().replace(/[^A-Z0-9]/g, '').includes(start));
+  }), 6);
+  return { found, trouble: '' };
+}, { found });
+"""
+
+_MEASURE = """
+const lands = {};
+return within(async () => { await measure(await eda.lib_LibrariesList.getSystemLibraryUuid(), wanted, lands); return { lands, trouble: '' }; }, { lands });
 """
 
 
 def look_up(client: Client, numbers: list[str]) -> dict:
     """到嘉立创的元件库里查立创商城编号，发出去的只有编号。70 个编号大约 2 秒。
 
-    返回 {"parts": {编号: {name, size, text, footprint}}, "lands": {封装: [[焊盘号, 左, 下, 右, 上（mil）, 有没有孔], …]}, "trouble": 没有查成的原因}。查不到的编号不在里面。
+    返回 {"parts": {编号: {number, name, size, text, maker, basic, footprint}}, "lands": {封装: [[焊盘号, 左, 下, 右, 上（mil）, 有没有孔], …]}, "trouble": 没有查成的原因}。
+    查不到的编号不在里面。
 
     没有联网时，客户端自己会改成“全离线”，由自带的元件库回答。那份又旧又缺，不能拿来核对，所以这时不问，一个也不返回。
     窗口打开以后才断网的，这里看不出来，见 parts.Catalogue。
     """
     seconds = 30 + len(numbers) // 10
-    return client.ask(f"const numbers = {json.dumps(numbers)}, seconds = {seconds};{_LOOK_UP}", seconds + 30)
+    return client.ask(f"const numbers = {json.dumps(numbers)}, seconds = {seconds};{_LIBRARY}{_LOOK_UP}", seconds + 30)
+
+
+class Question(NamedTuple):
+    """在元件库里搜什么。"""
+
+    words: str
+    category: tuple[str, ...] = ()  # 限定的分类
+    size: str = ""  # 只要这个尺寸的
+    count: int = 50  # 最多几个
+    start: str = ""  # 只要型号里有这几个字符的
+    rounds: int = 1  # 最多问几遍。要全部的，反复问，攒到和总数一样为止
+
+
+def search(client: Client, questions: list[Question]) -> dict:
+    """在嘉立创的元件库里搜，发出去的是搜索的词。一次几十个问题，同时问 6 个，每个 0.2 秒到十来秒。
+
+    限定分类、词是“值＋尺寸”时，这个值、这个尺寸的料全部在里面，一般几十到几百个。商城每次给的总数一样，里面却有重复的，也就有漏掉的（10kΩ 0402 一共 211 个，
+    问一遍只有 148 到 175 个是不同的），所以要反复问，见 Question.rounds。
+    按型号搜的要给 start：短的型号，例如 SS34，搜出来的多数不相干。
+    返回 {"found": [每个问题的答案，和 look_up 的 parts 里一样；没有问成的是 None], "trouble": 没有查成的原因}。C99 加八位数字的是社区自己编的号，买不到，不要。
+    没有联网时一个也不问，和 look_up 一样。
+    """
+    seconds = 60 + 4 * len(questions)
+    return client.ask(f"const questions = {json.dumps(questions)}, seconds = {seconds};{_LIBRARY}{_SEARCH}", seconds + 30)
+
+
+def footprints(client: Client, wanted: list[str]) -> dict:
+    """元件库里的封装，返回 {"lands", "trouble"}，lands 和 look_up 的一样。"""
+    seconds = 30 + len(wanted) // 5
+    return client.ask(f"const wanted = {json.dumps(wanted)}, seconds = {seconds};{_LIBRARY}{_MEASURE}", seconds + 30)
 
 
 def unpack(archive: str, folder: Path) -> Path:

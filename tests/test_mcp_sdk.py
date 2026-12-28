@@ -57,7 +57,7 @@ def test_the_official_client_can_use_every_tool(mode, board):
 
     version, (tools, seen, done, converted, read, wrong) = asyncio.run(asyncio.wait_for(talk(mode, act), 90))
     assert version == ("2026-07-28" if mode in ("auto", "2026-07-28") else "2025-11-25")
-    assert [t.name for t in tools] == ["migrate", "verify", "report", "convert", "inspect"] and all(field(t, "input_schema") for t in tools)
+    assert [t.name for t in tools] == ["migrate", "verify", "report", "find_parts", "convert", "inspect"] and all(field(t, "input_schema") for t in tools)
     assert "示例.PcbDoc" in seen.content[0].text and not field(seen, "is_error")
     assert field(done, "structured_content")["verdict"] == "INCOMPLETE" and "没有客户端" in done.content[0].text
     assert field(converted, "structured_content")["verified"] is False and field(read, "structured_content")["verdict"] == "INCOMPLETE"

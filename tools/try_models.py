@@ -38,7 +38,7 @@ from portproof import client as eda  # noqa: E402
 from portproof.cases import default_data_dir, load_cases  # noqa: E402
 
 PORTPROOF = [sys.executable, "-m", "portproof"]
-TOOLS = ("migrate", "verify", "report", "convert", "inspect")
+TOOLS = ("migrate", "verify", "report", "find_parts", "convert", "inspect")
 QUESTIONS = {
     "三步": "用 portproof 分三步做，每一步用它对应的工具：先只转换这个文件夹里的板子，再核对，最后读证书，然后告诉我结论",
     "一句话": "把这个文件夹里的板子转到嘉立创EDA，转完先不用打开窗口",

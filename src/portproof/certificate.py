@@ -95,6 +95,17 @@ def _about_parts(data: dict) -> list[str]:
         lines.append(f"有 {wrong} 个器件的立创商城编号对不上，{what}。是哪些、为什么，证书的“料号”那一项里都列着。在嘉立创EDA 里把对的填进器件的“供应商编号”，再核对一次，新填的也会查。")
     if doubt := counts.get("doubt"):
         lines.append(f"有 {doubt} 个器件的立创商城编号和图上写的型号或规格不同，可能是有意用的替代料，下单之前看一眼。")
+    found = data.get("schematic") or {}
+    if filling := found.get("filling"):
+        count = lambda groups: sum(len(g["components"]) for g in groups)
+        if filling["trouble"]:
+            lines.append(f"料号没有补完：{one_line(filling['trouble'])}。原因解决以后，再迁移一次。")
+        if filling["filled"]:
+            lines.append(f"补上的 {count(filling['filled'])} 个立创商城编号，下单之前过一遍：没有查库存和价格，图上没有写全的规格是照常用的选的。每一个的依据，都列在网页证书的“补上的料号”里。")
+        if filling["left"] and not filling["trouble"]:
+            lines.append(f"还有 {count(filling['left'])} 个器件没有补上编号，原因和候选也列在那里。挑好以后，在嘉立创EDA 里填进器件的“供应商编号”，再核对一次；也可以重新迁移一次，把挑好的一起写进去。")
+    elif missing := found.get("unnumbered"):
+        lines.append(f"有 {missing} 个要买的器件没有立创商城编号。想让迁证去找，重新迁移一次，命令行里加 --fill-parts；会把型号、值和尺寸发到嘉立创的元件库去搜。")
     return lines
 
 
@@ -172,7 +183,7 @@ def to_text(data: dict, project: str | None = None, page: str | None = None, out
     for c in data["checks"]:
         lines.append(f"  [{STATUS[c['status']]}] {c['title']}：{one_line(c['summary'], 500)}")
         lines += ["      · 原文见证书"] if c["key"] == "texts" and c["examples"] else [f"      · {one_line(e, 200)}" for e in c["examples"][:5]]
-        lines += [f"      · 其余 {len(c['examples']) - 5} 种见证书"] if c["key"] == "parts" and len(c["examples"]) > 5 else []
+        lines += [f"      · 其余 {len(c['examples']) - 5} 条见证书"] if c["key"] == "parts" and len(c["examples"]) > 5 else []
     if data["differences"]:
         lines += ["", f"差异 {len(data['differences'])} 处（坐标与 Altium、嘉立创EDA 界面上显示的相同，单位 mm）："]
         listed = largest(data)
@@ -389,7 +400,30 @@ def _listed(data: dict, check: dict) -> list[str]:
         return [escape("、".join(different_pins(data)))] if check["key"] == "sync" and different_pins(data) else []
     if check["key"] != "parts":
         return [escape(e) for e in check["examples"][:8]]
-    return [escape(line) + (f'<br>全部 {len(n["components"])} 个：{escape("、".join(n["components"]))}' if len(n["components"]) > 6 else "") for line, n in zip(check["examples"], data["schematic"]["parts"]["numbers"])]
+    numbers = [n for n in data["schematic"]["parts"]["numbers"] if n["status"] in ("wrong", "doubt")]  # 补料号的另有一节，见 _filled()
+    return [escape(line) + (f'<br>全部 {len(n["components"])} 个：{escape("、".join(n["components"]))}' if len(n["components"]) > 6 else "") for line, n in zip(check["examples"], numbers)]
+
+
+_HOW = {"model": "型号和图上的一样", "value": "值、尺寸和规格都够", "given": "挑好的编号"}
+
+
+def _filled(data: dict) -> str:
+    """补上的料号：每个编号补在哪里、凭什么，和没有补上的。"""
+    filling = (data.get("schematic") or {}).get("filling")
+    if not filling or not filling["filled"] and not filling["left"]:
+        return ""
+    count = lambda groups: sum(len(g["components"]) for g in groups)
+    who = lambda group: f'<td class="name">{len(group["components"])}</td><td>{escape("、".join(group["components"]))}<br><span class="muted">{escape(group["label"])}</span></td>'
+    about = lambda part: f'{escape(part["number"])}　{escape(part["name"])}，{escape(part["size"])}{"，基础库" if part["basic"] else ""}<br><span class="muted">{escape(part["maker"])} {escape(part["text"])}</span>'
+    text = f'<h2>补上的料号</h2><p>图上没有写立创商城编号、这次补上的有 {count(filling["filled"])} 个器件。没有查库存和价格，下单之前过一遍。' + (f'图上标着不装的 {filling["unfitted"]} 个没有找。' if filling["unfitted"] else "") + "</p>"
+    if filling["filled"]:
+        first = sorted(filling["filled"], key=lambda g: not g["remark"])  # 要看一眼的在前
+        text += '<table><tr><th>个数</th><th>位号，图上写的</th><th>补的编号</th><th>依据</th></tr>' + "".join(
+            f'<tr>{who(g)}<td>{about(g)}</td><td>{_HOW[g["how"]]}' + (f'<br><span class="warn">{escape(g["remark"])}</span>' if g["remark"] else "") + "</td></tr>" for g in first) + "</table>"
+    if filling["left"]:
+        text += f'<h2>没有补上的 {count(filling["left"])} 个</h2><table><tr><th>个数</th><th>位号，图上写的</th><th>原因</th><th>候选</th></tr>' + "".join(
+            f'<tr>{who(g)}<td>{escape(g["reason"])}</td><td>{"<br>".join(about(o) for o in g["options"]) or "没有"}</td></tr>' for g in filling["left"]) + "</table>"
+    return text
 
 
 def to_html(cert: Certificate) -> str:
@@ -408,6 +442,7 @@ def to_html(cert: Certificate) -> str:
             ("工程", data["project"]["name"]), ("客户端", f'嘉立创EDA 专业版 {data["client"]["version"]}' if data["client"]["version"] else "没有用到"), ("时间", data["created"].replace("T", " ")),
         ]) + "</dl>",
         f"<h2>核对结果</h2><table>{checks}</table>",
+        _filled(data),
     ]
     if data["differences"]:
         parts.append(f'<h2>差异</h2><p>坐标与 Altium、嘉立创EDA 界面上显示的相同，单位 mm。<span class="key" style="background:var(--missing)"></span>参照里有、工程里没有'

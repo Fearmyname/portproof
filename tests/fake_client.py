@@ -56,17 +56,23 @@ def as_drawn(board, design):
     return found
 
 
+def _suits(part, words, category, size, count, start, rounds):
+    """这个料搜不搜得到：每个词都要在它的型号、尺寸、参数里，“基础库”只要基础库的。"""
+    text = f"{part['name']} {part['size']} {part['text']}".lower()
+    return all(part.get("basic") if word == "基础库" else word.lower() in text for word in words.split()) and size in ("", part["size"]) and start in re.sub(r"[^A-Z0-9]", "", part["name"].upper())
+
+
 class FakeClient:
     """冒充客户端：读回的内容照工程文件给，导出的制造文件是给定的。change 可以在交出之前改动它们。
 
-    library 是元件库里的料，见 as_drawn；不给时照板子自己的原理图编。asked 是查过的编号，一次一组。
+    library 是元件库里的料，见 as_drawn；不给时照板子自己的原理图编。asked 是查过的编号，一次一组。补料号时搜的是同一个库，words 是搜过的词。
     """
 
     version = "fake"
 
     def __init__(self, board, files, change=None, change_sheets=None):
         self.board, self.files, self.change, self.change_sheets = board, files, change or (lambda read: None), change_sheets or (lambda read: None)
-        self.shown, self.problems, self.sheet_problems, self.library, self.asked = [], [], [], None, []
+        self.shown, self.problems, self.sheet_problems, self.library, self.asked, self.words = [], [], [], None, [], []
 
     def __enter__(self):
         return self
@@ -83,13 +89,20 @@ class FakeClient:
         self.shown.append(index)
 
     def ask(self, source, seconds):
-        assert "getByLcscIds" in source
-        numbers = json.loads(re.search(r"numbers = (\[.*?\])", source)[1])
+        what, given = re.match(r"const (\w+) = (.*?), seconds = \d+;", source, re.DOTALL).groups()
+        about = lambda n, part: {"number": n, "maker": "", "basic": False, "footprint": n} | {k: v for k, v in part.items() if k != "lands"}
+        if what == "wanted":
+            return {"lands": {n: self.library[n]["lands"] for n in json.loads(given)}, "trouble": ""}
+        if what == "questions":
+            questions = json.loads(given)
+            self.words += [words for words, *_ in questions]
+            return {"found": [[about(n, p) for n, p in self.library.items() if _suits(p, *q)] for q in questions], "trouble": ""}
+        numbers = json.loads(given)
         self.asked.append(numbers)
         if self.library is None:
             self.library = as_drawn(self.board, migrate.nearby_schematic(Path(self.board.path), self.board).design)
         known = {n: self.library.get(n, {"name": "", "size": "", "text": "", "lands": []}) for n in numbers if n in self.library or n in _SHOP_ONLY}
-        return {"parts": {n: {k: part[k] for k in ("name", "size", "text")} | {"footprint": n} for n, part in known.items()}, "lands": {n: part["lands"] for n, part in known.items()}, "trouble": ""}
+        return {"parts": {n: about(n, part) for n, part in known.items()}, "lands": {n: part["lands"] for n, part in known.items()}, "trouble": ""}
 
     def run(self, index, source):
         _, pcb = project_files(index.parent)

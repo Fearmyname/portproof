@@ -1,4 +1,4 @@
-"""MCP 服务：新旧两代协议、五个工具、长任务接着等、取消和退出。真正的客户端由 fake_client 冒充。"""
+"""MCP 服务：新旧两代协议、六个工具、长任务接着等、取消和退出。真正的客户端由 fake_client 冒充。"""
 
 import json
 import os
@@ -108,7 +108,7 @@ def test_older_clients_shake_hands_first(talk):
         result = c.request("initialize", protocolVersion=wanted, capabilities={}, clientInfo={"name": "t", "version": "1"})["result"]
         assert result["protocolVersion"] == given and result["capabilities"] == {"tools": {}} and result["serverInfo"]["name"] == "portproof" and "migrate" in result["instructions"]
     tools = c.request("tools/list")["result"]
-    assert set(tools) == {"tools"} and [t["name"] for t in tools["tools"]] == ["migrate", "verify", "report", "convert", "inspect"]
+    assert set(tools) == {"tools"} and [t["name"] for t in tools["tools"]] == ["migrate", "verify", "report", "find_parts", "convert", "inspect"]
     assert c.request("ping")["result"] == {}
     assert c.request("resources/list")["error"]["code"] == -32601
 
@@ -155,7 +155,7 @@ def test_every_tool_is_described_for_the_model(talk):
         schema = tool["inputSchema"]
         assert tool["title"] and len(tool["description"]) > 30 and schema["additionalProperties"] is False and set(schema["required"]) <= set(schema["properties"])
         assert all(p["type"] in ("string", "boolean") and p["description"] for p in schema["properties"].values())
-        assert tool["annotations"]["destructiveHint"] is False and tool["annotations"]["readOnlyHint"] == (tool["name"] in ("report", "inspect"))
+        assert tool["annotations"]["destructiveHint"] is False and tool["annotations"]["readOnlyHint"] == (tool["name"] in ("report", "find_parts", "inspect")) and tool["annotations"]["openWorldHint"] == (tool["name"] == "find_parts")
 
 
 # ---- 工具 ----

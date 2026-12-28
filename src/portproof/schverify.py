@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from .ir import MULTI_LAYER, UNITS_PER_MIL, Board
 from .notes import PENDING
+from .fill import Filling
 from .parts import Catalogue, PartsReport
 from .precheck import Check
 from .project import sha256
@@ -23,6 +24,8 @@ class SchematicReport:
     facts: dict = field(default_factory=dict)
     catalogue: Catalogue | None = None  # 到哪里查图上的立创商城编号；None：不核对料号
     parts: PartsReport | None = None  # None：图上没有编号
+    filling: Filling | None = None  # 这一次补的料号；None：没有要求补
+    unnumbered: int = 0  # 要买、又没有立创商城编号的器件有几个
 
     @property
     def doubts(self) -> list[tuple[str, str]]:
@@ -31,11 +34,11 @@ class SchematicReport:
 
     def to_dict(self) -> dict:
         if self.design is None:
-            return {"files": [], "project": None, "trouble": self.trouble}
+            return {"files": [], "project": None, "trouble": self.trouble, **({"filling": self.filling.to_dict()} if self.filling else {})}
         found = self.design.match
         return {"files": [{"file": p.name, "sha256": sha256(p)} for p in self.design.files], "project": self.design.project.name if self.design.project else None, "trouble": "", "pages": len(self.design.schematic.pages),
                 **self.facts, "board": {"matched": found.matched, "different": [".".join(p) for p in found.different[:200]], "only_schematic": len(found.only_schematic), "only_board": len(found.only_board)},
-                **({"parts": self.parts.to_dict()} if self.parts else {})}
+                **({"parts": self.parts.to_dict()} if self.parts else {}), **({"filling": self.filling.to_dict()} if self.filling else {}), "unnumbered": self.unnumbered}
 
 
 def _several(names, limit: int = 5) -> str:

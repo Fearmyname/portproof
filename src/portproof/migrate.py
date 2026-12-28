@@ -5,14 +5,16 @@ from __future__ import annotations
 import json
 import shutil
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import certificate, client as eda
+from .fill import Filling, fill, look_for
 from .ir import Board
 from .locate import find_fab, find_schematic, open_schematic
-from .parts import Catalogue, check_parts
+from .parts import Catalogue, Stock, check_parts
 from .pcbdoc import read_pcbdoc
 from .precheck import FabSet, PrecheckError
 from .project import find_project, project_digest, read_record, sha256, write_record
@@ -159,8 +161,18 @@ def write_project(conversion: Conversion, source: Path, out: Path, client: str |
     return folder, project
 
 
+_KEEP = 1800  # 秒
+_searched: dict = {"since": float("-inf"), "answers": {}, "shapes": {}}  # 在商城里搜过的，留半个小时：助手先找料号、再迁移，同样的词不用搜两遍
+
+
+def _shop(app: eda.Client, progress: Progress) -> Catalogue:
+    if time.monotonic() - _searched["since"] > _KEEP:
+        _searched.update(since=time.monotonic(), answers={}, shapes={})
+    return Catalogue(app, say=progress, answers=_searched["answers"], shapes=_searched["shapes"])
+
+
 def _catalogue(app: eda.Client, look_up: bool, progress: Progress) -> Catalogue:
-    return Catalogue(app, say=progress) if look_up else Catalogue(trouble="按要求不查")
+    return _shop(app, progress) if look_up else Catalogue(trouble="按要求不查")
 
 
 def _drop_wrong_numbers(board: Board, drawing: SchematicReport | None, progress: Progress) -> bool:
@@ -173,12 +185,27 @@ def _drop_wrong_numbers(board: Board, drawing: SchematicReport | None, progress:
     return bool(report.rejected)
 
 
+def _fill(board: Board, drawing: SchematicReport | None, others: bool, numbers: dict[str, str], progress: Progress) -> bool:
+    """补料号。补上了的返回 True，要重新转换。"""
+    if drawing is None:
+        return False
+    if drawing.design is None:
+        drawing.filling = Filling(trouble="没有原理图")
+    else:
+        drawing.filling = fill(board, drawing.design, drawing.catalogue, numbers, others=others)
+        drawing.design.filled = drawing.filling.numbers
+    count = lambda needs: sum(len(n.designators) for n in needs)
+    left = count(drawing.filling.left)
+    progress(f"料号没有补：{drawing.filling.trouble}" if drawing.filling.trouble else f"补上了 {count(drawing.filling.filled)} 个器件的编号" + (f"，还有 {left} 个没有补上" if left else ""))
+    return bool(drawing.filling.filled)
+
+
 def run(board: Board, source: Path, out: Path, *, fab: Path | FabSet | None, drawing: SchematicReport | None = None, client: str | Path | None = None, show: bool = False,
-        look_up: bool = True, progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
+        look_up: bool = True, fill_parts: bool = False, numbers: dict[str, str] | None = None, progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
     """转换 board，核对并出证书，写到 out 下。没有客户端时只转换，证书的结论是没有验完。
 
     全程在临时目录里做，做完才放进 out：不管在哪一步中断，用户的文件夹里都不会出现没有核对过的半成品。
-    look_up：把图上写着的立创商城编号发到嘉立创的元件库里核对。
+    look_up：把图上写着的立创商城编号发到嘉立创的元件库里核对。fill_parts：给没有编号的器件找编号，要发型号、值和尺寸，见 fill.py。numbers：挑好的编号，位号 → 编号。
     """
     with eda.workspace() as temp:
         def draw_up(name: str) -> tuple[Conversion, list[dict], Path, Path]:
@@ -193,8 +220,11 @@ def run(board: Board, source: Path, out: Path, *, fab: Path | FabSet | None, dra
         try:
             with eda.Client(client, stop) as app:
                 if drawing:
-                    drawing.catalogue = _catalogue(app, look_up, progress)
-                if _drop_wrong_numbers(board, drawing, progress):
+                    drawing.catalogue = _catalogue(app, look_up or fill_parts or bool(numbers), progress)
+                again = _drop_wrong_numbers(board, drawing, progress)
+                if fill_parts or numbers:
+                    again |= _fill(board, drawing, fill_parts, numbers or {}, progress)
+                if again:
                     conversion, notes, staged, draft = draw_up("again")
                 cert = verify(board, source, draft, fab=fab, client=app, notes=notes, exported=staged / "gerber", schematic=drawing, progress=progress)
                 result = _publish(cert, staged, draft, out, client)
@@ -228,13 +258,32 @@ def _publish(cert: Certificate, staged: Path, draft: Path, out: Path, client: st
 
 
 def migrate(source: Path, out: Path | None = None, *, fab: Path | None = None, search: bool = True, schematic: Path | None = None, search_schematic: bool = True, look_up: bool = True,
-            client: str | Path | None = None, show: bool = False, codepage: str | None = None, progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
+            fill_parts: bool = False, numbers: dict[str, str] | None = None, client: str | Path | None = None, show: bool = False, codepage: str | None = None, progress: Progress = _quiet, stop: threading.Event | None = None) -> Result:
     """迁移一块板的全部步骤。没有指定 fab、search 为真时，在 PcbDoc 附近找原厂制造文件；原理图也一样。"""
     progress("读取 PcbDoc")
     board = read_pcbdoc(source, codepage=codepage)
     drawing = _drawing(source, board, schematic, search_schematic, progress)
     fab = _reference(source, board, fab, search, progress)
-    return run(board, source, out or default_folder(source), fab=fab, drawing=drawing, client=client, show=show, look_up=look_up, progress=progress, stop=stop)
+    return run(board, source, out or default_folder(source), fab=fab, drawing=drawing, client=client, show=show, look_up=look_up, fill_parts=fill_parts, numbers=numbers, progress=progress, stop=stop)
+
+
+def find_parts(source: Path, words: str = "", designator: str = "", *, schematic: Path | None = None, client: str | Path | None = None, codepage: str | None = None,
+               progress: Progress = _quiet, stop: threading.Event | None = None) -> Filling | list[tuple[Stock, str, str]]:
+    """只找料号，不转换。不给 words：照规则把能定的都找出来，说明定不了的；给了 words：按词搜，逐个和 designator 那个器件对照，见 fill.look_for。"""
+    progress("读取 PcbDoc")
+    board = read_pcbdoc(source, codepage=codepage)
+    drawing = _drawing(source, board, schematic, True, progress)
+    if drawing.design is None:
+        raise SchematicError(f"料号要照着原理图找。{drawing.trouble.removeprefix('没有迁移：')}")
+    progress("连接嘉立创EDA")
+    with eda.Client(client, stop) as app:
+        catalogue = _shop(app, progress)
+        if report := check_parts(board, drawing.design, catalogue):  # 写错的编号也要重新找
+            drawing.design.rejected = report.rejected
+        found = look_for(board, drawing.design, catalogue, words, designator) if words else fill(board, drawing.design, catalogue)
+    if catalogue.trouble:
+        raise eda.ClientError(catalogue.trouble)
+    return found
 
 
 def _recorded(record: dict | None, project: Path, board: Board) -> SchematicReport | None:

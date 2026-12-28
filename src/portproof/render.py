@@ -1,4 +1,4 @@
-"""显示给人看的文字：读取摘要、预检报告、转换报告。命令行和 MCP 服务共用。"""
+"""显示给人看的文字：读取摘要、预检报告、转换报告、找到的料号。命令行和 MCP 服务共用。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ from pathlib import Path
 
 from . import __version__, eprj3, readback
 from .cases import Case
+from .fill import Filling
 from .ir import Board, mm
+from .parts import Stock, _several
 from .precheck import PrecheckReport, same_offset
 from .writer import Conversion
 
@@ -198,6 +200,32 @@ def render_precheck(report: PrecheckReport, path: Path, case: Case | None) -> st
 
 
 # ---- 转换 ----
+
+
+def _part(stock: Stock) -> str:
+    return f"{stock.number}  {stock.name}，{stock.size}{'，基础库' if stock.basic else ''}，{stock.maker}  {stock.text}"
+
+
+def render_filling(filling: Filling) -> str:
+    """给没有编号的器件找到了什么，和没有定下来的。"""
+    count = lambda needs: sum(len(n.designators) for n in needs)
+    who = lambda n: f"{_several(n.designators)}（{n.label}）"
+    lines = [f"没有立创商城编号的器件 {count(filling.needs)} 个：照规则定下来 {count(filling.filled)} 个，没有定的 {count(filling.left)} 个" + (f"；图上标着不装的 {filling.unfitted} 个没有找" if filling.unfitted else "")]
+    if filling.filled:
+        lines += ["", "定下来的："] + [f"  {who(n)}\n      {_part(n.stock)}" + (f"\n      要看一眼：{n.remark}" if n.remark else "") for n in filling.filled]
+    if filling.left:
+        lines += ["", "没有定的："]
+        for n in filling.left:
+            lines += [f"  {who(n)}，封装 {n.package}", f"      {n.reason}"] + [f"      候选  {_part(o)}" for o in n.options]
+    return "\n".join(lines)
+
+
+def render_found(found: list[tuple[Stock, str, str]], words: str, designator: str) -> str:
+    """按词搜到的，和 designator 的值、焊盘对不对得上。对得上也不一定能互换，型号、方向、线数这些要人来看。"""
+    if not found:
+        return f"商城里没有搜到“{words}”，换个说法再试"
+    against = lambda reason, remark: ("" if not designator else f"\n      对不上 {designator}：{reason}" if reason else f"\n      和 {designator} 的值、焊盘对得上" + (f"。不同的：{remark}" if remark else ""))
+    return "\n".join([f"搜“{words}”找到的："] + [f"  {_part(stock)}{against(reason, remark)}" for stock, reason, remark in found])
 
 
 def conversion_report(board: Board, conv: Conversion, root: Path, template: Path | None = None, schematic: str = "") -> dict:

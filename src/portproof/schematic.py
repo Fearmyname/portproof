@@ -569,6 +569,7 @@ class Design:
     match: Match
     project: Path | None = None  # 取自哪个 .PrjPcb；散放的 .SchDoc 没有
     rejected: frozenset[tuple[int, int]] = frozenset()  # 立创商城编号对不上的器件：(第几页, 器件记录)。编号不能写进 BOM，见 parts.py
+    filled: dict[tuple[int, int], str] = field(default_factory=dict)  # 补上的立创商城编号，见 fill.py
 
     @classmethod
     def of(cls, schematic: Schematic, board: Board, project: Path | None = None) -> "Design":

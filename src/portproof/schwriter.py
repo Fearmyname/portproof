@@ -463,15 +463,15 @@ class SchematicWriter:
         found += [("Description", part.description, None)] * bool(part.description) + [("Multi-Part Group", "", None)] * (part.count > 1)
         same = lambda p: " ".join(self.design.value(number, part, p.text).split()) == " ".join(part.description.split())
         found.append(("Add into BOM", "no" if part.kind in (2, 4, 5) else "yes", None))
-        done, rejected = {"comment"}, (number, part.index) in self.design.rejected
+        done, rejected, filled = {"comment"}, (number, part.index) in self.design.rejected, self.design.filled.get((number, part.index), "")
         for p in part.parameters:
             key = p.name.strip()
             if key and key.lower() not in done:
                 done.add(key.lower())
-                own = key.lower() in _OWN_KEYS or key.lower() == "description" and bool(part.description) or rejected and key.lower() == "supplier part"
+                own = key.lower() in _OWN_KEYS or key.lower() == "description" and bool(part.description) or (rejected or filled) and key.lower() == "supplier part" or filled and key.lower() == "supplier"
                 if key.lower() != "description" or not own or not same(p):  # 另有一个叫 Description 的参数，和器件的描述一样的不用再写
                     found.append((f"{key} (Altium)" if own else key, self.design.value(number, part, p.text), p))
-        return found + [(key, value, None) for key, value in _for_the_bom({key: value for key, value, _ in found}, rejected).items()]
+        return found + [(key, value, None) for key, value in _for_the_bom({key: value for key, value, _ in found}, rejected, filled).items()]
 
     def _missing_pictures(self) -> None:
         sheets = [page.sheet for page in self.schematic.pages]
@@ -850,7 +850,8 @@ class _PageWriter:
         for key, value, text in w.attributes(self.number, part):
             self._attr(id_, key, value, shown(text) if text else None)
             if text is None and key in ("Manufacturer", "Manufacturer Part", "Supplier Part"):
-                w.notes.add(CHANGED, {"Supplier Part": "器件参数里的立创商城编号，另写了一份到 BOM 认的“供应商编号”里"}.get(key, "器件参数里的制造商、制造商料号，另写了一份到 BOM 认的名称里"))
+                w.notes.add(CHANGED, {"Supplier Part": "补上的立创商城编号，写在 BOM 认的“供应商编号”里。是哪些，见“料号”那一项" if (self.number, part.index) in w.design.filled else
+                                      "器件参数里的立创商城编号，另写了一份到 BOM 认的“供应商编号”里"}.get(key, "器件参数里的制造商、制造商料号，另写了一份到 BOM 认的名称里"))
         for k, pin in enumerate(part.pins):
             if (self.number, pin.index) not in w.stubs:
                 self.pins[pin.end].append(f"{id_}-{symbol.pin_ids[part.number, k]}")
@@ -876,15 +877,17 @@ _BOM = {  # 嘉立创EDA 的 BOM 认的名称 → Altium 里常见的写法，�
 }
 
 
-def _for_the_bom(own: dict[str, str], rejected: bool = False) -> dict[str, str]:
+def _for_the_bom(own: dict[str, str], rejected: bool = False, filled: str = "") -> dict[str, str]:
     """BOM 要用、却写在别的名称下面的参数，另写一份：制造商、制造商料号，以及立创商城编号（C 加数字），客户端下单认的是“供应商编号”（Supplier Part）。
 
-    rejected：编号和图上的值或者板上的封装对不上（见 parts.py），不写。
+    rejected：编号和图上的值或者板上的封装对不上（见 parts.py），不写。filled：补上的编号（见 fill.py），图上原来的供应商和编号改名留着。
     """
     present = {key.lower() for key, value in own.items() if value.strip()}
     plain = {re.sub(r"[\W_]+", "", key).lower(): value.strip() for key, value in reversed(own.items()) if value.strip()}
     found = {name: value for name, others in _BOM.items() if name.lower() not in present and (value := next((plain[o] for o in others if o in plain), ""))}
-    if "supplier part" not in present and not rejected and (number := number_of(own)):
+    if filled:
+        found |= {"Supplier Part": filled, "Supplier": "LCSC"}
+    elif "supplier part" not in present and not rejected and (number := number_of(own)):
         found |= {"Supplier Part": number} | ({} if "supplier" in present else {"Supplier": "LCSC"})
     return {key: value for key, value in found.items() if key.lower() not in {k.lower() for k in own}}
 

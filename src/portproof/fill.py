@@ -19,15 +19,12 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
 from .client import Question
+from .errors import FillError
 from .ir import Board, Pad, natural_key
 from .parts import _CHIPS, _KINDS, _PACKED, _PREFIXES, WRONG, Catalogue, Land, Marked, Stock, _models, _overlay, _plain, _same, _several, amount, board_lands, chip_sizes, drawn, judge, misfit, same_model
 from .schematic import Design
 
 _NOT_BOUGHT = re.compile(r"test[ _-]?(?:point|pad)|测试点|fiducial|光学点|基准点|mark ?点|mount(?:ing)?[ _-]?holes?|定位孔|安装孔|net[ _-]?tie|solder[ _-]?(?:bridge|jumper)|jumper[ _-]?solder|\blogo|title[ _-]?block", re.IGNORECASE)
-
-
-class FillError(Exception):
-    pass
 
 
 # ---- 图上要的是什么 ----

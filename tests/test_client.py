@@ -226,7 +226,7 @@ def test_a_killed_service_still_leaves_everything_as_it_was(tmp_path, running):
             service.kill()
     _, err = service.communicate(timeout=10)
     while program.state != before | {"count": program.state["count"]}:
-        assert time.monotonic() < deadline, program.state
+        assert time.monotonic() < deadline, f"{program.state}\n收到的命令：{[' '.join(c['args'][:4]) for c in program.calls]}\n{err.decode(errors='replace')}"
         time.sleep(0.1)
     assert err == b"" and not (tmp_path / "板-portproof").exists()  # 没有核对完的结果，不出现在用户的文件夹里
     if other:
@@ -275,6 +275,22 @@ def test_a_service_killed_while_starting_the_client_is_cleaned_up(tmp_path):
     program = Program(tmp_path, running=True, sessions=[{"sessionId": "11", "status": "alive", "path": "", "headless": True, "origin": "cli"}])
     eda.clean_up({"process": 1, "clients": [{"executable": str(program.path), "window": None, "known": [], "before": [], "keep": False}]}, patience=0.5)
     assert not program.state["running"]
+
+
+def test_one_failing_command_does_not_end_the_clean_up(tmp_path, monkeypatch):
+    """收尾时有一条命令没有做成，别的窗口照样要关；清单没有问到，过一会儿再问。"""
+    program = Program(tmp_path, running=True, sessions=[{"sessionId": str(k), "status": "alive", "path": f"/tmp/portproof-1-x/{name}/p.eprj3", "headless": True, "origin": "cli"} for k, name in ((11, "read1"), (12, "edit1"))])
+    call, failing = eda.Client.call, ["list", "close"]
+
+    def shaky(self, *args, **more):
+        if args[0] == "session" and args[1] in failing:
+            failing.remove(args[1])
+            raise eda.ClientError("没有回答")
+        return call(self, *args, **more)
+
+    monkeypatch.setattr(eda.Client, "call", shaky)
+    eda.clean_up({"process": 1, "clients": [{"executable": str(program.path), "window": None, "known": None, "before": None, "keep": False}]}, patience=2)
+    assert failing == [] and program.state["sessions"] == [] and program.state["running"]  # 用户自己的客户端还开着
 
 
 @pytest.mark.parametrize("code, message, kind", [("SESSION_DEAD", "session render is gone", eda.WindowGone), ("REQUEST_TIMEOUT", "timed out", eda.WindowGone),

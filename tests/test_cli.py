@@ -1,8 +1,11 @@
 import json
+import os
+import subprocess
 import sys
 
 from synthetic import SAMPLE_BOTTOM, SAMPLE_BOTTOM_STROKES, SAMPLE_HOLES, SAMPLE_TOP, SAMPLE_TOP_STROKES, build_cfb, excellon_text, gerber_text, sample_pcbdoc
 
+from portproof import cli
 from portproof.cli import main
 
 
@@ -110,6 +113,13 @@ def test_convert_without_shapely_says_what_to_install(tmp_path, capsys, monkeypa
     monkeypatch.setitem(sys.modules, "shapely.geometry", None)
     assert main(["convert", str(write_sample(tmp_path)), "-o", str(tmp_path / "out")]) == 2  # 示例板有一个内电层
     assert "pip install shapely" in capsys.readouterr().err
+
+
+def test_the_program_starts_without_the_heavy_libraries():
+    """命令行一启动就加载 numpy，每次都慢；KiCad 自带的 Python 里没有它，读板子、下载用例也得能用。"""
+    script = "import sys; sys.modules.update(numpy=None, shapely=None); import portproof.cli, portproof.desktop; sys.exit(portproof.cli.main(['cases']))"
+    done = subprocess.run([sys.executable, "-X", "utf8", "-c", script], capture_output=True, text=True, encoding="utf-8", env=os.environ | {"PYTHONPATH": os.path.dirname(os.path.dirname(cli.__file__))})
+    assert done.returncode == 0 and "C1" in done.stdout, done.stderr
 
 
 def test_convert_rejects_bad_template(tmp_path, capsys):

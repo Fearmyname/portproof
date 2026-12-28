@@ -90,10 +90,13 @@ def _in_turn(folder: Path):
 def _worked_out(now: dict, session: str, code: str) -> object:
     """真的客户端会给出什么：读回的内容照工程文件，导出的制造文件用原厂的。"""
     sys.path.insert(1, str(Path(__file__).resolve().parents[1] / "src"))
-    from fake_client import FakeClient, board_of, fab_as_export
+    from fake_client import FakeClient, board_of, fab_as_export, shop_of
 
     client, path = FakeClient(board_of(now["case"]), fab_as_export(now["case"])), next(s["path"] for s in now["sessions"] if s["sessionId"] == session)
-    return client.run(Path(path), code) if path else client.ask(code, 0)  # 没有打开工程的窗口，只用来查元件库
+    if path:
+        return client.run(Path(path), code)
+    client.library = shop_of(now["case"])  # 没有打开工程的窗口，只用来查元件库
+    return client.ask(code, 0)
 
 
 def _invoke(folder: Path, now: dict, args: list[str]) -> dict | None:

@@ -17,7 +17,7 @@ body:
     id: how
     attributes:
       label: 怎么用的
-      options: [把板子拖到 portproof.cmd 上, 双击 portproof.cmd, 命令行, AI 助手]
+      options: [把板子拖到 portproof.cmd 上, 把板子拖到 portproof-补料号.cmd 上, 双击启动文件, 命令行, AI 助手]
     validations:
       required: true
   - type: input

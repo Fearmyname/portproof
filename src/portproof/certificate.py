@@ -105,7 +105,7 @@ def _about_parts(data: dict) -> list[str]:
         if filling["left"] and not filling["trouble"]:
             lines.append(f"还有 {count(filling['left'])} 个器件没有补上编号，原因和候选也列在那里。挑好以后，在嘉立创EDA 里填进器件的“供应商编号”，再核对一次；也可以重新迁移一次，把挑好的一起写进去。")
     elif missing := found.get("unnumbered"):
-        lines.append(f"有 {missing} 个要买的器件没有立创商城编号。想让迁证去找，重新迁移一次，命令行里加 --fill-parts；会把型号、值和尺寸发到嘉立创的元件库去搜。")
+        lines.append(f"有 {missing} 个要买的器件没有立创商城编号。想让迁证去找，重新迁移一次：命令行里加 --fill-parts，Windows 免安装包里把板子拖到 portproof-补料号.cmd 上。会把型号、值和尺寸发到嘉立创的元件库去搜。")
     return lines
 
 

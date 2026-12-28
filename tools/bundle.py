@@ -35,15 +35,17 @@ _SAMPLE = re.compile(r"\.(PcbDoc|SchDoc|PrjPcb|G[TB][LSPO]|GKO|GM1|TXT|DRR)$", r
 LIBRARIES = "Lib/site-packages"
 _UNUSED = re.compile(r"(^|/)(tests?|include|_examples)/|\.(pyi|pxd|h|lib|c)$")  # 开发时才用得上的
 
+# 启动文件：把板子拖到哪一个上面，就怎么做。值是放在板子前面的选项，见 desktop.main()
+LAUNCHERS = {"portproof.cmd": "", "portproof-补料号.cmd": "--fill-parts "}
 # 前半段只用 ASCII：中文版 Windows 按 GBK 读这个文件。没有解压就在压缩包里直接双击的，系统只取出这一个文件，要提醒
 LAUNCHER = """@echo off
 if not exist "%~dp0runtime\\python.exe" goto missing
 "%~dp0runtime\\python.exe" -X utf8 -m portproof.desktop %*
 exit /b %errorlevel%
 :missing
-echo Please extract the whole zip file first, then run portproof.cmd in the extracted folder.
+echo Please extract the whole zip file first, then run this file in the extracted folder.
 chcp 65001 >nul
-echo 请先把压缩包全部解压出来，再运行解压出来的 portproof.cmd
+echo 请先把压缩包全部解压出来，再到解压出来的文件夹里运行这个文件
 pause
 exit /b 2
 """
@@ -59,6 +61,9 @@ GUIDE = """迁证 PortProof {version}
    第一次运行时，Windows 可能会问是否信任这个文件。
 4. 手上没有板子，把“示例”文件夹拖上去试一试，应该得出“通过”。
 
+图上没有写立创商城编号的器件，想让它顺便找好，就改拖到 portproof-补料号.cmd 上。型号、值和规格、封装都核对过的才写进工程，拿不准的列出候选，由你来挑。
+这样要把型号、值和尺寸发到嘉立创的元件库，也会多花一会儿。
+
 板子旁边有原理图（.SchDoc）的，会一起转；有原厂的 Gerber 和钻孔文件的，会自动拿来核对。
 一般 1 分钟以内做完，大板子要几分钟，然后自动打开工程和证书。结果写在板子旁边的“<文件名>-portproof”文件夹里，不改动原来的文件。
 
@@ -70,8 +75,8 @@ GUIDE = """迁证 PortProof {version}
 
 其他
 
-程序在你的电脑上运行，不上传板子。只有一处要联网：图上写着立创商城编号的，到嘉立创的元件库里查这些编号，发出去的只有编号。
-不想发的，在命令提示符里运行 portproof.cmd migrate 你的板子.PcbDoc --no-part-check。
+程序在你的电脑上运行，不上传板子。要联网的只有到嘉立创的元件库里查料：图上写着立创商城编号的，发出去的只有编号；用 portproof-补料号.cmd 的，还有型号、值和尺寸。
+编号也不想发的，在命令提示符里运行 portproof.cmd migrate 你的板子.PcbDoc --no-part-check。
 用法、限制和测试结果：https://github.com/Fearmyname/portproof
 遇到问题：https://github.com/Fearmyname/portproof/issues
 
@@ -141,7 +146,7 @@ def layout(runtime: bytes, wheels: list[bytes], source: Path) -> dict[str, bytes
     for path in sorted(source.rglob("*")):
         if path.is_file() and "__pycache__" not in path.parts:
             files[f"runtime/{LIBRARIES}/portproof/{path.relative_to(source).as_posix()}"] = path.read_bytes()
-    files["portproof.cmd"] = LAUNCHER.replace("\n", "\r\n").encode("utf-8")
+    files |= {name: LAUNCHER.replace("%*", f"{option}%*").replace("\n", "\r\n").encode("utf-8") for name, option in LAUNCHERS.items()}
     files["使用说明.txt"] = GUIDE.format(version=__version__).replace("\n", "\r\n").encode("utf-8-sig")
     files["LICENSE.txt"] = (ROOT / "LICENSE").read_bytes()
     return files

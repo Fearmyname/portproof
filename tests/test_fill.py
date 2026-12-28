@@ -4,7 +4,7 @@ import re
 from dataclasses import replace
 
 import pytest
-from fake_client import CASES, FakeClient, as_drawn, board_of, fab_as_export, fab_of, valid
+from fake_client import CASES, FakeClient, board_of, fab_as_export, fab_of, shop_of, valid
 from synthetic import build_cfb, parts_pcbdoc
 from test_mcp import talk, text_of  # noqa: F401
 from test_parts import Shop, checked, numbers_in, small
@@ -13,7 +13,7 @@ from portproof import certificate, client as eda, fill as f, migrate
 from portproof.cases import default_data_dir, load_cases
 from portproof.cli import main
 from portproof.ir import natural_key
-from portproof.parts import _CHIPS, _DRAWN, Catalogue, Marked, PartsReport, Stock, board_lands
+from portproof.parts import _CHIPS, _DRAWN, Catalogue, Marked, PartsReport, Stock
 
 # ---- 图上要的是什么 ----
 
@@ -356,13 +356,10 @@ needs_c3 = pytest.mark.skipif("C3" not in CASES, reason="C3 未下载")
 
 @pytest.fixture
 def c1(monkeypatch):
-    """C1：34 个器件写着编号，7 个没有：4 种接插件和一个断路器。商城里有其中两种。"""
+    """C1：34 个器件写着编号，7 个没有：4 种接插件和一个断路器。商城里有什么见 shop_of()。"""
     board, source = board_of("C1"), load_cases()["C1"].pcbdoc_path(default_data_dir())
     client = FakeClient(board, fab_as_export("C1"))
-    design = migrate.nearby_schematic(source, board).design
-    lands = lambda name: [[n, *(v / 0.0254 for v in (x - w / 2, y - h / 2, x + w / 2, y + h / 2)), o] for n, x, y, w, h, o in board_lands(board, next(k for k, c in enumerate(board.components) if c.designator == name))]
-    client.library = as_drawn(board, design) | {"C721": {"name": "M22-2510205", "size": "插件", "text": "", "lands": lands("J1")}, "C722": {"name": "61300411121", "size": "插件", "text": "", "lands": lands("P1")},
-                                                "C723": {"name": "67503-1020", "size": "SMD", "text": "", "lands": [["1", 0, 0, 40, 40, False]]}, "C724": {"name": "675031020 ALT", "size": "SMD", "text": "", "lands": lands("J2")}}
+    client.library = shop_of("C1")
     monkeypatch.setattr(migrate.eda, "Client", lambda *given: client)
     monkeypatch.setattr(migrate.eda, "open_projects", lambda *given: [])
     client.source = source

@@ -1,6 +1,6 @@
 """在 Windows 上试跑免安装包：python tools/try_bundle.py dist/portproof-windows.zip
 
-照用户的做法来：解压到带中文和空格的文件夹，双击启动文件，把板子拖上去，再接到 AI 助手上。构建机上没有嘉立创EDA，用 tests/fake_lceda.py 冒充，
+照用户的做法来：解压到带中文和空格的文件夹，双击启动文件，把板子拖上去，补料号的那个也拖一次，再接到 AI 助手上。构建机上没有嘉立创EDA，用 tests/fake_lceda.py 冒充，
 它的回答由原厂制造文件和工程文件推出来，所以从读板子和原理图到出证书、打开工程，每一步都真的走过。需要先下载测试工程：portproof fetch C1。
 """
 
@@ -49,9 +49,9 @@ class Trial:
         print(f"通过：{title}，{time.monotonic() - began:.1f} 秒", flush=True)
         return shown
 
-    def launched(self, *arguments: str | Path) -> str:
-        """资源管理器双击、拖放时用的命令行。"""
-        return 'cmd /d /c ""' + '" "'.join(map(str, (self.home / "portproof.cmd", *arguments))) + '""'
+    def launched(self, *arguments: str | Path, by: str = "portproof.cmd") -> str:
+        """资源管理器双击、拖放时用的命令行。by：哪一个启动文件。"""
+        return 'cmd /d /c ""' + '" "'.join(map(str, (self.home / by, *arguments))) + '""'
 
     def board(self, name: str, fab: bool = True) -> Path:
         """一份新的测试板子，旁边放着原厂制造文件和散放的原理图。包里的示例还带着 Altium 的工程文件，两种都要找得到。"""
@@ -64,13 +64,13 @@ class Trial:
         return folder / "旧 板子.PcbDoc"
 
 
-def certificate(board: Path) -> dict:
-    """证书的内容。板子和 4 页原理图都要通过，图上的立创商城编号也都核对过。"""
+def certificate(board: Path, parts: str = "pass") -> dict:
+    """证书的内容。板子和 4 页原理图都要通过，图上的立创商城编号也都核对过；parts：料号那一项应该是什么。"""
     folder = board.with_name(f"{board.stem}-portproof")
     assert (folder / "certificate.html").is_file()
     data = json.loads((folder / "certificate.json").read_text(encoding="utf-8"))
     checks = {c["key"]: c["status"] for c in data["checks"]}
-    assert data["verdict"] == "PASS" and data["schematic"]["pages"] == 4 and checks["schematic"] == checks["sync"] == checks["parts"] == "pass", (data["conclusion"], data["schematic"], checks)
+    assert data["verdict"] == "PASS" and data["schematic"]["pages"] == 4 and checks["schematic"] == checks["sync"] == "pass" and checks["parts"] == parts, (data["conclusion"], data["schematic"], checks)
     return data
 
 
@@ -109,6 +109,11 @@ def main() -> None:
             assert "结论：通过（PASS）" in shown and certificate(board)["reference"]["kind"] == "fab", shown
             assert [s for s in trial.program.state["sessions"] if not s["headless"] and Path(s["path"]).is_relative_to(board.parent)], trial.program.state
 
+        wanting = trial.board("要补料号 的")
+        shown = trial.run("把板子拖到补料号的启动文件上", trial.launched(wanting, by="portproof-补料号.cmd"), 0, typed="\n")
+        filled = {d: g["number"] for g in certificate(wanting, "warn")["schematic"]["filling"]["filled"] for d in g["components"]}
+        assert shown.startswith("这一个启动文件还会补料号") and filled == {"J1": "C721", "J3": "C721", "J4": "C721", "P1": "C722", "P2": "C722"}, (filled, shown)
+
         typed = trial.board("双击 以后拖进窗口的", fab=False)
         shown = trial.run("双击启动，再把文件夹拖进窗口", trial.launched(), 0, typed=f'"{typed.parent}"\n\n')
         assert "拖到这个窗口里" in shown and certificate(typed)["reference"]["kind"] == "pcbdoc", shown
@@ -121,11 +126,11 @@ def main() -> None:
         trial.run("源一致性预检", trial.launched("precheck", dragged, "--gerber", dragged.parent / "gerber"), 0)
         assistant(trial, trial.run("打印给助手用的配置", trial.launched("mcp", "--config"), 0))
 
-        lonely = trial._make("只取出了 一个文件") / "portproof.cmd"
-        shutil.copy(trial.home / "portproof.cmd", lonely)
-        for page in ("437", "936"):  # 英文版、中文版 Windows 的代码页
-            shown = trial.run(f"没有解压就双击，代码页 {page}", f'cmd /d /c "chcp {page} >nul & call "{lonely}""', 2, typed="\n")
-            assert "Please extract" in shown and "请先把压缩包全部解压出来，再运行解压出来的 portproof.cmd" in shown, shown
+        lonely = trial._make("只取出了 一个文件")
+        for page, name in (("437", "portproof.cmd"), ("936", "portproof.cmd"), ("437", "portproof-补料号.cmd"), ("936", "portproof-补料号.cmd")):  # 英文版、中文版 Windows 的代码页
+            shutil.copy(trial.home / name, lonely)
+            shown = trial.run(f"没有解压就双击 {name}，代码页 {page}", f'cmd /d /c "chcp {page} >nul & call "{lonely / name}""', 2, typed="\n")
+            assert "Please extract" in shown and "请先把压缩包全部解压出来，再到解压出来的文件夹里运行这个文件" in shown, shown
     print("全部通过")
 
 

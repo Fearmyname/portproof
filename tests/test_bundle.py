@@ -40,14 +40,17 @@ def test_the_package_finds_its_own_modules_and_nothing_else():
     assert "numpy-2.dist-info/licenses/numpy/tests/LICENSE.txt" in library  # 许可证一份都不能少
     assert not {"numpy/tests/test_x.py", "numpy/_core/include/a.h", "numpy/__init__.pyi"} & library
     assert not any("__pycache__" in name for name in files)
-    assert {name for name in files if "/" not in name} == {"portproof.cmd", "使用说明.txt", "LICENSE.txt"}
+    assert {name for name in files if "/" not in name} == {"portproof.cmd", "portproof-补料号.cmd", "使用说明.txt", "LICENSE.txt"}
+    guide = files["使用说明.txt"].decode("utf-8-sig")
+    assert guide.startswith(f"迁证 PortProof {bundle.__version__}") and all(name in guide for name in bundle.LAUNCHERS)
 
 
-def test_the_launcher_is_readable_in_any_code_page():
+@pytest.mark.parametrize("name, called", [("portproof.cmd", b"-m portproof.desktop %*\r\n"), ("portproof-补料号.cmd", b"-m portproof.desktop --fill-parts %*\r\n")])
+def test_the_launchers_are_readable_in_any_code_page(name, called):
     """中文版 Windows 按 GBK 读 .cmd 文件。中文只能出现在换成 UTF-8 以后，而且不能影响前面的命令。"""
-    launcher = bundle.layout(RUNTIME, [], ROOT / "src/portproof")["portproof.cmd"]
+    launcher = bundle.layout(RUNTIME, [], ROOT / "src/portproof")[name]
     commands, notice = launcher.split(b"chcp 65001", 1)
-    assert commands.isascii() and b"-m portproof.desktop %*" in commands and b"\n" not in launcher.replace(b"\r\n", b"")
+    assert commands.isascii() and called in commands and b"\n" not in launcher.replace(b"\r\n", b"")
     assert "全部解压出来" in notice.decode("utf-8")
     assert commands.index(b"goto missing") < commands.index(b":missing")
 

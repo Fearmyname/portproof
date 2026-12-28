@@ -126,6 +126,20 @@ def test_the_usual_commands_work_through_the_same_program(boards, monkeypatch, c
     monkeypatch.setattr(desktop, "command", lambda argv: given.append(argv) or 0)
     monkeypatch.setattr(sys, "stdin", io.StringIO("\n"))
     assert desktop.main([str(first)]) == 0 and given == [["migrate", str(first), "--browse"]]
+    assert "补料号" not in capsys.readouterr().out
+
+
+def test_the_other_launcher_fills_in_part_numbers(boards, monkeypatch, capsys):
+    """拖到 portproof-补料号.cmd 上的，每一块都补，开头说清楚会发出什么。双击它再拖进窗口的也一样。"""
+    _, first, second = boards
+    given = []
+    monkeypatch.setattr(desktop, "command", lambda argv: given.append(argv) or 0)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(f'"{second}"\n\n\n'))
+    assert desktop.main([desktop.FILL, str(first)]) == 0 and given == [["migrate", str(b), "--browse", "--fill-parts"] for b in (first, second)]
+    shown = capsys.readouterr().out
+    assert shown.startswith(desktop.FILLING) and "会发出型号、值和尺寸" in shown and desktop.WELCOME not in shown
+    assert desktop.main([desktop.FILL]) == 0
+    assert capsys.readouterr().out.startswith(f"{desktop.WELCOME}\n{desktop.FILLING}")
 
 
 def test_the_certificate_is_shown_when_asked(boards, tmp_path, monkeypatch):
@@ -149,19 +163,25 @@ def test_running_it_as_a_module(boards):
 
 
 @pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
-def test_the_whole_way_from_a_dropped_board_to_an_opened_project(tmp_path, monkeypatch):
-    """从拖上去的板子到打开的工程，全程用单独的程序走一遍，只有客户端是假的。"""
+@pytest.mark.parametrize("options, status, filled", [([], "pass", None), ([desktop.FILL], "warn", {"J1": "C721", "J3": "C721", "J4": "C721", "P1": "C722", "P2": "C722"})])
+def test_the_whole_way_from_a_dropped_board_to_an_opened_project(tmp_path, monkeypatch, options, status, filled):
+    """从拖上去的板子到打开的工程，全程用单独的程序走一遍，只有客户端是假的。两个启动文件各走一遍。"""
     (tmp_path / "客户端").mkdir()
     program = Program(tmp_path / "客户端", case="C1")
     board, pages = tmp_path / "旧 板子.PcbDoc", []
     shutil.copy(load_cases()["C1"].pcbdoc_path(default_data_dir()), board)
     shutil.copytree(fab_of("C1"), tmp_path / "gerber")
+    for sheet in load_cases()["C1"].local_path(default_data_dir(), "sch").glob("*.SchDoc"):
+        shutil.copy(sheet, tmp_path)
     monkeypatch.setenv("LCEDA_PRO", str(program.path))
     monkeypatch.setattr(cli, "_show_page", pages.append)
     monkeypatch.setattr(sys, "stdin", io.StringIO("\n"))
-    assert desktop.main([str(board)]) == 0
+    assert desktop.main([*options, str(board)]) == 0
     certificate = json.loads((tmp_path / "旧 板子-portproof" / "certificate.json").read_text(encoding="utf-8"))
     assert certificate["verdict"] == "PASS" and certificate["reference"]["kind"] == "fab" and certificate["client"]["version"] == "4.1.128"
+    drawing = certificate["schematic"]
+    assert drawing["pages"] == 4 and {c["key"]: c["status"] for c in certificate["checks"]}["parts"] == status  # 查料号的脚本也真的走过一遍
+    assert (drawing.get("filling") and {d: g["number"] for g in drawing["filling"]["filled"] for d in g["components"]}) == filled
     assert pages == [tmp_path / "旧 板子-portproof" / "certificate.html"]
     opened, = program.state["sessions"]
     assert not opened["headless"] and Path(opened["path"]).parents[1] == tmp_path / "旧 板子-portproof" and program.state["running"]

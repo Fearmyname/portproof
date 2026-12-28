@@ -4,14 +4,17 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import __version__, eprj3, readback
 from .cases import Case
-from .fill import Filling
 from .ir import Board, mm
-from .parts import Stock, _several
 from .precheck import PrecheckReport, same_offset
 from .writer import Conversion
+
+if TYPE_CHECKING:  # 这两个模块要用 numpy，命令行一启动就加载它太慢
+    from .fill import Filling
+    from .parts import Stock
 
 _LABEL_WIDTH = 4  # 标签按 4 个汉字宽度对齐，不足处补全角空格
 
@@ -208,6 +211,8 @@ def _part(stock: Stock) -> str:
 
 def render_filling(filling: Filling) -> str:
     """给没有编号的器件找到了什么，和没有定下来的。"""
+    from .parts import _several
+
     count = lambda needs: sum(len(n.designators) for n in needs)
     who = lambda n: f"{_several(n.designators)}（{n.label}）"
     lines = [f"没有立创商城编号的器件 {count(filling.needs)} 个：照规则定下来 {count(filling.filled)} 个，没有定的 {count(filling.left)} 个" + (f"；图上标着不装的 {filling.unfitted} 个没有找" if filling.unfitted else "")]

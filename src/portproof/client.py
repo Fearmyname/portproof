@@ -458,16 +458,28 @@ def clean_up(left: dict, patience: float = 4) -> None:
             app = Client(item["executable"])
             app._keep, opening = item["keep"], item["window"] is None and item["known"] is not None
             with app._in_turn() as note:
-                deadline = time.monotonic() + patience
-                while time.monotonic() < deadline:  # 正在打开的窗口过一会儿才出现，多看几眼
-                    for s in app.sessions():
-                        if s.get("status") != "alive":
-                            continue
-                        unnamed = opening and s.get("headless") and s.get("origin") == "cli" and not s.get("path") and s["sessionId"] not in item["known"]
-                        if unnamed and item["before"] is not None:  # 客户端刚启动，还没来得及记下
-                            note.write(session=s["sessionId"], processes=sorted(app._running() - set(item["before"])))
-                        if unnamed or s["sessionId"] == item["window"] or mark in (s.get("path") or ""):
-                            app.call("session", "close", "--session", s["sessionId"], "--destroy")
+                began, failed = time.monotonic(), 0
+                while True:  # 正在打开的窗口过一会儿才出现，多看几眼。最后一眼没有要关的，也没有出错，才算完
+                    found = False
+                    try:
+                        for s in app.sessions():
+                            if s.get("status") != "alive":
+                                continue
+                            unnamed = opening and s.get("headless") and s.get("origin") == "cli" and not s.get("path") and s["sessionId"] not in item["known"]
+                            if unnamed and item["before"] is not None:  # 客户端刚启动，还没来得及记下
+                                note.write(session=s["sessionId"], processes=sorted(app._running() - set(item["before"])))
+                            if unnamed or s["sessionId"] == item["window"] or mark in (s.get("path") or ""):
+                                found = True
+                                with contextlib.suppress(ClientError):  # 有一个没关成，别的照样要关，它下一轮再关
+                                    app.call("session", "close", "--session", s["sessionId"], "--destroy")
+                        failed = 0
+                    except ClientError:  # 清单没有问到，过一会儿再问。一直问不到，多半是客户端已经退出了
+                        failed += 1
+                        if failed == 3:
+                            raise
+                    waited = time.monotonic() - began
+                    if waited > patience and not found and not failed or waited > 30:
+                        break
                     time.sleep(0.5)
                 if item["known"] is not None:
                     app._leave(note)

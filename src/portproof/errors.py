@@ -10,7 +10,6 @@ from .cfb import CFBError
 from .client import ClientError
 from .eprj3 import Eprj3Error
 from .excellon import ExcellonError
-from .fill import FillError
 from .gerber import GerberError
 from .locate import LocateError
 from .masks import MaskError
@@ -21,6 +20,11 @@ from .project import VerifyError
 from .schdoc import SchDocError
 from .schematic import SchematicError
 from .scope import RuleError
+
+
+class FillError(Exception):
+    """补料号时给的位号、编号不对。写在这里，不写在 fill.py：那里要用 numpy，命令行一启动就得加载它。"""
+
 
 _KINDS = (CaseError, FetchError, CFBError, ClientError, Eprj3Error, ExcellonError, GerberError, LocateError, MaskError, PcbDocError, PlaneError,
           PrecheckError, VerifyError, SchDocError, SchematicError, RuleError, FillError, OSError)

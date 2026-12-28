@@ -45,15 +45,28 @@ def pack(files):
     return base64.b64encode(buffer.getvalue()).decode()
 
 
+def _in_mil(lands):
+    """客户端给的焊盘：编号、左、下、右、上（mil）、有没有孔。"""
+    return [[n, *(round(v / 0.0254, 2) for v in (x - w / 2, y - h / 2, x + w / 2, y + h / 2)), hole] for n, x, y, w, h, hole in lands]
+
+
 def as_drawn(board, design):
     """元件库里的料，正好都是图上标的、板上画的那样：{编号: client.look_up() 给的那几项，加上 lands}。"""
     found = {}
     for part in marked(design):
         kinds = _PREFIXES.get(re.match("[A-Z]*", part.designator)[0], ())
         text = next((f"{_KINDS[k][3]}:{t}" + ";常温频差:±10ppm" * (k == "Y") for k in kinds for _, t in part.labels if _KINDS[k][1](t, True)), "")
-        lands = [[n, *(round(v / 0.0254, 2) for v in (x - w / 2, y - h / 2, x + w / 2, y + h / 2)), hole] for n, x, y, w, h, hole in board_lands(board, part.component)] if part.component is not None else []
+        lands = _in_mil(board_lands(board, part.component)) if part.component is not None else []
         found.setdefault(part.number, {"name": next((t for _, t in part.labels), ""), "size": "", "text": text, "lands": lands})
     return found
+
+
+def shop_of(case_id):
+    """C1 用的元件库：图上写着编号的都有，正好是图上标的那个。没有写编号的 7 个里，J1、J3、J4 和 P1、P2 找得到；J2 的型号有两种，一种装不上，一种后面多几个字；CB1 没有写型号。"""
+    board = board_of(case_id)
+    lands = lambda name: _in_mil(board_lands(board, next(k for k, c in enumerate(board.components) if c.designator == name)))
+    more = {"C721": ("M22-2510205", "插件", lands("J1")), "C722": ("61300411121", "插件", lands("P1")), "C723": ("67503-1020", "SMD", [["1", 0, 0, 40, 40, False]]), "C724": ("675031020 ALT", "SMD", lands("J2"))}
+    return as_drawn(board, migrate.nearby_schematic(Path(board.path), board).design) | {n: {"name": name, "size": size, "text": "", "lands": pads} for n, (name, size, pads) in more.items()}
 
 
 def _suits(part, words, category, size, count, start, rounds):
@@ -89,7 +102,9 @@ class FakeClient:
         self.shown.append(index)
 
     def ask(self, source, seconds):
-        what, given = re.match(r"const (\w+) = (.*?), seconds = \d+;", source, re.DOTALL).groups()
+        what, given = re.search(r"\bconst (numbers|questions|wanted) = (.*?), seconds = \d+;", source, re.DOTALL).groups()  # 经真的 Client 发来的，外面还包着一层
+        if self.library is None:
+            self.library = as_drawn(self.board, migrate.nearby_schematic(Path(self.board.path), self.board).design)
         about = lambda n, part: {"number": n, "maker": "", "basic": False, "footprint": n} | {k: v for k, v in part.items() if k != "lands"}
         if what == "wanted":
             return {"lands": {n: self.library[n]["lands"] for n in json.loads(given)}, "trouble": ""}
@@ -99,8 +114,6 @@ class FakeClient:
             return {"found": [[about(n, p) for n, p in self.library.items() if _suits(p, *q)] for q in questions], "trouble": ""}
         numbers = json.loads(given)
         self.asked.append(numbers)
-        if self.library is None:
-            self.library = as_drawn(self.board, migrate.nearby_schematic(Path(self.board.path), self.board).design)
         known = {n: self.library.get(n, {"name": "", "size": "", "text": "", "lands": []}) for n in numbers if n in self.library or n in _SHOP_ONLY}
         return {"parts": {n: about(n, part) for n, part in known.items()}, "lands": {n: part["lands"] for n, part in known.items()}, "trouble": ""}
 

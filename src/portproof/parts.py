@@ -233,7 +233,7 @@ def _read_stock(found: dict) -> dict[str, Stock]:
     return {n: Stock(n, str(p["name"]), str(p["size"]), str(p["text"]), lands.get(p["footprint"], ())) for n, p in found["parts"].items()}
 
 
-_KNOWN = "C25744"  # 一定查得到的编号：连它也没有查到，就是没有联网
+_SHOP_ONLY = "C2295", "C8304"  # 商城里有、客户端自带的元件库里没有的。一个都查不到，就是没有联网，回答的是自带的那份
 
 
 @dataclass
@@ -252,11 +252,11 @@ class Catalogue:
             return
         self.say(f"到嘉立创的元件库查图上写着的 {len(wanted)} 种立创商城编号，只发编号")
         try:
-            reply = eda.look_up(self.client, sorted({*wanted, _KNOWN}, key=natural_key))
+            reply = eda.look_up(self.client, [n for n in wanted if n not in _SHOP_ONLY] + [*_SHOP_ONLY])  # 固定的放在最后：查到它们时还连着网，前面的也都是到商城查的
         except eda.ClientError as exc:
             self.trouble = f"查询时客户端出错了（{str(exc)[:200]}）"
             return
-        if reply["trouble"] or not reply["parts"]:
+        if reply["trouble"] or not any(n in reply["parts"] for n in _SHOP_ONLY):
             self.trouble = f"嘉立创的元件库查不了，多半是没有联网，或者客户端在“全离线”模式{'（' + str(reply['trouble'])[:200] + '）' if reply['trouble'] else ''}"
             return
         self.found |= _read_stock(reply)

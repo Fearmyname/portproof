@@ -647,6 +647,7 @@ def read_schematic(client: Client, index: Path) -> dict:
 _LOOK_UP = """
 const parts = {}, lands = {};
 const work = async () => {
+  if (eda.sys_Environment?.isOfflineMode?.()) return { parts, lands, trouble: '' };
   const library = await eda.lib_LibrariesList.getSystemLibraryUuid();
   for (let k = 0; k < numbers.length; k += 50) {
     for (const found of await eda.lib_Device.getByLcscIds(numbers.slice(k, k + 50)) || []) {
@@ -673,6 +674,9 @@ def look_up(client: Client, numbers: list[str]) -> dict:
     """到嘉立创的元件库里查立创商城编号，发出去的只有编号。70 个编号大约 2 秒。
 
     返回 {"parts": {编号: {name, size, text, footprint}}, "lands": {封装: [[焊盘号, 左, 下, 右, 上（mil）, 有没有孔], …]}, "trouble": 没有查成的原因}。查不到的编号不在里面。
+
+    没有联网时，客户端自己会改成“全离线”，由自带的元件库回答。那份又旧又缺，不能拿来核对，所以这时不问，一个也不返回。
+    窗口打开以后才断网的，这里看不出来，见 parts.Catalogue。
     """
     seconds = 30 + len(numbers) // 10
     return client.ask(f"const numbers = {json.dumps(numbers)}, seconds = {seconds};{_LOOK_UP}", seconds + 30)

@@ -165,10 +165,10 @@ def test_where_it_cannot_be_told_nothing_is_said():
 
 
 class Shop:
-    """只会查编号的客户端。"""
+    """只会查编号的客户端。online 为假：没有联网，回答的是客户端自带的元件库，里面没有只在商城里才有的那两个。"""
 
-    def __init__(self, parts=(), trouble="", error=None):
-        self.parts, self.trouble, self.error, self.asked = dict(parts), trouble, error, []
+    def __init__(self, parts=(), trouble="", error=None, online=True):
+        self.parts, self.trouble, self.error, self.asked = dict(parts) | dict.fromkeys(["C2295", "C8304"] if online else [], ""), trouble, error, []
 
     def ask(self, source, seconds):
         self.asked.append(json.loads(source.split("numbers = ")[1].split(", seconds")[0]))
@@ -178,22 +178,27 @@ class Shop:
 
 
 def test_only_numbers_leave_the_computer_and_each_only_once():
-    shop, said = Shop({"C25744": "阻值:10kΩ", "C17": "阻值:1kΩ"}), []
+    shop, said = Shop({"C17": "阻值:1kΩ"}), []
     catalogue = Catalogue(shop, say=said.append)
     catalogue.look_up(["C17", "C999"])
     catalogue.look_up(["C999", "C17"])
-    assert shop.asked == [["C17", "C999", "C25744"]] and set(catalogue.found) == {"C17", "C25744"} and not catalogue.trouble
-    catalogue.look_up(["C5"])
-    assert shop.asked[1:] == [["C5", "C25744"]] and len(said) == 2 and all("只发编号" in text for text in said)  # 发之前先说一声
+    assert shop.asked == [["C17", "C999", "C2295", "C8304"]] and set(catalogue.found) == {"C17", "C2295", "C8304"} and not catalogue.trouble
+    catalogue.look_up(["C8304", "C9000", "C5"])
+    assert shop.asked[1:] == [["C5", "C9000", "C2295", "C8304"]] and len(said) == 2 and all("只发编号" in text for text in said)  # 发之前先说一声；固定的两个放在最后问
 
 
-@pytest.mark.parametrize("shop, words", [(Shop(), "没有联网"), (Shop(trouble="等了 30 秒没有回答"), "等了 30 秒没有回答"), (Shop(error=eda.WindowGone("窗口没了")), "窗口没了")])
+@pytest.mark.parametrize("shop, words", [
+    (Shop(online=False), "没有联网"),  # “全离线”：什么都没有问
+    (Shop({"C17": "阻值:1kΩ", "C25744": "阻值:10kΩ"}, online=False), "没有联网"),  # 窗口打开以后才断网：回答的是自带的元件库
+    (Shop(trouble="等了 30 秒没有回答"), "等了 30 秒没有回答"),
+    (Shop(error=eda.WindowGone("窗口没了")), "窗口没了"),
+])
 def test_a_shop_out_of_reach_is_not_a_missing_part(shop, words):
-    """一个都查不到，连一定有的那个也没有，是没有联网，不能说编号查不到。"""
+    """没有联网，不能说编号在商城里查不到，也不能拿客户端自带的元件库来核对：真客户端里试过，1107 个器件有 387 个在里面查不到，还有封装画得不一样、把对的编号说成装不上的。"""
     catalogue = Catalogue(shop)
     catalogue.look_up(["C17"])
     catalogue.look_up(["C18"])
-    assert words in catalogue.trouble and len(shop.asked) == 1
+    assert words in catalogue.trouble and not catalogue.found and len(shop.asked) == 1
 
 
 def test_the_question_is_put_in_the_window_that_is_already_open(tmp_path):
@@ -305,16 +310,22 @@ def test_numbers_the_user_filled_in_later_are_checked_too(c1, tmp_path):
 
 
 @needs_c1
-def test_without_the_shop_the_numbers_are_kept_and_that_is_said(c1, tmp_path, monkeypatch):
+@pytest.mark.parametrize("words", ["查询时客户端出错了（断线了）", "嘉立创的元件库查不了，多半是没有联网"])
+def test_without_the_shop_the_numbers_are_kept_and_that_is_said(c1, tmp_path, monkeypatch, words):
+    """出错了，或者没有联网、回答的是客户端自带的元件库：里面说对不上的不能信，编号一个也不动。"""
     c1.library["C25741"]["text"] = "阻值:47kΩ"
+    ask = c1.ask
 
     def gone(source, seconds):
-        raise eda.ClientError("断线了")
+        if "断线了" in words:
+            raise eda.ClientError("断线了")
+        reply = ask(source, seconds)
+        return reply | {"parts": {n: part for n, part in reply["parts"].items() if n not in ("C2295", "C8304")}}
 
     monkeypatch.setattr(c1, "ask", gone)
     result = c1.migrate(tmp_path / "a")
     found = checked(result.data)
-    assert result.data["verdict"] == "PASS" and found["status"] == "skip" and "没有核对：查询时客户端出错了（断线了）" in found["summary"] and "自己对一遍" in found["summary"]
+    assert result.data["verdict"] == "PASS" and found["status"] == "skip" and f"没有核对：{words}" in found["summary"] and "自己对一遍" in found["summary"]
     assert numbers_in(result.project)["R3"] == "C25741" and result.data["schematic"]["parts"]["trouble"]
     valid(result.data, certificate.schema())
 
@@ -367,7 +378,7 @@ def small(tmp_path, *items):
 def test_a_rejected_number_is_kept_under_another_name(tmp_path):
     """图上的参数正好就叫 Supplier Part：改个名字留着，两边都不能再出现在 BOM 认的名称下面。"""
     board, design = small(tmp_path, drawn("R1", 100, **{"Supplier Part": "C17", "Supplier": "LCSC"}))
-    report = check_parts(board, design, Catalogue(Shop({"C17": "阻值:1kΩ", "C25744": "阻值:10kΩ"})))
+    report = check_parts(board, design, Catalogue(Shop({"C17": "阻值:1kΩ"})))
     assert [(f.number, f.status, f.designators, f.reasons) for f in report.findings] == [("C17", WRONG, ["R1"], ["图上标的是 10 kΩ"])]
     for rejected, names in ((frozenset(), {"Supplier Part": "C17"}), (report.rejected, {"Supplier Part (Altium)": "C17"})):
         design.rejected = rejected
@@ -381,7 +392,7 @@ def test_a_rejected_number_is_kept_under_another_name(tmp_path):
 
 def test_a_part_that_is_not_on_the_board_is_only_mentioned(tmp_path):
     board, design = small(tmp_path, drawn("R1", 100, "1K", LCSC="C17"), drawn("R2", 200, "4.7K", LCSC="C17"))
-    report = check_parts(board, design, Catalogue(Shop({"C17": "阻值:1kΩ", "C25744": "阻值:10kΩ"})))
+    report = check_parts(board, design, Catalogue(Shop({"C17": "阻值:1kΩ"})))
     assert [(f.status, f.designators) for f in report.findings] == [(DOUBT, ["R2"]), (GOOD, ["R1"])] and not report.rejected
     assert report.findings[0].line == "C17（1 kΩ）写在 R2 上：图上标的是 4.7 kΩ；板上没有这个器件"
 

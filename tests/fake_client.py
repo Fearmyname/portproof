@@ -19,7 +19,7 @@ from portproof import client as eda, eprj3, migrate
 from portproof.artwork import Source, board_contours
 from portproof.cases import default_data_dir, load_cases
 from portproof.ir import UNITS_PER_MIL, from_mm, mm
-from portproof.parts import _KINDS, _PREFIXES, board_lands, marked
+from portproof.parts import _KINDS, _PREFIXES, _SHOP_ONLY, board_lands, marked
 from portproof.pcbdoc import read_pcbdoc
 from portproof.precheck import _iter_files, align, load_sources
 from portproof.reference import read_fab
@@ -88,7 +88,7 @@ class FakeClient:
         self.asked.append(numbers)
         if self.library is None:
             self.library = as_drawn(self.board, migrate.nearby_schematic(Path(self.board.path), self.board).design)
-        known = {n: self.library[n] for n in numbers if n in self.library} | {"C25744": self.library.get("C25744", {"name": "0402WGF1002TCE", "size": "0402", "text": "阻值:10kΩ", "lands": []})}
+        known = {n: self.library.get(n, {"name": "", "size": "", "text": "", "lands": []}) for n in numbers if n in self.library or n in _SHOP_ONLY}
         return {"parts": {n: {k: part[k] for k in ("name", "size", "text")} | {"footprint": n} for n, part in known.items()}, "lands": {n: part["lands"] for n, part in known.items()}, "trouble": ""}
 
     def run(self, index, source):

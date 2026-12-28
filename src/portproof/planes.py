@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from .ir import UNITS_PER_MIL, Board, encloses, flatten, joins
 from .notes import ASSUMED, CHANGED, LOST, Notes
-from .scope import first_match, rule_length, rules_of, subject
+from .scope import Objects, first_match, rule_length, rules_of
 
 
 class PlaneError(RuntimeError):
@@ -147,12 +147,12 @@ def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[Pl
     from shapely.prepared import prep
 
     regions = [(net, prep(shape.buffer(1))) for net, shape in areas]
-    connect, clearance = rules_of(board, "PlaneConnect"), rules_of(board, "PlaneClearance")
+    connect, clearance, objects = rules_of(board, "PlaneConnect"), rules_of(board, "PlaneClearance"), Objects(board)
     out = []
     holes = [("pad", p) for p in board.pads if p.hole > 0] + [("via", v) for v in board.vias if v.hole > 0 and v.passes(layer)]
     recorded = {"pad": any(p.planes for p in board.pads), "via": any(v.planes for v in board.vias)}
     for kind, obj in holes:
-        item, here = subject(board, obj, kind), [(f"{kind}s", obj.index)]
+        holds, here = objects.on(obj), [(f"{kind}s", obj.index)]
         slot, angle = 0, 0.0
         square = kind == "pad" and obj.hole_shape == "square"
         if kind == "pad" and (obj.slot or square):
@@ -168,7 +168,7 @@ def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[Pl
         if same and joins(obj, layer):
             if square:
                 notes.add(ASSUMED, "接着内电层的方孔，散热连接按圆孔、槽孔画（没有样本核对过）", at=here)
-            rule = first_match(connect, item, notes)
+            rule = first_match(connect, holds, notes)
             if rule is None:
                 notes.add(ASSUMED, "没有适用的内电层连接规则的孔，按直接连接处理", at=here)
                 out.append(PlaneHole(*place, "direct"))
@@ -186,7 +186,7 @@ def plane_holes(board: Board, layer: int, notes: Notes | None = None) -> list[Pl
                     notes.add(ASSUMED, "连线不是 4 根的散热连接，连线方向没有核对过", at=here)
                 out.append(PlaneHole(*place, "relief", relief=relief))
                 continue
-        rule = first_match(clearance, item, notes)
+        rule = first_match(clearance, holds, notes)
         if rule is None:
             notes.add(ASSUMED, "没有适用的内电层间距规则的孔，按 20 mil 处理", at=here)
         out.append(PlaneHole(*place, "clear", clearance=rule_length(rule, "CLEARANCE") if rule else 20 * UNITS_PER_MIL, square=square))

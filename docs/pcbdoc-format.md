@@ -283,7 +283,7 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 
 | 离什么 | 多远 |
 |---|---|
-| 禁止布线的走线、圆弧、填充、区域 | 按间距规则。1800 处里，比规则近的只有 4 块板子上的 46 处（B21、B6、C4、X80），原因没有查清，转换时照实际的距离写。规则可以专门说它们：`IsKeepOut`（C3 是 0 mil，X74 是 11.8 mil），或者 `OnLayer('Keep-Out Layer')`（X73） |
+| 禁止布线的走线、圆弧、填充、区域 | 按间距规则。1800 处里，比规则近的只有 4 块板子上的 46 处（B21、B6、C4、X80），原因没有查清，转换时照实际的距离写。规则可以专门说它们：`IsKeepOut`（C3 是 0 mil，X74 是 11.8 mil），或者 `OnLayer('Keep-Out Layer')`（X73）。带着网络的，同一个网络的铺铜不躲它：S2 有 7 块带着 GND，灌好的 GND 铜皮全都盖在上面，别的板子没有这样的 |
 | 铺铜挖空（KIND 为 1 的区域），封装里带的也算 | 0，贴着边灌 |
 | 板内的开槽 | 按“板边间距”规则；没有这条规则时按总的间距规则 |
 | 板边 | 按“板边间距”规则；没有这条规则时不管，外框画到板边就灌到板边，有 33 块是这样 |
@@ -316,7 +316,7 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 **哪些孔连着，文件里也有记录。** 过孔第 58 字节、焊盘子记录 5 第 94 字节起的 u16，一位一个内电层，最低位是编号 39 的那层，1 为连着。网络相同、位置也在分区里，这一位却是 0 的，Altium 输出时照样避让：V20 有两个这样的过孔。
 反过来不一定：C2、C3 有 8 个焊盘这一位是 1，网络却与内电层不同，原厂是避让的。所以两个条件都满足才算连着。23 块有内电层的板子、一万多个过孔，这样判断没有一处与原厂文件矛盾。
 
-规则按 PRIORITY 从小到大找第一条作用范围匹配的。C3 就需要这样判断：安装孔 MH1–MH4 有一条单独的 PlaneConnect 规则，写着直接连接，优先于对全部对象的散热连接。
+规则按 PRIORITY 从小到大找第一条作用范围匹配的。C3 就需要这样判断：安装孔 MH1–MH4 有一条单独的 PlaneConnect 规则，写着直接连接，优先于对全部对象的散热连接。S1 的安装孔另有一条 PlaneClearance，范围写成 `PadIsPlated = 'False'`，让开 0.5 mm，别的孔让开 0.23 mm。作用范围还能怎么写，见[规则、类别与差分对](#规则类别与差分对)。
 
 **核对。** C2、C3 的原厂内电层 Gerber 是负片，闪光就是挖掉的图案。5 个内电层推出 2624 个图案，位置、尺寸（都在 0.002 mm 以内）和种类与原厂的闪光一一对应，不多不少，这项核对在 `tests/test_cases.py` 里。算出的铜皮再与原厂相减，没有超过 25 µm 的差别。
 
@@ -328,7 +328,7 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 - **按面积缩放的锡膏规则：** PasteMaskExpansion 里 PERCENT 不为 0 的，写的是开窗面积比焊盘大百分之几，负数是缩小，这时 EXPANSION 写着 0。四边各挪同样多，使长乘宽正好变成那么多：V20 的天线 U9，1.8 × 1.5 mm 的焊盘，PERCENT 是 −12，每边缩 0.0506 mm。20 个焊盘这样算出来的，与记录里存的、原厂锡膏文件画的都相同。
 - **照规则算的可以拿存的数核对：** 模式为 1 的焊盘、过孔，记录里存着 Altium 算好的结果。187 块板子里，除了从孔边算起和盖油的（存的是另外的含义），十几万处都与照规则算的相同。
 - **焊盘、过孔自己的设置：** 见 [Pads6](#pads6) 和 [Vias6](#vias6)。模式为手动时用记录里的值，盖油标志优先于扩展量。C1、C3 里不开窗的焊盘，扩展量写成 −1000 mm 或 −99999 mil。
-- **铜皮单独设置的开窗：** 走线、圆弧、填充、区域默认不开窗，设置过的在 ExtendedPrimitiveInformation 存储区里有一条属性记录：PRIMITIVEOBJECTID（如 Region）和 PRIMITIVEINDEX 指明是哪个图元，TYPE 为 Mask，SOLDERMASKEXPANSIONMODE、PASTEMASKEXPANSIONMODE 为 None、Rule 或 Manual，手动值在 `…EXPANSION_MANUAL`。C3 有 16 条，是两个芯片引脚的异形铜皮，扩展都是 0。
+- **铜皮单独设置的开窗：** 走线、圆弧、填充、区域默认不开窗，设置过的在 ExtendedPrimitiveInformation 存储区里有一条属性记录：PRIMITIVEOBJECTID（如 Region）和 PRIMITIVEINDEX 指明是哪个图元，TYPE 为 Mask，SOLDERMASKEXPANSIONMODE、PASTEMASKEXPANSIONMODE 为 None、Rule 或 Manual，手动值在 `…EXPANSION_MANUAL`。C3 有 16 条，是两个芯片引脚的异形铜皮，扩展都是 0。禁止布线的图形也可以带着这样的设置，但它不输出到制造文件，开窗也没有：S2 有 7 块，原厂的阻焊文件里都没有。
 - **直接画在阻焊层、锡膏层上的图元**，按普通图元处理。
 
 贴片焊盘只在自己那一面开窗。通孔焊盘和过孔两面都开阻焊窗，不开锡膏窗。圆角矩形扩展后，圆角半径也加上扩展量；直角矩形扩展后仍是直角。铜皮（区域、自定义形状的焊盘）扩展后，拐角是圆的，半径等于扩展量；填充仍是直角。走线和圆弧改的是线宽，加上两倍扩展量：扩展量为负时，半径小的圆弧中间会露出一个小洞（D23）。缩过了头就是不开窗。盲孔只在它到达的那一面开窗，埋孔两面都没有。
@@ -336,6 +336,12 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 **核对。** 这样推出的开窗，C1 有 344 个、C2 有 252 个、C3 有 1422 个，与原厂阻焊层、锡膏层 Gerber 的闪光和区域一一对应，位置、形状、尺寸都一致。现在 `portproof precheck` 改成把四层整个画出来与原厂相减，C1–C3 都没有超出 10 µm 的差别，结果固定在 `tests/test_cases.py` 里。
 
 ## 规则、类别与差分对
+
+**作用范围怎么写。** 除了 `All`、`IsVia`、`InNet('GND')` 这样的条件，还可以拿属性来比：`PadIsPlated = 'False'`（S1）、`AsMM(HoleSize) > 3`、`DrillPair = 'L1 - L2'`、`ObjectKind = 'Via'`。NOT 高于 AND 高于 OR，也有人写 `&&`、`||`、`!`。名称不分大小写，可以用 `*` 和 `?`。焊盘类的成员写成“位号-焊盘号”（X7 的 `R_hs_15-2`），过孔不算焊盘，`PadIsPlated` 对它不成立。`InDrillLayerPair('L1 - L2')` 里写的是钻的两头那两层的名称。
+
+`scope.py` 对一个网络、对一个具体的焊盘或过孔判断成不成立。判断不了的（例如 `InNamedUnion`，或者按过孔模板认的 `IsLinkedToPadViaTemplate`）不当成“不成立”，跳过这一条，并且写进转换说明。
+
+规则可能没有跟着板子改。S1 现在的六层叫 L1、L2、L3、L6、L7、L8，四条过孔规则说的却是 L1–L6、L2–L5、L5–L6、L1–L2，只有最后一条对得上。这时别的过孔在 Altium 里没有规则管，大小随意。
 
 **Rules6。** 每条规则是一条属性记录（记录前有 2 个字节）。公共字段有 NAME、RULEKIND（规则类别，如 Clearance、Width、RoutingVias、DiffPairsRouting）、ENABLED、PRIORITY、SCOPE1EXPRESSION 和 SCOPE2EXPRESSION（作用范围，如 `All`、`InNetClass('Power_Nets')`）。其余字段是各类别自己的参数，值带单位，例如 Width 的 MINLIMIT、MAXLIMIT、PREFEREDWIDTH（Altium 原文就是这个拼写），Clearance 的 GAP。等长规则 MatchedLengths 分两种用法，看几个开关：CHECKNETSINDIFFPAIR 为真，比的是差分对里的两根线；CHECKDIFFPAIRVSDIFFPAIR、CHECKOTHERS 为真，比的是这一组网络互相之间。允许差多少写在 TOLERANCE；USEDELAYUNITS 为真时按延时算，看 DELAYTOLERANCE，单位是 ps。RoutingLayers 按层名写哪些层能布线，层名里没有短横：`TOP LAYER_V5`、`MID LAYER 1_V5`、`BOTTOM LAYER_V5`。
 
@@ -372,7 +378,7 @@ WideStrings6 为每条文字存一份 UTF-16 副本，条数与 Texts6 相同：
 - 开窗的几种情形：从孔边算起的扩展，孔和焊盘形状不同时怎么算，以及 CustomMaskShapes（C4 有 22 条，写的是顶层贴片焊盘在底面的开窗，没有采用）；
 - 画在多层上的铜，在负片内电层上会怎样；
 - 八边形焊盘的画法从 17.1 以后的哪一版开始变的；
-- 内电层上的几种情形，C1–C4 里都没有，转换时会提示：接着内电层的方孔，连线不是 4 根的散热连接，没有存分区、只在 Board6 里有网络名的内电层，以及规则的作用范围里用到 InNet、InNetClass、InComponent、HasFootprint、IsPad、IsVia、All 之外的条件；
+- 内电层上的几种情形，C1–C4 里都没有，转换时会提示：接着内电层的方孔，连线不是 4 根的散热连接，没有存分区、只在 Board6 里有网络名的内电层，以及作用范围判断不了的规则；
 - Pads6 的子记录 2–4，以及子记录 6 里 628 字节之后的部分（全叠层焊盘的各层尺寸）；
 - 线性标注、旧式标注以外的 Dimensions6，以及 Texts（无 6 后缀）等其他存储区。
 

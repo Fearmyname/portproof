@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 
 from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, Arc, Board, Fill, Pad, Rule, Track, Vertex, Via, octagon_cut
 from .notes import ASSUMED, Notes
-from .scope import RuleError, first_match, rule_length, rules_of, subject
+from .scope import Objects, RuleError, first_match, rule_length, rules_of
 
 _SIDES = (TOP_LAYER, BOTTOM_LAYER)
 _SOLDER, _PASTE = {TOP_LAYER: 37, BOTTOM_LAYER: 38}, {TOP_LAYER: 35, BOTTOM_LAYER: 36}  # 铜层 → 同一面的阻焊层、锡膏层
@@ -63,6 +63,7 @@ class Masks:
     def __init__(self, board: Board, notes: Notes | None = None) -> None:
         self.board = board
         self.notes = Notes() if notes is None else notes
+        self._objects = Objects(board)
         self._solder_rules, self._paste_rules = self._usable("SolderMaskExpansion"), self._usable("PasteMaskExpansion")
         solder, paste = (next((r for r in rules if r.scope1.strip().lower() in ("", "all")), None) for rules in (self._solder_rules, self._paste_rules))
         self.default = Opening(self._solder_of(solder), rule_length(paste, "EXPANSION")) if solder and paste and not _share(paste) else None
@@ -164,17 +165,17 @@ class Masks:
             self.notes.add(ASSUMED, "焊盘、过孔的记录里没有开窗设置，按默认规则")
             return self.default, True
         pad = isinstance(obj, Pad)
-        item = subject(self.board, obj, "pad" if pad else "via")
+        holds = self._objects.on(obj)
         solder, paste = setting.solder, setting.paste
         if setting.solder_manual:
             solder = self._from_hole(obj, solder) if setting.from_hole else solder
         else:
-            rule = first_match(self._solder_rules, item, self.notes)
+            rule = first_match(self._solder_rules, holds, self.notes)
             solder = self._solder_of(rule, obj) if rule else solder  # 没有适用的规则时用记录里存的值
             if setting.settled[0] and rule and rule.params.get("SOLDERMASKFROMHOLE", "").upper() != "TRUE":  # 从孔边算起的，存的是规则里的数，不能直接比
                 open_sides = [k for k, side in enumerate(_SIDES) if solder[k] is not None and not setting.tented[k] and (not pad or obj.layer in (side, MULTI_LAYER))]
                 solder = self._agreed(solder, setting.solder, open_sides, obj)
-        if pad and not setting.paste_manual and (rule := first_match(self._paste_rules, item, self.notes)):
+        if pad and not setting.paste_manual and (rule := first_match(self._paste_rules, holds, self.notes)):
             paste = self._paste_of(rule, obj)
             if setting.settled[1] and obj.layer in _SIDES:
                 paste = setting.paste if _share(rule) else self._agreed((paste,), (setting.paste,), [0], obj)[0]
@@ -195,12 +196,12 @@ class Masks:
     def on_copper(self, kind: str, obj) -> list[tuple[int, int]]:
         """走线、圆弧、填充、区域单独设置的开窗：[(阻焊层或锡膏层的 Altium 编号, 扩展量)]。"""
         setting = self._copper.get((kind, obj.index))
-        if setting is None or obj.layer not in _SIDES:
+        if setting is None or obj.layer not in _SIDES or obj.keepout:  # 禁止布线的图形不输出到制造文件，带着开窗设置也不开（S2）
             return []
-        item, out = subject(self.board, obj, kind), []
+        holds, out = self._objects.on(obj), []
         for layers, value, rules in ((_SOLDER, setting.solder, self._solder_rules), (_PASTE, setting.paste, self._paste_rules)):
             if value == "rule":
-                rule = first_match(rules, item, self.notes)
+                rule = first_match(rules, holds, self.notes)
                 if rule and _share(rule):
                     self.notes.add(ASSUMED, "按面积百分比缩放的锡膏规则，用在铜皮上的按不缩放处理（没有样本核对过）", at=[(kind, obj.index)])
                 value = self._expansions(rule)[_SIDES.index(obj.layer)] if rule else 0

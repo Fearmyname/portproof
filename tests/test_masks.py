@@ -114,13 +114,13 @@ def test_pad_drawn_on_the_mask_layer_and_tented_is_not_plotted():
 
 
 def test_scope_that_cannot_be_judged_falls_back_to_the_stored_value():
-    room = [Rule("Room", "SolderMaskExpansion", True, 1, "WithinRoom('R')", params={"EXPANSION": "9mil"}), RULES[1]]
-    board = read(pads=[smd("1", 100)], rules=room)
+    union = [Rule("Union", "SolderMaskExpansion", True, 1, "InNamedUnion('U')", params={"EXPANSION": "9mil"}), RULES[1]]
+    board = read(pads=[smd("1", 100)], rules=union)
     board = replace(board, pads=[replace(board.pads[0], mask=MaskSetting((3 * MIL, 3 * MIL), False))])
     notes = Notes()
     masks = Masks(board, notes)
     assert masks.default is None and masks.opening(board.pads[0]) == Opening((3 * MIL, 3 * MIL), 0)
-    assert any("Room 没有采用" in n and "WithinRoom" in n for n in notes)
+    assert any("Union 没有采用" in n and "InNamedUnion" in n for n in notes)
 
 
 def test_rule_without_an_expansion_is_not_used():
@@ -182,6 +182,8 @@ def test_copper_shapes_with_their_own_openings():
     masks = Masks(board)
     assert [masks.on_copper("regions", r) for r in board.regions] == [[(37, 4 * MIL)], [(38, 2 * MIL), (36, 0)]]
     assert masks.on_copper("fills", board.regions[0]) == []
+    # 禁止布线的区域不输出到制造文件，带着开窗设置也不开窗：S2 有 7 块，原厂文件里都没有
+    assert masks.on_copper("regions", replace(board.regions[0], keepout=True)) == []
 
 
 def test_grown_region_gets_round_corners_and_its_holes_shrink():

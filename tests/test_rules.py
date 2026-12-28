@@ -331,6 +331,24 @@ def test_the_gap_between_pours_and_keepouts_follows_the_rules():
     assert gaps(regions=[Region(0, 1, None, 0, None, False, 0, square(107, 900))])[0] == 3  # 灌好的铜比规则近，按实际的，免得铜落进禁止区
 
 
+def test_copper_of_the_same_net_may_cover_a_keepout():
+    """S2 的底层有一块带着 GND 的禁止布线区，灌好的 GND 铜皮盖在上面。写成禁止铺铜，重灌以后就断开了。"""
+    square = lambda a, b: tuple(Vertex(*mils(x, y)) for x, y in ((a, a), (b, a), (b, b), (a, b)))
+    kept = lambda net: Region(0, 1, net, None, None, True, 0, square(400, 450))
+    pour = lambda k, net, a, b: Polygon(k, f"P{k}", 1, net, "Solid", k, square(a, b))
+
+    def forbidden(region, *pours):
+        made = replace(board(clearance("Clearance", 1, 10), polygons=pours), regions=[region])
+        _, conv, docs = converted(made)
+        return {t for r in records(docs, "PCB", "REGION") for t in r.body["prohibitType"]}, [t for t in conv.notes if "带着网络的禁止布线区" in t]
+
+    everything = {"TRACK", "VIA", "FILL", "COPPER"}
+    ground, supply = NETS.index("GND"), NETS.index("VCC")
+    assert forbidden(kept(ground), pour(0, ground, 100, 900)) == ({"TRACK", "VIA"}, ["带着网络的禁止布线区，旁边的铺铜都是同一个网络的，在 Altium 里不用躲它，没有写成禁止铺铜"])
+    assert forbidden(kept(None), pour(0, ground, 100, 900)) == forbidden(kept(supply), pour(0, ground, 100, 900)) == (everything, [])
+    assert forbidden(kept(ground), pour(0, ground, 100, 900), pour(1, supply, 455, 800)) == (everything, [])  # 旁边还有别的网络的，照样要躲
+
+
 def test_rules_reach_the_project_file():
     made = board(clearance("HV", 1, 50, "InNet('HV')"), clearance("Clearance", 2, 6), rule("PlaneClearance", "Plane", 1, CLEARANCE="20mil"), classes={"Power": ["GND"]}, pairs=[("D", "D_P", "D_N")], planes=True)
     pcb = next(d for d in convert(made).documents if d.doc_type == "PCB")
@@ -433,13 +451,59 @@ def test_blind_and_buried_vias_take_their_own_size_rule():
     made = replace(board(*rules), vias=[Via(0, 0, *mils(100, 100), 9 * MIL, 4 * MIL, 1, 2, layers=(1, 2)), Via(1, 0, *mils(200, 100), 20 * MIL, 4 * MIL, 1, 32)])
     notes = Notes()
     out = translate(made, COPPERS, notes)
-    assert out.spans == {"blind": "Blind"} and [(n, d) for k, n, d, _ in out.rules if k == "RADIUS"] == [("Thru", True), ("Blind", False)] and not [t for t in notes if "没有迁移" in t]
+    assert out.spans == {(1, 2): "Blind"} and [(n, d) for k, n, d, _ in out.rules if k == "RADIUS"] == [("Thru", True), ("Blind", False)] and not [t for t in notes if "没有迁移" in t]
     blinds = next(r.body for r in records(converted(made)[2], "PCB", "RULE") if json.loads(r.id)[1] == "BLIND")["ruleContext"]["blinds"]["content"]
     assert [(b["name"], b["viaSizeRule"]) for b in blinds] == [("L1-L2", "Blind")]
     out, notes = translated(size("Any", 1, "InDrillLayerPair('Top - Bottom')", 20))  # 盲测 15 号：说的就是通孔
     assert [(n, d) for k, n, d, _ in out.rules if k == "RADIUS"] == [("Any", True)] and not list(notes)
-    out, notes = translated(size("Tiny", 1, "IsMicroVia", 8))
-    assert not [r for r in out.rules if r[0] == "RADIUS"] and [t for t in notes if "过孔规则 Tiny 没有迁移" in t]
+    notes = Notes()  # 说不准的：孔的大小也不合，不能当成归它管
+    out = translate(replace(made, rules=[size("Tiny", 1, "IsMicroVia", 8), size("Any", 2, "All", 9)]), COPPERS, notes)
+    assert out.spans == {(1, 2): "Any"} and [t for t in notes if "过孔规则 Tiny 没有迁移" in t]
+
+
+def test_each_kind_of_blind_via_takes_the_rule_that_governs_it():
+    size = lambda name, priority, scope, d: rule("RoutingVias", name, priority, scope, MINWIDTH=f"{d}mil", WIDTH=f"{d}mil", MAXWIDTH=f"{d}mil", MINHOLEWIDTH="4mil", HOLEWIDTH="4mil", MAXHOLEWIDTH="4mil")
+    via = lambda k, net, d, layers: Via(k, net, *mils(100 * k, 100), d * MIL, 4 * MIL, *((layers[0], layers[-1]) if layers else (1, 32)), layers=layers)
+    radius = lambda out: {n: (d, c["minRadius"], c["defRadius"], c["maxRadius"]) for k, n, d, c in out.rules if k == "RADIUS"}
+    vias = [via(0, 0, 8, (1, 2)), via(1, 0, 8, (1, 2)), via(2, 0, 20, (2, 32)), via(3, 0, 20, ()), via(4, 0, 12, (39, 32))]
+
+    def drilled(*rules):
+        notes = Notes()
+        return translate(replace(board(*rules), vias=vias), COPPERS, notes), notes
+
+    # S1：规则按钻的层对写，还是改版之前的，只有一条对得上现在的板子。别的过孔在 Altium 里没有规则管，不能拿客户端的默认值去查
+    out, notes = drilled(size("Old", 1, "InDrillLayerPair('L1 - L6')", 30), size("Micro", 2, "InDrillLayerPair('Top - Mid')", 8))
+    assert out.spans == {(1, 2): "Micro", (2, 32): "过孔大小不限", (39, 32): "过孔大小不限_2"}
+    assert radius(out) == {"过孔大小不限": (True, 0.5, 10, 5000), "Micro": (False, 4, 4, 4), "过孔大小不限_2": (False, 0.5, 6, 5000)} and not [t for t in notes if "过孔规则" in t]
+    # V17：两条规则按网络分，这一种盲孔全是 GND，就用 GND 那条
+    out, _ = drilled(size("Shield", 1, "IsVia And InNet('GND')", 8), size("Rest", 2, "Not (IsVia And InNet('GND'))", 20))
+    assert out.spans[1, 2] == "Shield" and radius(out)["Rest"][0] is True
+    # X81：前一条说不准，过孔的大小只合它，不合后面确定的那条
+    out, notes = drilled(size("Micro", 1, "IsMicroVia", 8), size("Rest", 2, "All", 20))
+    assert out.spans == {(1, 2): "Micro", (2, 32): "Rest", (39, 32): "Rest"} and [t for t in notes if "过孔规则 Micro 的作用范围判断不了：IsMicroVia。照过孔的大小" in t]
+    # V18：同一种盲孔里有两种大小，各归一条。客户端一种只能指定一条，合成一条，两种都不报错
+    vias = [via(k, 0, d, (1, 2)) for k, d in enumerate((8, 8, 14))]
+    out, notes = drilled(size("Micro", 1, "IsLinkedToPadViaTemplate('v8')", 8), size("Rest", 2, "All", 14))
+    assert out.spans == {(1, 2): "Micro、Rest"} and radius(out)["Micro、Rest"] == (False, 4, 4, 7) and [t for t in notes if "Micro、Rest 管着同一种盲孔" in t]
+
+
+def test_layers_with_their_own_width_rule_share_one():
+    """V17：射频层一条，别的层一条，哪一条都管不到所有的层。"""
+    width = lambda name, priority, scope, w: rule("Width", name, priority, scope, MINLIMIT=f"{w}mil", PREFEREDWIDTH=f"{w}mil", MAXLIMIT=f"{w}mil")
+    out, notes = translated(width("RF", 1, "OnLayer('Bottom')", 4), width("Rest", 2, "Not OnLayer('Bottom')", 6))
+    (name, default, content), = [(n, d, c) for k, n, d, c in out.rules if k == "TRACK"]
+    assert (name, default) == ("Rest、RF", True) and content["track"]["isOpen"] and [(c["layerId"], c["stroDef"]) for c in content["track"]["content"]] == [(1, 6), (15, 6), (2, 4)]
+    assert not [t for t in notes if "线宽规则" in t] and out.used >= {"RF", "Rest"}
+
+
+def test_what_no_rule_covers_is_not_left_to_the_defaults_of_the_client():
+    """客户端缺了哪一类规则，就拿自己的默认值去查，报出一堆原设计没有的违规。"""
+    lines = [track(k, 0, 1, (100, 100 * k), (300, 100 * k), width=w) for k, w in enumerate((7, 7, 20))]
+    out = translate(replace(board(clearance("Clearance", 1, 6)), tracks=lines), COPPERS, Notes())
+    by = {k: (n, d, c) for k, n, d, c in out.rules}
+    assert by["TRACK"][:2] == ("线宽不限", True) and by["TRACK"][2]["track"]["content"][0] == {"layerId": 1, "stroMin": 1, "stroDef": 7, "stroMax": 10000}
+    assert by["RADIUS"][:2] == ("过孔大小不限", True) and by["OTHER"][2]["holeClearance"] == by["OTHER"][2]["deviceClearance"] == 0
+    assert not translated()[0].rules  # 源文件里一条规则都没有的，不知道原来怎样，用客户端自己的
 
 
 def test_every_pad_is_in_the_class_of_all_pads():

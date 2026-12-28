@@ -2,6 +2,7 @@
 
     python tools/client_import.py 板子.PcbDoc --gerber 原厂文件夹
     python tools/client_import.py D15 D16 --cases-file tests/blind2.toml     # 用例编号，先用 portproof fetch 下载
+    python tools/client_import.py S2 --file cases/S2/ascii/ASCII_LimeSDR-USB_1v4.PcbDoc     # 导入同版的 ASCII 文件，照二进制的那份核对
 
 需要嘉立创EDA 专业版 4.1.128，离线或半离线模式；更早的版本没有试过。
 导入的选项都取对它有利的：过孔阻焊跟随原设计；板框先取“机械层 1”，对不上再取“Keepout 层”，留下差异少的那一份。
@@ -62,8 +63,8 @@ def import_board(app: eda.Client, source: Path, folder: Path, outline: str) -> P
     return next(folder.rglob("*.eprj3")).parent
 
 
-def measure(app: eda.Client, source: Path, fab: Path | None, folder: Path) -> dict:
-    """导入、核对，把差异少的那一份留在 folder 里，返回它的证书。"""
+def measure(app: eda.Client, source: Path, fab: Path | None, folder: Path, given: Path | None = None) -> dict:
+    """导入、核对，把差异少的那一份留在 folder 里，返回它的证书。given：交给客户端导入的文件，默认就是 source。"""
     if folder.exists():
         if not (folder / MARK).is_file():
             raise SystemExit(f"{folder} 已经存在，不是本脚本写的，请换个地方（-o）")
@@ -73,7 +74,7 @@ def measure(app: eda.Client, source: Path, fab: Path | None, folder: Path) -> di
         for outline, name in OUTLINES.items():
             place = Path(temp) / outline
             place.mkdir()
-            cert = verify(board, source, import_board(app, source, place, outline), fab=fab, client=app)
+            cert = verify(board, source, import_board(app, given or source, place, outline), fab=fab, client=app)
             tried.append((sum(c.status == "fail" for c in cert.checks), len(tried), outline, cert))
             if next(c for c in cert.checks if c.key == "outline").status != "fail":
                 break  # 板框对上了，不用再试另一种
@@ -88,9 +89,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("targets", nargs="+", metavar="文件或用例", help="PcbDoc 路径，或用例编号")
     parser.add_argument("--gerber", type=Path, help="原厂 Gerber 和钻孔所在的文件夹；默认在 PcbDoc 附近找，用例用它自己的")
+    parser.add_argument("--file", type=Path, help="交给客户端导入的文件，例如同版的 ASCII 导出；核对仍照目标里的二进制 PcbDoc。只能配一个目标")
     parser.add_argument("--cases-file", type=Path, help="测试工程清单，默认 tests/cases.toml")
     parser.add_argument("-o", "--out", type=Path, default=ROOT / "out" / "client-import", help="输出目录")
     args = parser.parse_args()
+    if args.file and (len(args.targets) != 1 or not args.file.is_file()):
+        parser.error("--file 只能配一个目标" if args.file.is_file() else f"找不到 {args.file}")
     cases, failed = load_cases(args.cases_file), 0
     with eda.Client() as app:
         print(f"嘉立创EDA 专业版 {app.version}")
@@ -103,7 +107,7 @@ def main() -> int:
             if fab is None:
                 found = find_fab(source, read_pcbdoc(source))[0]
                 fab = found.path if found else None
-            data = measure(app, source, fab, args.out / (case.id if case else source.stem))
+            data = measure(app, source, fab, args.out / (case.id if case else source.stem), args.file)
             wrong = [c for c in data["checks"] if c["status"] == "fail"]
             failed += data["verdict"] != "PASS"
             print(f"\n{target}：{certificate.VERDICTS[data['verdict']]}（板框取自{data['outline']}；参照：{data['reference']['note']}）")

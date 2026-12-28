@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import fnmatch
 import math
 import re
 from collections import Counter, defaultdict
@@ -18,29 +17,14 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 
 from .eprj3 import num
-from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, UNITS_PER_MIL, Board, Pad, Polygon, Rule, default_layer_name, flatten, is_copper, is_plane
+from .ir import BOTTOM_LAYER, MULTI_LAYER, TOP_LAYER, UNITS_PER_MIL, Board, Pad, Polygon, Rule, Via, default_layer_name, flatten, is_copper, is_plane
 from .notes import CHANGED, PENDING, Notes
-from .scope import RuleError, rule_length, rules_of
+from .scope import (COPPER, FILL, HOLE, KIND_WORDS, LAYERED, LINE, OUTLINE, ROWS, SLOT, SMD, SMD_TEST, TEXT, TH, TH_TEST, TRACK, VIA, Compare, Objects, RuleError, Scopes, _encloses, judge,
+                    rule_length, rules_of)
 
-# 间距表的行，顺序是客户端的（接口 getCurrentRuleConfiguration 给出的名称）。列是前 12 个
-ROWS = ("Track", "SMD Pad", "TH Pad", "SMD Test Point", "TH Test Point", "Via", "Fill Region/Teardrop", "Copper/Plane Zone", "Slot Region", "Line", "Text/Image", "Board Outline", "Hole")
-TRACK, SMD, TH, SMD_TEST, TH_TEST, VIA, FILL, COPPER, SLOT, LINE, TEXT, OUTLINE, HOLE = range(13)
 # Altium 间距表里的对象是哪几行
 _OBJECTS = {"Track": (TRACK, LINE), "Arc": (TRACK, LINE), "SMDPad": (SMD, SMD_TEST), "THPad": (TH, TH_TEST), "Via": (VIA,), "Fill": (FILL,), "Region": (FILL,), "Poly": (COPPER,),
             "Text": (TEXT,), "Hole": (HOLE,), "OutlineEdge": (OUTLINE, SLOT)}
-# 只看对象种类就能判断的条件，对哪几行成立
-_KINDS = {"istrack": (TRACK, LINE), "isarc": (), "ispad": (SMD, TH, SMD_TEST, TH_TEST), "isthrupin": (TH, TH_TEST), "issmtpin": (SMD, SMD_TEST), "isvia": (VIA,), "isfill": (FILL,),
-          "isregion": (FILL,), "ispoly": (COPPER,), "ispolygon": (COPPER,), "inpoly": (COPPER,), "inpolygon": (COPPER,), "istext": (TEXT,)}
-_KIND_WORDS = r"\b(?:" + "|".join(_KINDS) + r"|objectkind)\b"
-_SPANS = {"isthruvia": "thru", "isblindvia": "blind", "isburiedvia": "buried", "ismicrovia": "micro"}
-_OBJECT_KINDS = {"track": (TRACK, LINE), "pad": (SMD, TH, SMD_TEST, TH_TEST), "via": (VIA,), "fill": (FILL,), "region": (FILL,), "poly": (COPPER,), "text": (TEXT,), "component": ()}
-# 只有个别对象才符合的条件。判断一条规则对一般的对象成不成立时当作不符合：“某网络，但某个器件除外”就等于“某网络”，例外的部分写进转换说明
-_RARE = {"incomponent", "incomponentclass", "hasfootprint", "withinroom", "touchesroom", "inpadclass", "inviaclass", "iscomponentvia", "isstitchingvia", "innamedpolygon", "isnamedpolygon",
-         "inpolygonclass", "iskeepout", "isnettiecomponent", "inanycomponent", "inxsignal", "inxsignalclass", "inregion", "istestpoint", "component", "footprint"}
-_POURS = {"innamedpolygon", "isnamedpolygon", "inpolygonclass"}
-_NAMED = r"\b(?:" + "|".join(_POURS) + r")\b"
-_LAYERS = {"onlayer", "existsonlayer", "ontoplayer", "onbottomlayer", "onmid", "onouterlayer", "oncopper", "onsignal"}
-_LAYERED = r"\b(?:" + "|".join(_LAYERS) + r")\b"
 MAX_PAIRS = 3000  # 一对一对指定间距的网络，最多写这么多对
 
 TITLES = {"Clearance": "间距", "Width": "线宽", "RoutingVias": "过孔", "DiffPairsRouting": "差分对", "PolygonConnect": "铺铜连接", "PlaneConnect": "内电层连接",
@@ -59,326 +43,6 @@ _ALTIUM_ONLY = {"FanoutControl", "RoutingTopology", "RoutingCorners", "RoutingPr
 _AS_CREATED = {"HoleSize": {"MINLIMIT": 1, "MAXLIMIT": 100}, "Height": {"MINHEIGHT": 0, "MAXHEIGHT": 1000}, "SilkToSilkClearance": {"SILKTOSILKCLEARANCE": 10}, "MinimumSolderMaskSliver": {"MINSOLDERMASKWIDTH": 10},
                "SilkToSolderMaskClearance": {"MINSILKSCREENTOMASKGAP": 10}, "SilkscreenOverComponentPads": {"MINSILKSCREENTOMASKGAP": 10}, "NetAntennae": {"NETANTENNAETOLERANCE": 0}}  # 新建板子时自带的值，mil
 _NO_LIMIT = 10000  # 上限到了 254 mm，就等于没有限制，mil
-
-
-# ---- 作用范围：对一个网络、一种对象成不成立，说不准时是 None ----
-
-_TOKEN = re.compile(r"""\s*(?:
-    (?:As(?P<unit>MM|Mils)\s*\(\s*(?P<measure>[A-Za-z_]\w*)\s*\)|(?P<key>[A-Za-z_]\w*))\s*(?P<test><>|<=|>=|=|<|>)\s*(?:'(?P<value>[^']*)'|(?P<flag>true|false)\b|(?P<number>-?[\d.]+)(?![\w.]))
-    |(?P<open>\()|(?P<close>\))|(?P<or>\|\||\bOR\b)|(?P<and>&&|\bAND\b)|(?P<minus>-)|(?P<not>\bNOT\b|!)|(?P<name>[A-Za-z_]\w*)(?:\s*\(\s*'(?P<text>[^']*)'\s*\))?)""", re.IGNORECASE | re.VERBOSE)
-
-
-@dataclass(frozen=True)
-class Compare:
-    """比较，例如 ObjectKind = 'Pad'、AsMM(HoleSize) > 3。"""
-
-    test: str
-    value: str | float  # 数字的单位见 unit；没有写单位的，单位跟着 Altium 当时的设置走，无从知道
-    unit: float | None = None  # 1 是多少内部单位
-
-    def __call__(self, own) -> bool | None:
-        """own：文字；或者长度，内部单位。"""
-        if isinstance(self.value, str) != isinstance(own, str) or (self.unit is None and not isinstance(own, str)):
-            return None
-        a, b = (own.lower(), self.value.lower()) if isinstance(own, str) else (own / self.unit, self.value)
-        return {"=": a == b, "<>": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[self.test]
-
-
-def judge(expression: str, condition: Callable[[str, str | Compare | None], bool | None]) -> bool | None:
-    """求表达式的值。condition 给出单个条件成不成立，不认识的返回 None；写法看不懂时整个算 None。NOT 高于 AND 高于 OR。"""
-    text, tokens, position = expression.strip() or "All", [], 0
-    while text[position:].strip():
-        match = _TOKEN.match(text, position)
-        if not match:
-            return None
-        if match["flag"]:  # IsVia = True 就是 IsVia
-            if (match["flag"].lower() == "true") != (match["test"] == "="):
-                tokens.append(("not", None, None))
-            tokens.append(("name", match["measure"] or match["key"], None))
-        elif match["test"]:
-            unit = {"mm": UNITS_PER_MIL / 0.0254, "mils": UNITS_PER_MIL}[match["unit"].lower()] if match["unit"] else None
-            tokens.append(("name", match["measure"] or match["key"], Compare(match["test"], match["value"] if match["value"] is not None else float(match["number"]), unit)))
-        else:
-            tokens.append((match.lastgroup if match.lastgroup != "text" else "name", match["name"], match["text"]))
-        position = match.end()
-    at = 0
-
-    def peek(kind: str) -> bool:
-        return at < len(tokens) and tokens[at][0] == kind
-
-    def either() -> bool | None:
-        nonlocal at
-        values = [both()]
-        while peek("or"):
-            at += 1
-            values.append(both())
-        return True if True in values else None if None in values else False
-
-    def both() -> bool | None:
-        nonlocal at
-        values = [single()]
-        while peek("and") or peek("minus"):  # All - InNamedPolygon('X')：除了 X 以外的
-            without = peek("minus")
-            at += 1
-            value = single()
-            values.append(value if not without or value is None else not value)
-        return False if False in values else None if None in values else True
-
-    def single() -> bool | None:
-        nonlocal at
-        if peek("not"):
-            at += 1
-            value = single()
-            return None if value is None else not value
-        if peek("open"):
-            at += 1
-            value = either()
-            if not peek("close"):
-                raise SyntaxError
-            at += 1
-            return value
-        if not peek("name"):
-            raise SyntaxError
-        _, name, argument = tokens[at]
-        at += 1
-        return condition(name.lower(), argument)
-
-    try:
-        value = either()
-    except SyntaxError:
-        return None
-    return value if at == len(tokens) else None
-
-
-class Scopes:
-    """判断规则对哪些网络、哪种对象生效。直接调用是对一般的对象来说，见 _RARE；exact 是严格地说，有例外的算说不准。"""
-
-    def __init__(self, board: Board) -> None:
-        self.board = board
-        self.classes: dict[str, set[str]] = defaultdict(set)  # 网络 → 所属网络类，都是小写
-        self.pairs: dict[str, set[str]] = defaultdict(set)  # 网络 → 所属差分对
-        self.pair_classes: dict[str, set[str]] = defaultdict(set)
-        members = {c.name.lower(): {m.lower() for m in c.members} for c in board.classes if c.kind == "differential_pair"}
-        for c in board.classes_of("net", builtin=True):
-            for net in c.members:
-                self.classes[net.lower()].add(c.name.lower())
-        for d in board.diff_pairs:
-            for net in (d.positive, d.negative):
-                if name := board.net_name(net):
-                    self.pairs[name.lower()].add(d.name.lower())
-                    self.pair_classes[name.lower()] |= {k for k, m in members.items() if d.name.lower() in m}
-        groups = {c.name.lower(): {m.lower() for m in c.members} for c in board.classes if c.kind == "polygon"}
-        self.pours: dict[str, list[tuple[str, set[str]]]] = defaultdict(list)  # 网络 → 它在信号层上的各个铺铜：(名称, 所属铺铜类)
-        signals = {l.id for l in board.layers if not l.plane}
-        for q in board.polygons:
-            if q.layer in signals and (name := board.net_name(q.net)):
-                self.pours[name.lower()].append((q.name.lower(), {"all polygons"} | {k for k, m in groups.items() if q.name.lower() in m}))
-        self.signals = [(l.id, l.name.lower()) for l in board.layers if not l.plane]
-        self.span = "thru"  # 说到过孔时，是通孔、盲孔还是埋孔
-        self.whole = _plain(board.layers[0].name + board.layers[-1].name) if board.layers else ""
-        self._known: dict[tuple, bool | None] = {}
-
-    def __call__(self, expression: str, net: str | None = None, row: int | None = None, strict: bool = False, pour: int | None = None) -> bool | None:
-        """net 为 None：一个没有任何特别规定的网络。row 为 None：不管是哪种对象。pour：说的是这个网络的第几个铺铜，None 是全部。
-
-        按层生效的，每个信号层都成立才算成立：两层板上“在顶层或在底层”就是全部。只管其中几层的说不准。
-        """
-        key = expression, net and net.lower(), row, strict, pour, self.span
-        if key not in self._known and pour is None and row == COPPER and net and self.pours[key[1]] and re.search(_NAMED, expression, re.IGNORECASE):
-            # 指名某几个铺铜的，这个网络的铺铜全都符合，才算对这个网络生效
-            found = {self(expression, net, row, strict, k) for k in range(len(self.pours[key[1]]))}
-            self._known[key] = found.pop() if len(found) == 1 else None if strict else False
-        if key not in self._known:
-            def on(layer: tuple[int, str]) -> bool | None:
-                return judge(expression, lambda name, argument: self._pour(name, argument, key[1], pour) if name in _POURS and row == COPPER and argument
-                             else self._layer(name, argument, layer) if name in _LAYERS
-                             else (None if strict else isinstance(argument, Compare) and argument.test == "<>") if name in _RARE and not (name == "inpadclass" and argument and argument.lower() == "all pads")
-                             else self._condition(name, argument, key[1], row))
-            found = {on(layer) for layer in (self.signals if re.search(_LAYERED, expression, re.IGNORECASE) else self.signals[:1] or [(0, "")])}
-            self._known[key] = found.pop() if len(found) == 1 else None
-        return self._known[key]
-
-    def _layer(self, name: str, argument: str | None, layer: tuple[int, str]) -> bool | None:
-        index, title = layer
-        if name in ("onlayer", "existsonlayer"):
-            return None if argument is None else _plain(argument) in (_plain(title), _plain(default_layer_name(index)))
-        return {"ontoplayer": index == TOP_LAYER, "onbottomlayer": index == BOTTOM_LAYER, "onmid": index not in (TOP_LAYER, BOTTOM_LAYER), "onouterlayer": index in (TOP_LAYER, BOTTOM_LAYER),
-                "oncopper": True, "onsignal": True}.get(name)
-
-    def _pour(self, name: str, argument: str, net: str | None, pour: int | None) -> bool:
-        """指名某个铺铜的条件，对这个网络的第几个铺铜成不成立。"""
-        if name == "inpolygonclass" and argument.lower() == "all polygons":
-            return True
-        if pour is None:
-            return False
-        own, classes = self.pours[net][pour]
-        return _like(argument, classes if name == "inpolygonclass" else {own})
-
-    def exact(self, expression: str, net: str | None = None, row: int | None = None) -> bool | None:
-        return self(expression, net, row, True)
-
-    def _condition(self, name: str, argument: str | Compare | None, net: str | None, row: int | None) -> bool | None:
-        if name in ("all", "any"):
-            return True
-        if isinstance(argument, Compare):
-            if name == "net":  # Net = 'GND' 就是 InNet('GND')（加测 X7）
-                return argument(net or "")
-            rows = _OBJECT_KINDS.get(str(argument.value).lower()) if name == "objectkind" and argument.test in ("=", "<>") else None
-            return None if rows is None or row is None else (row in rows) == (argument.test == "=")
-        if name in _KINDS and argument is None:
-            return None if row is None else row in _KINDS[name]
-        if name == "onmultilayer" and argument is None:
-            return None if row is None else row in (TH, TH_TEST, VIA)
-        if name in _SPANS or name == "indrilllayerpair" and argument:
-            return None if row is None else row == VIA and (_SPANS[name] == self.span if name in _SPANS else self.span == "thru" and _plain(argument) == self.whole)
-        if name == "inanydifferentialpair" and argument is None:
-            return bool(net and self.pairs[net])
-        if name == "inpadclass" and argument:  # 只有 All Pads 会走到这里
-            return None if row is None else row in _KINDS["ispad"]
-        groups = {"innet": {net} if net else set(), "innetclass": self.classes[net] | {"all nets"} if net else {"all nets"}, "indifferentialpair": self.pairs[net] if net else set(),
-                  "indifferentialpairclass": self.pair_classes[net] | ({"all differential pairs"} if self.pairs[net] else set()) if net else set()}
-        if name not in groups or argument is None:
-            return None
-        return _like(argument, groups[name])
-
-
-class Objects:
-    """判断规则对板子上一个具体的焊盘、铺铜、禁止布线的图元成不成立，说不准时是 None。
-
-    只管某个器件、某个区域的规则，对一个网络说不准（Scopes），对一个具体的焊盘就都说得准。
-    """
-
-    def __init__(self, board: Board, scopes: Scopes) -> None:
-        self.board, self.scopes = board, scopes
-        self.classes: dict[str, dict[str, set[str]]] = {"component": defaultdict(set), "pad": defaultdict(set), "polygon": defaultdict(set)}  # 种类 → 名称 → 所属的类，都是小写
-        for c in board.classes:
-            for m in c.members if c.kind in self.classes else ():
-                self.classes[c.kind][m.lower()].add(c.name.lower())
-        self.rooms = {r.name.lower(): _room(r) for r in board.rules if r.kind == "RoomDefinition"}
-        self.names = {r.name.lower(): r.name for r in board.rules if r.kind == "RoomDefinition"}
-        self._known: dict[tuple, bool | None] = {}
-
-    def pad(self, expression: str, p: Pad) -> bool | None:
-        key = expression, "pad", p.index
-        if key not in self._known:
-            self._known[key] = judge(expression, lambda name, argument: self._of_pad(p, name, argument))
-        return self._known[key]
-
-    def pour(self, expression: str, q: Polygon) -> bool | None:
-        key = expression, "pour", q.index
-        if key not in self._known:
-            self._known[key] = judge(expression, lambda name, argument: self._of_pour(q, name, argument))
-        return self._known[key]
-
-    def kept(self, expression: str, o, row: int) -> bool | None:
-        """o：禁止布线的线、圆弧、填充、区域。"""
-        key = expression, "kept", o.layer, o.component, o.net, row
-        if key not in self._known:
-            self._known[key] = judge(expression, lambda name, argument: self._of_kept(o, row, name, argument))
-        return self._known[key]
-
-    def _of_kept(self, o, row: int, name: str, argument: str | Compare | None) -> bool | None:
-        if name == "iskeepout" and argument is None:
-            return True
-        if name in _LAYERS:  # 画在 Keep-Out 层上的，规则可能写成 OnLayer('Keep-Out Layer')（加测 X73）；多层上的说不准
-            return None if o.layer == MULTI_LAYER else self.scopes._layer(name, argument, self._layer(o.layer))
-        if name == "inanycomponent" and argument is None:
-            return o.component is not None
-        groups = self._of_part(o.component)
-        if name in groups:
-            return None if argument is None else _like(argument, groups[name])
-        return False if name in _RARE or name == "onmultilayer" else self._by_net(name, argument, o.net, row)
-
-    def _of_part(self, component: int | None) -> dict[str, set[str]]:
-        """说到器件的条件 → 这个器件符合的那些名称，都是小写。"""
-        c = self.board.components[component] if component is not None else None
-        return {"incomponent": {c.designator.lower()} if c else set(), "hasfootprint": {c.footprint.lower()} if c else set(),
-                "incomponentclass": self.classes["component"][c.designator.lower()] | {"all components"} if c else set()}
-
-    def _of_pad(self, p: Pad, name: str, argument: str | Compare | None) -> bool | None:
-        through, row = p.layer == MULTI_LAYER, TH if p.layer == MULTI_LAYER else SMD
-        comp = self.board.components[p.component] if p.component is not None else None
-        own = f"{comp.designator if comp else 'Free'}-{p.name}"
-        if isinstance(argument, Compare):
-            same = p.size_top if p.stack_mode == 0 or not through else (None, None)  # 各层大小不同的，说不准
-            sizes = {"padxsize_alllayers": same[0], "padysize_alllayers": same[1], "holesize": p.hole, "name": own, "component": comp.designator if comp else "", "footprint": comp.footprint if comp else ""}
-            return argument(sizes[name]) if sizes.get(name) is not None else self._by_net(name, argument, p.net, row)
-        if name in _LAYERS:
-            if through:
-                return {"existsonlayer": True, "oncopper": True, "onouterlayer": None, "onsignal": None}.get(name, False)
-            return self.scopes._layer(name, argument, self._layer(p.layer))
-        if name == "onmultilayer" and argument is None:
-            return through
-        if name == "inanycomponent" and argument is None:
-            return comp is not None
-        if name == "withinroom" and argument:
-            return self._inside([(p.x, p.y)], argument)
-        groups = {**self._of_part(p.component), "inpadclass": self.classes["pad"][own.lower()] | {"all pads"}}
-        if name in groups:
-            return None if argument is None else _like(argument, groups[name])
-        return False if name in _POURS or name == "iskeepout" else self._by_net(name, argument, p.net, row)
-
-    def _of_pour(self, q: Polygon, name: str, argument: str | Compare | None) -> bool | None:
-        if isinstance(argument, Compare):
-            if name.startswith(("pad", "via", "hole", "component", "footprint")):
-                return False  # 说的是焊盘、过孔、器件
-            return argument(q.name) if name == "name" else self._by_net(name, argument, q.net, COPPER)
-        if name in _LAYERS:
-            return self.scopes._layer(name, argument, self._layer(q.layer))
-        if name in _POURS:
-            return None if argument is None else _like(argument, self.classes["polygon"][q.name.lower()] | {"all polygons"} if name == "inpolygonclass" else {q.name.lower()})
-        if name == "withinroom" and argument:
-            return self._inside([(v.x, v.y) for v in q.outline], argument)
-        if name in ("touchesroom", "inregion"):
-            return None
-        return False if name in _RARE or name == "onmultilayer" else self._by_net(name, argument, q.net, COPPER)
-
-    def _by_net(self, name: str, argument: str | Compare | None, net: int | None, row: int) -> bool | None:
-        own = self.board.net_name(net)
-        return self.scopes._condition(name, argument, own and own.lower(), row)
-
-    def _layer(self, layer: int | None) -> tuple[int, str]:
-        return layer or 0, next((l.name.lower() for l in self.board.layers if l.id == layer), "")
-
-    def _inside(self, points: list[tuple[int, int]], room: str) -> bool | None:
-        """这些点是不是都在布局区域里。区域虽然标着顶层或底层，WithinRoom 却不分正反面：C3 底面的焊盘在标着顶层的区域里，灌出来的铜皮也是直连。"""
-        corners = self.rooms.get(room.lower(), [])
-        return None if corners is None else bool(corners) and all(_encloses(corners, *point) for point in points)
-
-
-def _encloses(corners: list[tuple[float, float]], x: float, y: float) -> bool:
-    within = False
-    for (x0, y0), (x1, y1) in zip(corners, corners[1:] + corners[:1]):
-        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
-            within = not within
-    return within
-
-
-def _room(rule: Rule) -> list[tuple[int, int]] | None:
-    """布局区域的各个角，内部单位。带圆弧边的、读不懂的是 None。"""
-    corners, k = [], 0
-    try:
-        while f"VX{k}" in rule.params:
-            if rule.params.get(f"KIND{k}", "0") != "0":
-                return None
-            corners.append((rule_length(rule, f"VX{k}"), rule_length(rule, f"VY{k}")))
-            k += 1
-    except RuleError:
-        return None
-    if corners and corners[0] == corners[-1]:
-        corners.pop()
-    return corners if len(corners) > 2 else None
-
-
-def _plain(name: str) -> str:
-    """层名，不分大小写、空格和连字符：Mid-Layer 1、Mid Layer 1 是同一层。"""
-    return re.sub(r"[\s_-]+", "", name.lower())
-
-
-def _like(pattern: str, names: set[str]) -> bool:
-    """名称（已是小写）里有没有符合的。Altium 允许用 * 和 ?。"""
-    pattern = pattern.lower()
-    return any(fnmatch.fnmatchcase(n, pattern.replace("[", "[[]")) for n in names) if "*" in pattern or "?" in pattern else pattern in names
 
 
 # ---- 结果 ----
@@ -404,7 +68,7 @@ class RuleSet:
     nets: dict[str, dict] = field(default_factory=dict)  # 网络 → 网络类、差分对
     used: set[str] = field(default_factory=set)  # 翻译出来的 Altium 规则
     areas: list[Area] = field(default_factory=list)
-    spans: dict[str, str] = field(default_factory=dict)  # 盲孔（blind）、埋孔（buried）→ 过孔大小用哪条规则
+    spans: dict[tuple[int, ...], str] = field(default_factory=dict)  # 盲孔、埋孔经过的铜层（同 Via.layers）→ 过孔大小用哪条规则
     own: dict[int, tuple[str, float, float, int]] = field(default_factory=dict)  # 焊盘序号 → 它自己的连接方式，见 _connection()。没有的跟着规则走
 
     def name(self, kind: str, wanted: str) -> str:
@@ -440,8 +104,8 @@ def translate(board: Board, copper: list[tuple[int, int]], notes: Notes, joined:
     _nets(board, out, notes)
     _clearance(board, scopes, objects, names, out, notes)
     _plane_clearance(board, scopes, names, out, notes)
-    for kind, target, build in (("Width", "TRACK", _width), ("RoutingVias", "RADIUS", _via)):
-        _per_net(board, scopes, objects, names, out, notes, kind, target, lambda rule, build=build: build(rule, copper))
+    for kind, target, build, loose in (("Width", "TRACK", _width, _any_width(board)), ("RoutingVias", "RADIUS", _via, _any_via(board))) if board.rules else ():
+        _per_net(board, scopes, objects, names, out, notes, kind, target, lambda rule, build=build: build(rule, copper), loose)
     _own_connections(board, objects, out, notes, {
         "PolygonConnect": _connect(board, scopes, names, out, notes, "PolygonConnect", "COPPER"), "PlaneConnect": _connect(board, scopes, names, out, notes, "PlaneConnect", "PLANE")}, set(joined))
     untimed = _untimed(board)
@@ -582,25 +246,80 @@ def _first(rules: Iterable[Rule], fits: Callable[[Rule], bool | None]) -> Rule |
     return next((r for r in rules if fits(r)), None)
 
 
-def _per_net(board: Board, scopes: Scopes, objects: Objects, names: list[str], out: RuleSet, notes: Notes, kind: str, target: str, build: Callable[[Rule], dict | None], fallback: Rule | None = None,
+def _any_width(board: Board) -> Rule:
+    """原设计没有规则管到的线宽。写一条不限的，免得客户端拿自己的默认值去查，报出原设计没有的违规。新画的线照板上最常见的宽度，过孔也这样。"""
+    widths = Counter(t.width for t in board.tracks if t.net is not None and is_copper(t.layer))
+    normal = widths.most_common(1)[0][0] / UNITS_PER_MIL if widths else 10
+    return Rule("线宽不限", "Width", True, 10**6, "All", "All", params={"MINLIMIT": "1mil", "PREFEREDWIDTH": f"{normal}mil", "MAXLIMIT": "10000mil"})
+
+
+def _any_via(board: Board, layers: tuple[int, ...] = ()) -> Rule:
+    """同上，没有规则管到的过孔。layers：哪一种盲孔、埋孔，空的是通孔。S1 的规则还是改版之前的，2293 个过孔里只有一种归它们管。"""
+    sizes = Counter((v.diameter, v.hole) for v in board.vias if v.layers == layers and v.hole > 0)
+    width, hole = (v / UNITS_PER_MIL for v in (sizes.most_common(1)[0][0] if sizes else (24 * UNITS_PER_MIL, 12 * UNITS_PER_MIL)))
+    return Rule("过孔大小不限", "RoutingVias", True, 10**6, "All", "All", params={
+        "MINWIDTH": "1mil", "WIDTH": f"{width}mil", "MAXWIDTH": "10000mil", "MINHOLEWIDTH": "1mil", "HOLEWIDTH": f"{hole}mil", "MAXHOLEWIDTH": "10000mil"})
+
+
+def _by_layer(found: dict[int, Rule]) -> Rule:
+    """各层归不同的线宽规则管：合成一条，每一层用自己的值。V17 的射频层单独有一条，别的层是 Not OnLayer('L6_RF_QD')。"""
+    parts = _distinct(found.values())
+    params = dict(parts[0].params)
+    for layer, rule in found.items():
+        for own, general in zip(("MINWIDTH", "PREFWIDTH", "MAXWIDTH"), ("MINLIMIT", "PREFEREDWIDTH", "MAXLIMIT")):
+            name = f"{_layer_prefix(layer)}_{own}"
+            params[name] = rule.params.get(name) or rule.params.get(general, "")
+    return replace(parts[0], name="、".join(r.name for r in parts), priority=min(r.priority for r in parts), params=params)
+
+
+def _widest(rules: list[Rule]) -> Rule:
+    """几条过孔规则合成一条：范围取最宽的，新过孔的大小照第一条。"""
+    ends = {name: f"{pick(_value(r, name) for r in rules)}mil" for name, pick in (("MINWIDTH", min), ("MAXWIDTH", max), ("MINHOLEWIDTH", min), ("MAXHOLEWIDTH", max))}
+    return replace(rules[0], name="、".join(r.name for r in rules), params={**rules[0].params, **ends})
+
+
+def _fits_via(rule: Rule, v: Via) -> bool:
+    """过孔的大小合不合这条规则。"""
+    low, high, low_hole, high_hole = (_value(rule, name) for name in ("MINWIDTH", "MAXWIDTH", "MINHOLEWIDTH", "MAXHOLEWIDTH"))
+    return low - 0.01 <= v.diameter / UNITS_PER_MIL <= high + 0.01 and low_hole - 0.01 <= v.hole / UNITS_PER_MIL <= high_hole + 0.01
+
+
+def _via_rule(objects: Objects, rules: list[Rule], v: Via) -> Rule | None:
+    """管着这个过孔的规则。前面有说不准的（IsMicroVia、按过孔模板认的），孔的大小合那一条、又不合后面确定的，就是那一条（加测 X81，验收 V18）。"""
+    sure = _first(rules, lambda r: objects.via(r.scope1, v))
+    if sure is None or not _fits_via(sure, v):
+        return _first(rules[:rules.index(sure)] if sure else rules, lambda r: objects.via(r.scope1, v) is None and _fits_via(r, v)) or sure
+    return sure
+
+
+def _per_net(board: Board, scopes: Scopes, objects: Objects, names: list[str], out: RuleSet, notes: Notes, kind: str, target: str, build: Callable[[Rule], dict | None], fallback: Rule,
              untimed: set[str] = frozenset()) -> None:
     """只看网络的规则（线宽、过孔、线长）。fallback：别的规则都没有管到的网络用它。untimed：见 _untimed()，按延时定的规则不给它们。"""
     row = VIA if kind == "RoutingVias" else None
-    rules = [r for r in rules_of(board, kind) if build(r) is not None] + ([fallback] if fallback else [])
-    for rule in rules_of(board, kind) if fallback else ():
+    rules = [r for r in rules_of(board, kind) if build(r) is not None] + [fallback]
+    for rule in rules_of(board, kind) if kind == "Length" else ():
         if build(rule) is None:
             notes.add(PENDING, f"{TITLES[kind]}规则 {rule.name} 没有迁移：是按延时定的，板子却没有层压结构，算不出延时")
-    default = _first(rules, lambda r: scopes(r.scope1, None, row))
-    if default is None:
-        for rule in rules:
-            _skip(notes, rule)
-        return
-    chosen = {n: r for n in names if (r := _first(rules, lambda r: scopes(r.scope1, n, row)))}
+    layers = scopes.signals if kind == "Width" and any(re.search(LAYERED, r.scope1, re.IGNORECASE) for r in rules) else [None]
+    merged: dict[tuple[int, ...], Rule] = {}
+    parts: dict[int, list[Rule]] = {}  # 合成的规则 → 由哪几条合成
+
+    def pick(net: str | None) -> Rule:
+        found = [_first(rules, lambda r: scopes(r.scope1, net, row, layer=layer)) for layer in layers]
+        if all(r is found[0] for r in found):
+            return found[0]
+        key = tuple(map(id, found))
+        if key not in merged:
+            merged[key] = _by_layer({layer[0]: r for layer, r in zip(layers, found)})
+            parts[id(merged[key])] = found
+        return merged[key]
+
+    default, chosen = pick(None), {n: pick(n) for n in names}
     if mute := [n for n, r in chosen.items() if n.lower() in untimed and _flag(r, "USEDELAYUNITS")]:
         notes.add(PENDING, _NO_DELAY, len(mute))
         chosen.update(dict.fromkeys(mute, fallback))
     chosen = {n: r for n, r in chosen.items() if r is not default}
-    if default is fallback and not chosen:
+    if kind == "Length" and default is fallback and not chosen:  # 客户端本来就不查线长，不用写
         return _leftover(notes, scopes, names, rules, [])
     written: dict[int, str] = {}
 
@@ -608,26 +327,50 @@ def _per_net(board: Board, scopes: Scopes, objects: Objects, names: list[str], o
         if id(rule) not in written:
             written[id(rule)] = out.name(target, rule.name)
             out.rules.append((target, written[id(rule)], rule is default, build(rule)))
-            out.used.add(rule.name)
+            out.used.update(r.name for r in parts.get(id(rule), [rule]))
         return written[id(rule)]
 
     use(default)
     _assign(board, out, target, {n: use(r) for n, r in chosen.items()})
-    spans = {"blind" if TOP_LAYER in v.layers or BOTTOM_LAYER in v.layers else "buried" for v in board.vias if v.layers} if row == VIA else ()
-    for scopes.span in sorted(spans):  # 盲孔、埋孔的大小单独指定
-        if rule := _first(rules, lambda r: scopes(r.scope1, None, row)):
-            out.spans[scopes.span] = use(rule)
-    scopes.span = "thru"
+    drilled = _spans(board, objects, rules[:-1], fallback, parts, notes) if row == VIA else {}
+    out.spans.update({layers: use(rule) for layers, rule in drilled.items()})
     first = min(r.priority for r in (default, *chosen.values()))
     placed = [r for r in rules if r.priority < first and _in_rooms(objects, out, notes, r, target, use)]
-    _leftover(notes, scopes, names, [r for r in rules if not any(r is p for p in placed)], [default, *chosen.values()], (row,))
+    used = [p for r in (default, *chosen.values(), *drilled.values()) for p in parts.get(id(r), [r])]
+    unclear = [r for r in rules if any(objects.via(r.scope1, v) is None for v in board.vias if v.layers)] if drilled else []
+    for rule in unclear:
+        if any(rule is u for u in used):
+            notes.add(PENDING, f"过孔规则 {rule.name} 的作用范围判断不了：{_range(rule)}。照过孔的大小，认定它管着这样大的盲孔、埋孔")
+        else:
+            _skip(notes, rule)
+    _leftover(notes, scopes, names, [r for r in rules if not any(r is p for p in (*placed, *unclear))], used, (row,), layers)
 
 
-def _leftover(notes: Notes, scopes: Scopes, names: list[str], rules: list[Rule], used: list[Rule], rows: tuple[int | None, ...] = (None,)) -> None:
+def _spans(board: Board, objects: Objects, rules: list[Rule], fallback: Rule, parts: dict[int, list[Rule]], notes: Notes) -> dict[tuple[int, ...], Rule]:
+    """每一种盲孔、埋孔用哪条过孔规则。客户端一种只能指定一条：里面的过孔归几条规则管的（验收 V18 有两种孔径），合成一条，取最宽的范围。"""
+    kinds: dict[tuple[int, ...], list[Via]] = defaultdict(list)
+    for v in board.vias:
+        if v.layers and v.hole > 0:
+            kinds[v.layers].append(v)
+    size = lambda rule: (rule.params["WIDTH"], rule.params["HOLEWIDTH"])
+    loose, merged, found = {size(fallback): fallback}, {}, {}  # 不限大小的，新过孔一样大的合用一条
+    for layers, vias in kinds.items():
+        spare = _any_via(board, layers)
+        spare = loose.setdefault(size(spare), spare)
+        by = {id(r): r for r in rules} | {id(spare): spare}
+        key = tuple(k for k, _ in Counter(id(_via_rule(objects, rules, v) or spare) for v in vias).most_common())  # 管得最多的在前
+        if len(key) > 1 and key not in merged:
+            merged[key] = _widest([by[k] for k in key])
+            parts[id(merged[key])] = [by[k] for k in key]
+            notes.add(PENDING, f"过孔规则 {merged[key].name} 管着同一种盲孔、埋孔里的不同过孔，嘉立创EDA 一种只能指定一条，合成了一条，取最宽的范围")
+        found[layers] = merged[key] if len(key) > 1 else by[key[0]]
+    return found
+
+
+def _leftover(notes: Notes, scopes: Scopes, names: list[str], rules: list[Rule], used: list[Rule], rows: tuple[int | None, ...] = (None,), layers: Iterable = (None,)) -> None:
     """作用范围没有完全照搬的规则，要告诉用户。没有用上、又不是因为被前面的规则盖住的，是没有迁移；用上了的，是只迁移了一部分。"""
     for rule in rules:
-        vague = [(e, n, row) for e in (rule.scope1, rule.scope2) for n in (None, *names) for row in rows if scopes.exact(e, n, row) is None]
-        if not vague:
+        if not any(scopes.exact(e, n, row, layer) is None for e in (rule.scope1, rule.scope2) for n in (None, *names) for row in rows for layer in layers):
             continue
         if not any(rule is u for u in used):
             _skip(notes, rule)
@@ -1000,12 +743,24 @@ class PourGaps:
                     gap = math.floor(real * 10) / 10
         return gap
 
+    def only_own(self, kind: str, o) -> bool:
+        """它带着网络，碰得着它的铺铜也都是这个网络的。Altium 的间距只管不同的网络，这样的铺铜不躲它：S2 的 7 块全都盖着铜皮，写成禁止铺铜的话，重灌以后就断开了。"""
+        from shapely.geometry import Polygon as Shape
+
+        from .shapes import copper_shape
+
+        shape = copper_shape(kind, o) if o.net is not None else None
+        if shape is None or shape.is_empty:
+            return False
+        near = [q for q, _ in self.pours if q.layer == o.layer and Shape(flatten(q.outline)).buffer(0).distance(shape) <= self.between(q, kind, o) * UNITS_PER_MIL]
+        return bool(near) and all(q.net == o.net for q in near)
+
     def between(self, q: Polygon, kind: str, o) -> float:
         """按规则，这个铺铜离这个图元要多远。"""
         key = q.index, kind, o.layer, o.component, o.net
         if key not in self._between:
             row = TRACK if kind in ("tracks", "arcs") else FILL
-            pour, kept = lambda e: self.objects.pour(e, q), lambda e: self.objects.kept(e, o, row)
+            pour, kept = lambda e: self.objects.pour(e, q), lambda e: self.objects.drawn(e, o, row)
             rule = _first(self.rules, lambda r: (pour(r.scope1) and kept(r.scope2)) or (pour(r.scope2) and kept(r.scope1)))
             self._between[key] = _own_gap(rule, "Poly", self.KINDS[kind]) if rule else 0.0
         return self._between[key]
@@ -1061,9 +816,9 @@ def _clearance(board: Board, scopes: Scopes, objects: Objects, names: list[str],
     outline = _first(rules_of(board, "BoardOutlineClearance"), lambda r: scopes(r.scope1) and scopes(r.scope2))
     other = {kind: _first(rules_of(board, kind), lambda r: scopes(r.scope1) and scopes(r.scope2)) for kind in ("ComponentClearance", "HoleToHoleClearance")}
     gaps = {kind: _value(r, "GAP") if r else None for kind, r in other.items()}
-    if any(v is not None for v in gaps.values()):
-        out.rules.append(("OTHER", next(r.name for r in other.values() if r), True, {"unit": "mil", "deviceClearance": num(max(0.0, gaps["ComponentClearance"] or 0.0)), "thru2SmdClearance": 0,
-                                                                                     "holeClearance": num(max(0.0, gaps["HoleToHoleClearance"] or 0.0))}))
+    if board.rules:  # 两样都没有规则管的写成 0，不查：客户端的默认值会报出原设计没有的违规（S1 的孔间距 1331 条）
+        out.rules.append(("OTHER", next((r.name for r in other.values() if r), "器件和孔的间距不限"), True, {
+            "unit": "mil", "deviceClearance": num(max(0.0, gaps["ComponentClearance"] or 0.0)), "thru2SmdClearance": 0, "holeClearance": num(max(0.0, gaps["HoleToHoleClearance"] or 0.0))}))
         out.used.update(r.name for r in other.values() if r)
     for kind, used in (*other.items(), ("BoardOutlineClearance", outline)):
         for rule in rules_of(board, kind):
@@ -1140,7 +895,7 @@ def _clearance(board: Board, scopes: Scopes, objects: Objects, names: list[str],
     larger = lambda a, b: a if a is b else [[max(x, y) for x, y in zip(p, q)] for p, q in zip(a, b)]
     order, too_many = list(kinds), []
     # 又看网络、又看对象种类的规则（InNet('GND') And IsVia）：改的是这一对网络的表里的几格
-    mixed = [r for r in netwise if re.search(_KIND_WORDS, f"{r.scope1} {r.scope2}", re.IGNORECASE)]
+    mixed = [r for r in netwise if re.search(KIND_WORDS, f"{r.scope1} {r.scope2}", re.IGNORECASE)]
     cell = lambda r, a, i, b, j: bool((scopes(r.scope1, a, i) and scopes(r.scope2, b, j)) or (scopes(r.scope1, b, j) and scopes(r.scope2, a, i)))
     own_rows = [k for k in range(HOLE) if k not in (OUTLINE, SLOT)]  # 板边、挖槽另有规则
     blended: dict[tuple, str] = {}

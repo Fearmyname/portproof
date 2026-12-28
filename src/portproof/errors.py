@@ -19,10 +19,10 @@ from .precheck import PrecheckError
 from .project import VerifyError
 from .schdoc import SchDocError
 from .schematic import SchematicError
-from .scope import RuleError, ScopeError
+from .scope import RuleError
 
 _KINDS = (CaseError, FetchError, CFBError, ClientError, Eprj3Error, ExcellonError, GerberError, LocateError, MaskError, PcbDocError, PlaneError,
-          PrecheckError, VerifyError, SchDocError, SchematicError, RuleError, ScopeError, OSError)
+          PrecheckError, VerifyError, SchDocError, SchematicError, RuleError, OSError)
 
 
 def is_expected(exc: BaseException) -> bool:

@@ -18,6 +18,7 @@ MM_PER_UNIT = 0.0254 / UNITS_PER_MIL
 TOP_LAYER = 1
 BOTTOM_LAYER = 32
 MULTI_LAYER = 74
+KEEPOUT = 56  # Keep-Out Layer，画在上面的线、圆弧、填充都是禁止布线
 NO_LAYER = 0  # 不在任何一层上：搁置的铺铜和它的铜皮
 FORBID_VIAS, FORBID_TRACKS, FORBID_COPPER, FORBID_ALL = 1, 2, 4, 31  # 禁止布线的图元具体禁什么，一位一种；8 是贴片焊盘，16 是通孔焊盘
 

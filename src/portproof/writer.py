@@ -36,6 +36,7 @@ from .ir import (
     FORBID_COPPER,
     FORBID_TRACKS,
     FORBID_VIAS,
+    KEEPOUT,
     MULTI_LAYER,
     NO_LAYER,
     TOP_LAYER,
@@ -80,7 +81,6 @@ _FIXED_LAYERS = {
 }
 # 底层器件的封装按顶层定义，属于它的图元要换到对面那一层
 _FLIP = {1: 32, 32: 1, 33: 34, 34: 33, 35: 36, 36: 35, 37: 38, 38: 37}
-KEEPOUT = 56  # Altium 的 Keep-Out Layer
 
 # 封装文档里的 19 条 LAYER 记录：层号、类型、名称、颜色，与官方示例封装文档一致
 FOOTPRINT_LAYERS = [
@@ -1023,6 +1023,11 @@ class Converter:
         if not types:
             self.note(PENDING, "只禁止放焊盘的禁止布线区没有写出，嘉立创EDA 没有对应的")
             return []
+        if "COPPER" in types and self.gaps.only_own(kind, obj):
+            self.note(CHANGED, "带着网络的禁止布线区，旁边的铺铜都是同一个网络的，在 Altium 里不用躲它，没有写成禁止铺铜")
+            types = [t for t in types if t not in ("FILL", "COPPER")]
+            if not types:
+                return []
         gap = self.gaps(kind, obj) if "COPPER" in types else 0.0
         if gap <= SLIM:
             return [_keepout([_ring_tokens(ring)], layer, types) for ring in rings]
@@ -1622,10 +1627,9 @@ def _via_rule(pcb: Document, conv: Converter) -> None:
     kinds = dict.fromkeys(v.layers for v in conv.board.vias if v.layers and v.hole > 0)
     if not kinds:
         return
-    size = lambda k: conv.rules.spans.get("blind" if TOP_LAYER in k or BOTTOM_LAYER in k else "buried", "viaSize")
     pcb.records = [r for r in pcb.records if r.type != "RULE" or json.loads(r.id)[1] != "BLIND"]
     pcb.add("RULE", '["RULE","BLIND","blindVia"]', {"ruleState": "DEFAULT", "ruleContext": {"blinds": {"content": [
-        {"name": conv.span_name(k), "staLayerId": conv.layers(k[0]), "endLayerId": conv.layers(k[-1]), "viaSizeRule": size(k)} for k in kinds]}}})
+        {"name": conv.span_name(k), "staLayerId": conv.layers(k[0]), "endLayerId": conv.layers(k[-1]), "viaSizeRule": conv.rules.spans.get(k, "viaSize")} for k in kinds]}}})
 
 
 def _plane_fill(pcb: Document, layer: int, plane: Plane, ids: IdMaker, conv: Converter) -> None:

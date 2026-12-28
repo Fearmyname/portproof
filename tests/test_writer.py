@@ -458,7 +458,8 @@ def test_mask_rules_replace_those_of_the_template():
     tpl.add("RULE", '["RULE","SOLDER","mine"]', {"ruleState": "DEFAULT", "ruleContext": {"padTopExpan": 9}})
     tpl.add("RULE", '["RULE","TRACK","mine"]', {"ruleState": "DEFAULT", "ruleContext": {}})
     _, _, docs = converted(make_board(rules=MASK_RULES), template=eprj3.dumps([tpl]))
-    assert sorted(r.id for r in records(docs, "PCB", "RULE")) == ['["RULE","PASTE","pasteMaskExpansion"]', '["RULE","SOLDER","solderMaskExpansion"]', '["RULE","TRACK","mine"]']
+    kept = ['["RULE","OTHER","器件和孔的间距不限"]', '["RULE","PASTE","pasteMaskExpansion"]', '["RULE","RADIUS","过孔大小不限"]', '["RULE","SOLDER","solderMaskExpansion"]', '["RULE","TRACK","线宽不限"]']
+    assert sorted(r.id for r in records(docs, "PCB", "RULE")) == kept  # 模板里的都换掉了：原设计没有线宽规则，也不能用模板的
     _, _, docs = converted(template=eprj3.dumps([tpl]))  # 源文件里没有开窗规则时不动模板的
     assert '["RULE","SOLDER","mine"]' in [r.id for r in records(docs, "PCB", "RULE")]
 

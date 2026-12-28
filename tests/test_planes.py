@@ -142,14 +142,22 @@ def test_isolated_copper_is_marked():
     assert all(-area(p.outline) < 100 for p in pieces if p.isolated)
 
 
+def test_a_rule_for_holes_without_plating_sets_them_wider_apart():
+    """S1 的 PlaneClearance_NPTH：范围写成 PadIsPlated = 'False'，安装孔让开 0.5 mm，别的孔 0.23 mm。"""
+    screws = Rule("NPTH", "PlaneClearance", True, 0, "PadIsPlated = 'False'", params={"CLEARANCE": "0.5mm"})
+    b = board(pads=[replace(pad(0, None, 300, 300), plated=False), pad(1, SIG, 600, 300)], vias=[via(0, SIG, 800, 300)], rules=[*RULES, screws])
+    notes = Notes()
+    assert [round(h.clearance * 0.0254 / MIL, 3) for h in plane_holes(b, 39, notes)] == [0.5, 0.381, 0.381] and not notes
+
+
 def test_component_rule_overrides_and_unsupported_scope_is_reported():
     comp = Component(index=0, designator="MH1", footprint="HOLE", layer="TOP", x=0, y=0, rotation=0.0)
     direct = Rule("MH", "PlaneConnect", True, 1, "InComponent('MH1')", params={"PLANECONNECTSTYLE": "Direct"})
-    room = Rule("Room", "PlaneConnect", True, 0, "WithinRoom('R')", params={"PLANECONNECTSTYLE": "Direct"})
-    b = board(components=[comp], pads=[pad(0, GND, 300, 300, comp=0), pad(1, GND, 600, 300)], rules=[*RULES, direct, room])
+    union = Rule("Union", "PlaneConnect", True, 0, "InNamedUnion('U')", params={"PLANECONNECTSTYLE": "Direct"})
+    b = board(components=[comp], pads=[pad(0, GND, 300, 300, comp=0), pad(1, GND, 600, 300)], rules=[*RULES, direct, union])
     notes = Notes()
     assert [(h.x // MIL, h.connect) for h in plane_holes(b, 39, notes)] == [(300, "direct"), (600, "relief")]
-    assert any("Room 没有采用" in n and "WithinRoom" in n for n in notes)
+    assert any("Union 没有采用" in n and "InNamedUnion" in n for n in notes)
 
 
 def test_plane_without_zones_uses_its_net_and_pullback():

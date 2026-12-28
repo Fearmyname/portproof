@@ -8,7 +8,8 @@
 # portproof fetch 下载后重算 git blob SHA-1，不一致就丢弃，所以也可以通过镜像下载。
 #
 # [case.expect] 是用例测试（tests/test_cases.py）核对的预期值；precheck 是源一致性预检的结论。数字由两套独立实现得出：
-# 开发时的探针脚本和本仓库的读取器；条数另与文件里每个存储区的 Header 声明值核对。
+# 开发时的探针脚本和本仓库的读取器；条数另与文件里每个存储区的 Header 声明值核对。S1、S2 由本仓库的读取器得出，在 tests/test_stretch.py
+# 里核对，同样与 Header 对过；S2 另与它自带的 ASCII 导出（Altium 自己写的）对过，各类图元的个数相同。
 #
 # role：core 为计入验收的核心用例，stretch 为扩展目标用例（portproof fetch --all 才下载）。
 
@@ -264,13 +265,40 @@ repo = "betrusted-io/betrusted-hardware"
 commit = "fecea1061a07330163fad5ab834a63d52f23e575"
 license = "CERN-OHL-1.2"
 role = "stretch"
-layers = 8
-focus = "HDI，L2–L7 埋孔（扩展目标 E4）"
+layers = 6
+focus = "微孔 L1–L2、L7–L8 和埋孔 L2–L7，两层负片内电层（扩展目标 E4）"
+note = "六个铜层名叫 L1、L2、L3、L6、L7、L8；立项时照层名误写成 8 层，2026-12-28 更正"
 pcbdoc = "precursor_pvt2b.PcbDoc"
 files = [
   { path = "mainboard-pvt2/precursor_pvt2b.PcbDoc", size = 11253760, blob = "4eb8ff79a7fe4f6a008f91247465aed02b4aae28", to = "precursor_pvt2b.PcbDoc" },
   { path = "mainboard-pvt2/precursor_pvt2b-gerbers.zip", size = 1022879, blob = "28921835afaef07b0ab13e3833a5ba30e4427e3f", to = "gerber/precursor_pvt2b-gerbers.zip" },
 ]
+
+[case.expect]
+format_version = "Release 20.0"
+copper_ids = [1, 2, 39, 40, 3, 32]
+copper_names = ["L1", "L2", "L3", "L6", "L7", "L8"]
+codepage = "cp1252"
+precheck = "pass"
+net_classes = ["DP_90", "SE_50"]
+
+[case.expect.counts]
+nets = 311
+components = 424
+pads = 1795
+through_hole_pads = 15
+pins = 1689
+vias = 2293
+blind_vias = 2257
+tracks = 24406
+arcs = 1190
+texts = 1057
+fills = 71
+regions = 31
+polygons = 14
+rules = 98
+classes = 23
+differential_pairs = 2
 
 [[case]]
 id = "S2"
@@ -318,3 +346,28 @@ files = [
   { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/NC Drill/LimeSDR-USB_1v4.LDP", size = 385, blob = "a8a54a2bb3b53b699059bf8f3b82ca43fc8b65a8", to = "gerber/LimeSDR-USB_1v4.LDP" },
   { path = "hardware/plug/1v4/Project Outputs for LimeSDR-USB_1v4_LMS031pad/ASCII/PCB/ASCII_LimeSDR-USB_1v4.PcbDoc", size = 39344412, blob = "77dbf392d6921ec2eea4cf33164d9f9d46213a19", to = "ascii/ASCII_LimeSDR-USB_1v4.PcbDoc" },
 ]
+
+[case.expect]
+format_version = "Release 16.0"
+copper_ids = [1, 2, 3, 4, 5, 10, 11, 6, 7, 8, 9, 32]
+copper_names = ["Top", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11", "Bottom"]
+codepage = "cp1252"
+precheck = "pass"
+
+[case.expect.counts]
+nets = 627
+components = 858
+pads = 3425
+through_hole_pads = 48
+pins = 3320
+vias = 2099
+blind_vias = 0
+tracks = 31762
+arcs = 1077
+texts = 2924
+fills = 3
+regions = 1661
+polygons = 39
+rules = 76
+classes = 88
+differential_pairs = 28

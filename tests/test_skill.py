@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from portproof import certificate, mcp_server
+from portproof.cases import load_cases
 from portproof.cli import build_parser
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +43,24 @@ def test_commands_in_the_documents_exist(page):
         known = {option for action in commands[command]._actions for option in action.option_strings}
         for option in re.findall(r"(?<![\w-])(--?[a-z][a-z-]*)", re.sub(r'"[^"]*"', "", rest)):
             assert option in known, f"{page.name}：portproof {command} 没有 {option}"
+
+
+def test_the_readme_has_what_the_contest_requires():
+    """赛事的必备项：参赛话题、目标验收表、至少 3 个测试案例，写明安装步骤、运行命令和预期结果。少一样就过不了审核。"""
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "#嘉立创EDA AI生态热身赛" in text and "\n## 目标验收表\n" in text
+    section = text.split("\n## 测试案例\n")[1].split("\n## ")[0]
+    for step in ("git clone https://github.com/Fearmyname/portproof", "uv tool install -e .", "portproof fetch"):
+        assert step in section, step
+    cases = load_cases()
+    for name in ("C1", "C2", "C3", "C4"):  # 写着的数和程序核对用的预期值是同一套
+        rows = " ".join(line for line in section.splitlines() if re.search(rf"`portproof (migrate|precheck|inspect) {name}`", line))
+        expect = cases[name].expect
+        assert "预期结果" in section and f"{expect['counts']['pads']} 个焊盘" in rows, name
+        if expect["precheck"] == "pass":
+            assert f"{len(expect['copper_names'])} 层铜" in rows and "| 0 |" in rows, name
+        else:
+            assert "REVIEW" in rows and "| 3 |" in rows, name
 
 
 def test_the_skill_explains_every_verdict_and_tool():

@@ -4,6 +4,8 @@
 
 #嘉立创EDA AI生态热身赛 · 工具生态赛道 · MIT 协议
 
+**参赛材料：** [目标验收表](#目标验收表) · [测试案例：安装、命令、预期结果](#测试案例) · [盲测成绩](docs/blind-test-2.md) · [模型试用记录](docs/ai-assistants.md#9-家国产厂商的模型用-mcp-工具) · [提交记录](https://github.com/Fearmyname/portproof/commits/main)
+
 > **当前进度（2026-12-28）：对 AI 助手说一句话，或者把板子拖到程序上，就能完成迁移。** 它把 Altium 的 PcbDoc 连同旁边的原理图转成嘉立创EDA 工程，在客户端里打开、导出、逐层核对，最后出一份等价证书。铺铜可以接着重灌，设计规则、网络类和差分对也带过去。C1–C3 与原厂制造文件逐层一致，证书结论都是“通过”；12 层的 LimeSDR-USB、带微孔和埋孔的 Precursor 主板也是。拿没见过的公开板子盲测过：留作验收的 10 块每块只测一次，通过 3 块；查出的问题都已改正，见[盲测](docs/blind-test.md)。改正以后又用另外 143 块板子测过：[最后验收的 20 块](docs/blind-test-2.md#验收的-20-块结果)每块只跑一次，**通过 14 块**；同样的 20 块，客户端自带的导入有 2 块全部一致。验收之前[加测的 83 块](docs/blind-test-3.md)里，能和原厂文件核对的有 61 块，第一轮通过 59 块，客户端自带的导入 11 块。9 家国产厂商的模型在 Qwen Code 里各做五道题，60 次做到 59 次，都如实转述了结论，见[试用记录](docs/model-trials.md)。**原理图也能一起转了**（从 0.2.0 起）：先拿 135 块公开板子旁边的原理图[加测](docs/schematic-test.md)，第一轮通过 51 块，照查出的问题改完，通过 127 块，另外 8 块在原设计里就没有同步；[最后验收](docs/schematic-test.md#验收的结果)能算的 39 块每块只跑一次，**通过 30 块**，没通过的原因都查清、写明了。图上写着的立创商城编号也会查一遍，对不上的不写进 BOM：23 块写着编号的公开板子里，5 块有写错的，共 133 个器件，见[核对料号](docs/part-numbers.md)。没有写编号的，说一声就去找：C3 要买的 164 个器件，一个编号也没有写，补上 158 个，见[补料号](docs/fill-parts.md)（从 0.3.0 起）。各项进度见[目标验收表](#目标验收表)。
 
 ## 对 AI 助手说一句话
@@ -73,6 +75,45 @@ portproof report 证书目录                                   # 读证书，�
 
 已有的结果如果被你改动过，或者正在客户端里开着，再次运行不会覆盖它，而是另建一个带编号的目录。核对完才把结果放进你的文件夹，中途停掉不会留下半成品。
 
+## 测试案例
+
+四块公开的板子，加上三种出错的情形，都可以照着自己跑一遍，每一条都写明应该看到什么。板子的来源、协议和规模见[测试工程](#测试工程)。
+
+**安装。** Windows、macOS、Linux 都一样，要先有 git 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)：
+
+```bash
+git clone https://github.com/Fearmyname/portproof
+cd portproof
+uv tool install -e .
+portproof fetch        # 从 GitHub 下载 C1–C4，约 36 MB，逐个校验
+```
+
+没有 uv、但有 Python 3.11 及以上的，第三行换成 `python -m pip install -e .`。Ubuntu、Debian 和 Homebrew 的 Python 不让直接装，要先建一个环境：`python3 -m venv .venv && source .venv/bin/activate`。
+
+**没有装嘉立创EDA，也能跑这几条。** 读 PcbDoc，与原厂的 Gerber 和钻孔文件核对，每条几秒：
+
+| 案例 | 运行命令 | 预期结果 | 退出码 |
+|---|---|---|---|
+| C1：2 层板 | `portproof precheck C1` | 结论“一致”：47 个孔全部对上，2 层铜没有超出 25 µm 的差别 | 0 |
+| C2：4 层板，其中 2 层是负片内电层 | `portproof precheck C2` | 结论“一致”：68 个孔全部对上，4 层铜没有超出 25 µm 的差别 | 0 |
+| C3：6 层板，30 个差分对 | `portproof precheck C3` | 结论“一致”：1382 个孔全部对上，6 层铜没有超出 25 µm 的差别 | 0 |
+| C4：6 层板，中文丝印 | `portproof inspect C4` | 读出 134 个器件、720 个焊盘、203 个网络，写明“与 tests/cases.toml 中 C4 的预期全部一致” | 0 |
+| 出错：拿错了 Gerber | `portproof precheck C1 --gerber cases/C2/gerber` | 结论“不一致”：47 个孔只对上 2 个，列出对不上的位置 | 1 |
+| 出错：没有装嘉立创EDA | `portproof migrate C1` | “没有验完（INCOMPLETE）”：工程转换好了，写明哪几项没有核对、去哪里装客户端 | 3 |
+
+**装了嘉立创EDA 专业版（4.1.70 及以上）的，完整跑一遍。** 转换、在客户端里打开、导出、逐层核对、出证书，做完自动打开工程；不想打开就加上 `--no-open`：
+
+| 案例 | 运行命令 | 预期结果 | 退出码 | 用时 |
+|---|---|---|---|---|
+| C1 | `portproof migrate C1` | “通过（PASS）”：143 个焊盘、2 层铜、47 个孔和 4 页原理图都一致 | 0 | 22 秒 |
+| C2 | `portproof migrate C2` | “通过（PASS）”：75 个焊盘、4 层铜、68 个孔和 1 页原理图都一致 | 0 | 28 秒 |
+| C3 | `portproof migrate C3` | “通过（PASS）”：691 个焊盘、6 层铜、1382 个孔、30 个差分对和 7 页原理图都一致 | 0 | 44 秒 |
+| C4：没有原厂 Gerber | `portproof migrate C4` | “需要人工确认（REVIEW）”：没有原厂文件可以作证，列出要人看一眼的 22 个焊盘；中文逐字一致 | 3 | 33 秒 |
+| 出错：拿错了 Gerber | `portproof migrate C1 --gerber cases/C2/gerber` | “需要人工确认（REVIEW）”：说明 Gerber 与板子对不上，不能作证 | 3 | 约 30 秒 |
+| 出错：转完以后又动过 | 跑完 C1，在客户端里把晶振 Y1 往右挪 100 mil，存盘，再运行 `portproof verify out/migrate/C1/debugger` | “有差异（FAIL）”：指出 Y1 挪了 2.54 mm，以及由此造成的断开和短路 | 1 | 约 30 秒 |
+
+证书在 `out/migrate/C1/certificate.html`，别的案例把 C1 换成它的编号。用时是在 MacBook Pro（M5）上量的。
+
 ## 为什么做
 
 嘉立创EDA 客户端自带 Altium 导入。官方文档写的是只支持 ASCII 格式，2026-12-24 实测，客户端 4.1.128 已经能直接读二进制的 PcbDoc，还会带上设计规则、差分对和可以重新灌的铺铜。它没有解决的是：
@@ -105,11 +146,9 @@ portproof report 证书目录                                   # 读证书，�
 
 ## 单独使用各个步骤
 
-第三方依赖只有 [shapely](https://github.com/shapely/shapely) 和它要用的 NumPy（都是 BSD 协议），安装时自动装上，用来做图形运算；读取 PcbDoc 和 MCP 服务只用标准库。克隆本仓库，在根目录用测试工程试：
+第三方依赖只有 [shapely](https://github.com/shapely/shapely) 和它要用的 NumPy（都是 BSD 协议），安装时自动装上，用来做图形运算；读取 PcbDoc 和 MCP 服务只用标准库。照[测试案例](#测试案例)装好、下载了测试工程，就可以一步一步地用：
 
 ```bash
-python -m pip install -e .
-portproof fetch        # 下载核心测试工程 C1–C4（约 36 MB），逐个校验 git blob SHA-1
 portproof migrate C3   # 用例编号可以代替文件路径，结果写到 out/migrate/C3/
 portproof inspect C3   # 读取 PcbDoc，报告叠层、规模、网表与文本编码
 portproof precheck C3  # 源一致性预检：原厂 Gerber、钻孔文件与 PcbDoc 是否同一版本
@@ -155,9 +194,11 @@ portproof precheck 某块板.PcbDoc --gerber 制造文件目录或.zip   # 对�
 ### 运行测试
 
 ```bash
-python -m pip install pytest
+python -m pip install -e . pytest
 python -m pytest
 ```
+
+预期全部通过，没有一项失败；没有下载的扩展用例、没有装的 MCP SDK 会跳过。整套要跑 5 到 12 分钟。各个文件测什么：
 
 - `tests/test_cases.py`：在 C1–C4 四个真实工程上，核对读取结果与清单里的预期值、各存储区条数与 Header 声明值、网表自洽性、文本来源、源一致性预检的结论，以及内电层上每个孔的图案与原厂文件是否一一对应、阻焊和锡膏的开窗与原厂文件相减有没有差别。没下载的用例会跳过，并提示先运行 `portproof fetch`。扩展用例 S1、S2 在 `tests/test_stretch.py` 里，下载了才跑。
 - `tests/test_verify.py`：一条命令的全流程。CI 里没有客户端，用原厂制造文件冒充它的导出，应当得出“通过”；再故意去掉一个焊盘、改错一个网络、让重建后的内电层断开，应当得出“有差异”并指到正确的源图元。证书的 JSON 按自带的 schema 检查。还包括：用户改过的结果不被覆盖，中途取消不留半成品，嘉立创EDA 自己导出的 Gerber 不能当作原厂文件，客户端自带的导入写的工程不误报。

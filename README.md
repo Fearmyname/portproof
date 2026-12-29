@@ -46,7 +46,7 @@ portproof migrate 你的板子.PcbDoc
 2. 转换成 .eprj3 工程，放在 PcbDoc 旁边的 `你的板子-portproof/` 里；
 3. 在嘉立创EDA 的隐藏窗口里打开工程的副本，读回每个引脚，跑 DRC，导出 Gerber 和钻孔；
 4. 与原厂制造文件逐层相减，只看铜皮重新连一遍网络，核对开窗、钻孔、板框、丝印和文字；有原理图的，再核对每个器件、参数和引脚，并在副本里按原理图更新一次 PCB，看板子变不变；图上写着立创商城编号的，到嘉立创的元件库里[查一遍](docs/part-numbers.md)，值或者封装对不上的不写进 BOM，在证书里点名；
-5. 写出证书 `certificate.html`（给人看）和 `certificate.json`（给程序和 Agent 读），再打开工程。
+5. 写出证书 `certificate.html`（给人看）和 `certificate.json`（给程序和 Agent 读），再打开工程，直接看到板子。
 
 C3（6 层板，1354 个过孔，7 页原理图）从读文件到出证书用了 44 秒（MacBook Pro，M5）。证书的结论有四种：
 
@@ -119,7 +119,7 @@ portproof convert C1   # 只写成 .eprj3 工程，不核对，见“写入嘉�
 `portproof inspect C3` 的实际输出：
 
 ```text
-迁证 PortProof 0.3.0 · inspect · C3 · USB3.2-Hub-4Port v1.0
+迁证 PortProof 0.3.1 · inspect · C3 · USB3.2-Hub-4Port v1.0
 文件　　  cases/C3/USB3.2_Hub_4Port.PcbDoc（9.6 MB）
 格式版本  Release 24.4
 铜层　　  6 层：Top Layer → Int1 (GND)* → Int2 (Sign) → Int3 (PWR)* → Int4 (GND)* → Bottom Layer（* 为负片内电层，共 3 层）

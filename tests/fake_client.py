@@ -118,6 +118,8 @@ class FakeClient:
         return {"parts": {n: about(n, part) for n, part in known.items()}, "lands": {n: part["lands"] for n, part in known.items()}, "trouble": ""}
 
     def run(self, index, source):
+        if "zoomToBoardOutline" in source:  # 打开给用户看的，只是翻到板子那一页
+            return True
         _, pcb = project_files(index.parent)
         docs = eprj3.loads(pcb.read_text(encoding="utf-8"))
         board_doc = next(d for d in docs if d.doc_type == "PCB")

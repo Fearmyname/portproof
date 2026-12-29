@@ -202,6 +202,14 @@ def test_a_pour_whose_holes_touch_themselves_is_not_lost():
     assert len(polygons_in(mixed)) == 3 and len(artwork.pieces(mixed)) == 3 and len(polygons_in(shapely.Polygon())) == 0
 
 
+def test_lines_drawn_with_one_pen_are_all_there():
+    """C3 底层丝印里的三条线。GEOS 3.13 把它们一起加粗会丢掉第三条，所以依赖里写明要 shapely 2.2 以上。"""
+    lines = [((54.28684, 3.84645), (54.28684, 3.57987)), ((54.28684, 3.57987), (54.42013, 3.44658)), ((54.02026, 3.57987), (53.88697, 3.71316))]
+    at = lambda point: "".join(f"{axis}{round(v * 1e5)}" for axis, v in zip("XY", point))
+    shape = artwork.render("%FSLAX35Y35*%\n%MOMM*%\n%ADD10C,0.1524*%\nD10*\n" + "".join(f"{at(a)}D02*\n{at(b)}D01*\n" for a, b in lines) + "M02*")
+    assert [shape.covers(LineString(line)) for line in lines] == [True] * 3
+
+
 def test_copper_that_will_be_drilled_away_does_not_count(tmp_path):
     """去掉焊环的过孔，有的 Altium 在孔的正中画一个和孔一样大的圆点（盲测 D39 有 1785 处）。比孔大的照样要报。"""
     b = board()

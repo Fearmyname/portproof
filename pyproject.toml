@@ -21,7 +21,8 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
 ]
-dependencies = ["shapely>=2.1", "numpy"]  # 图形运算：内电层铜皮、逐层比对和证书；读取和预检只用标准库
+# 图形运算：内电层铜皮、逐层比对和证书；读取和预检只用标准库。shapely 2.1 带的 GEOS 3.13，把几条线一起加粗时会悄悄丢掉其中一条
+dependencies = ["shapely>=2.2", "numpy"]
 
 [project.scripts]
 portproof = "portproof.cli:main"

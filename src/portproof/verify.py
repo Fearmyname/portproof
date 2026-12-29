@@ -468,8 +468,33 @@ def touching_nets(source: Source) -> set[frozenset[str]]:
 VIOLATIONS = {"Safe Spacing": "间距", "Other Spacing": "孔间距", "Track Error": "线宽", "Via Size": "过孔大小", "Differential Pair Error": "差分对", "No Connection": "未连接", "Net Length Range": "线长", "Net Length Tolerance": "等长"}
 
 
-def _check_drc(documents, drc: list, known: set[frozenset[str]] = frozenset()) -> Check:
-    """客户端 DRC 里两个不同网络的铜相碰。known：原设计里本来就碰在一起的网络，不算。
+def _unconnected(found: list[tuple[str | None, str]], opened: list[str] | None) -> str:
+    """客户端报的“未连接”说的是什么，说不清的返回空的。found 是每一条的网络和对象种类；opened 是原设计里就没有全部连通的网络，和原设计不一样的板子不给。
+
+    客户端每条只给一个对象：没有和同网络其余部分连上的那个。网络在原设计里连通、又没有报它的焊盘的，报的就是没有接到焊盘的铜；照着形状另外数过，
+    C3、X14、X64、X73 上这样的铜，个数和客户端报的正好一样。从铜皮看焊盘都连着、客户端却报了焊盘的，是有的接法它没有认出来：
+    铜皮没有盖到焊盘的中心（D35），或者中间隔着没有网络的过孔（V18）。这种网络里也可能有没接到焊盘的铜（X69），不再细分。
+    """
+    if not found or opened is None or any("Pad" in kind and not net for net, kind in found):
+        return ""
+    pads = {net for net, kind in found if "Pad" in kind}
+    apart, odd = [n for n, _ in found if n in opened], [n for n, _ in found if n not in opened and n in pads]
+    loose = [{"Track": "走线", "Arc": "走线", "Via": "过孔"}.get(kind, "铜皮") for net, kind in found if net not in opened and net not in pads]
+    parts = []
+    for nets, why in ((apart, "原设计里就没有全部连通"), (odd, "那里有客户端没有认出来的接法")):
+        if nets:
+            names = sorted(set(nets))
+            parts.append((len(nets), f"在 {'、'.join(names[:3])} {f'等 {len(names)} 个网络' if len(names) > 3 else ''}上，{why}"))
+    if loose:
+        parts.append((len(loose), "是没有接到焊盘的" + "、".join(k for k in ("铜皮", "走线", "过孔") if k in loose) + "，原设计就有"))
+    told = f"报的 {len(found)} 条未连接" + ("" if opened else "不是断线：每个网络的焊盘都连着")
+    if len(parts) == 1:
+        return told + ("" if opened else "，它们") + parts[0][1]
+    return told + ("，" if opened else "。") + "；".join(f"{n} 条{what}" for n, what in parts)
+
+
+def _check_drc(documents, drc: list, known: set[frozenset[str]] = frozenset(), opened: list[str] | None = None) -> Check:
+    """客户端 DRC 里两个不同网络的铜相碰。known：原设计里本来就碰在一起的网络，不算。opened 见 _unconnected。
 
     没有网络的铜碰到焊盘不算，天线、异形焊盘本来就这样画。间距、线宽等违规不在这里判断：原设计里也可能有。
     """
@@ -497,7 +522,11 @@ def _check_drc(documents, drc: list, known: set[frozenset[str]] = frozenset()) -
     if shorts:
         return Check("drc", "短路", "fail", f"客户端 DRC 报不同网络的铜相碰 {len(shorts)} 处", details, shorts[:10])
     also = f"；另有 {designed} 处，原设计里这两个网络本来就碰在一起，不算" if designed else ""
-    also += "；按工程里的规则，另报了 " + "、".join(f"{k} {n} 条" for k, n in others.most_common()) + "，原设计里可能就有，没有逐条核对" if others else "；没有报别的违规"
+    if told := _unconnected([(net.get(a), a_type) for kind, a, a_type, *_ in drc if kind == "No Connection"], opened):
+        also += f"。{told}"
+        del others["未连接"]
+    also += "。" if told else "；"
+    also += "按工程里的规则，另报了 " + "、".join(f"{k} {n} 条" for k, n in others.most_common()) + "，原设计里可能就有，没有逐条核对" if others else "没有报别的违规"
     also += "。器件间距两边的量法不同：客户端按封装里全部图形的外框量，机械层上的占位框也算，Altium 按三维模型，所以会多报" if others["器件间距"] else ""
     return Check("drc", "短路", "pass", f"客户端 DRC 没有报不同网络的铜相碰{also}", details)
 
@@ -682,7 +711,7 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | FabSet | No
                 _check_drawing(cert, board, drawing)
         found = find_pads(board, read)
         motions = find_motions(board, found)
-        cert.checks += [_check_counts(documents, read), _check_groups(board, read["groups"], documents), _check_pins(board, read, motions), _check_texts(board, documents, read, schematic.design.descriptions if schematic and schematic.design else {}), _check_drc(documents, read["drc"], touching_nets(artwork)), trip]
+        cert.checks += [_check_counts(documents, read), _check_groups(board, read["groups"], documents), _check_pins(board, read, motions), _check_texts(board, documents, read, schematic.design.descriptions if schematic and schematic.design else {}), trip]
         progress("逐层比对")
         files = eda.unpack(read["gerber"], exported or temp / "gerber")
         again = read["rebuilt"] or {}
@@ -690,6 +719,8 @@ def verify(board: Board, source: Path, project: Path, *, fab: Path | FabSet | No
         if "error" in again:
             cert.checks.append(Check("planes", "重建内电层", "fail", "在客户端里重灌内电层和铺铜，没有做成", {}, [again["error"]]))
         _compare_files(cert, artwork, files, rebuilt, sources, motions, moved_pads(board, found, motions))
+        same = all(c.status == "pass" for c in cert.checks if c.key in ("netlist", "copper", "connectivity"))
+        cert.checks.append(_check_drc(documents, read["drc"], touching_nets(artwork), cert.connectivity.open_nets if same else None))
         cert.exported = exported
         if kind != "fab" and (exported or (project.parent / "gerber").is_dir()):
             cert.reference_note += "。与工程放在一起的 gerber 文件夹是这份工程自己导出的，不能当参照"

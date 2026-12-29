@@ -418,9 +418,11 @@ class Client:
             return json.loads("".join(execute(_TAKE % (at, at + _PART)) for at in range(0, length, _PART)))
 
     def show(self, index: Path) -> None:
-        """在看得见的窗口里打开工程，留给用户。"""
-        self.call("open", "--path", str(index.resolve()))  # 客户端的当前目录与我们不同，要给绝对路径
+        """在看得见的窗口里打开工程，停在板子上，留给用户。"""
+        session = self.call("open", "--path", str(index.resolve()))["sessionId"]  # 客户端的当前目录与我们不同，要给绝对路径
         self._keep = True
+        with contextlib.suppress(ClientError):  # 工程刚打开时中间是空的，要自己去双击 PCB。替用户打开；没有做成也不要紧，工程已经在他面前了
+            self._evaluate(session, f"const patience = {_GLANCE * 1000};\n{_LOOK}", _GLANCE + 5)
 
 
 # ---- 被迫提前退出 ----
@@ -504,7 +506,7 @@ def open_projects(executable: str | Path | None = None) -> list[Path]:
 # 盲测时开过几百次窗口，百来次里有几次工程一直打不开：下面这些接口全都不回答，自己的超时参数也不管用。
 # 所以自己计时，到点就报错，由调用的一方换一个窗口重来
 _STUCK = "窗口没有把工程打开"
-_OPEN = f"""
+_BOARD = f"""
 const stuck = () => {{ throw new Error({json.dumps(_STUCK, ensure_ascii=False)}); }}, deadline = Date.now() + patience;
 const within = p => Promise.race([p, new Promise((_, no) => setTimeout(no, Math.max(0, deadline - Date.now())))]).catch(e => e ? Promise.reject(e) : stuck());
 """ + """
@@ -519,6 +521,8 @@ const pcb = info.data.map(d => d.pcb || (d.itemType === 'PCB' ? d : null)).filte
 if (!pcb) throw new Error('工程里没有 PCB');
 const tab = await within(eda.dmt_EditorControl.openDocument(pcb.uuid));
 if (!await within(eda.dmt_EditorControl.waitForDocumentReady(tab, patience))) stuck();
+"""
+_OPEN = _BOARD + """
 const count = {};
 for (const [k, p] of Object.entries({COMPONENT: 'Component', PAD: 'Pad', LINE: 'Line', ARC: 'Arc', VIA: 'Via', FILL: 'Fill', REGION: 'Region', POLY: 'Polyline', STRING: 'String'}))
   count[k] = (await eda['pcb_Primitive' + p].getAllPrimitiveId()).length;
@@ -527,6 +531,8 @@ const owner = new Map();  // 焊盘是哪个器件的要问客户端。编号怎
 for (const c of comps) for (const p of (await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(c[0])) || []) owner.set(p.getState_PrimitiveId(), c[0]);
 const pads = (await eda.pcb_PrimitivePad.getAll()).map(p => [p.getState_PrimitiveId(), p.getState_PadNumber(), p.getState_X(), p.getState_Y(), p.getState_Net() || '', owner.get(p.getState_PrimitiveId()) || '']);
 """
+_LOOK = _BOARD + "return await within(eda.pcb_Document.zoomToBoardOutline());"  # 整块板正好占满画面
+_GLANCE = 30  # 秒。只为了让用户一眼看到板子，不值得等更久；平常 2 到 5 秒
 _READ = _OPEN + "return { count, comps, pads };"
 _READ_AND_EXPORT = _OPEN + """
 const exportGerber = async () => {

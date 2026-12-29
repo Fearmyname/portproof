@@ -22,7 +22,7 @@ from portproof.ir import UNITS_PER_MIL, DiffPair, Net, ObjectClass, from_mm
 from portproof.pcbdoc import read_pcbdoc
 from portproof.precheck import align, load_sources
 from portproof.project import VerifyError, project_digest, record_path, write_record
-from portproof.verify import Certificate, _check_drc, _check_drills, _check_groups, _check_pins, _check_repour, _expected_counts, _summary, _system_fonts, choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify, _place
+from portproof.verify import Certificate, _check_drc, _check_drills, _check_groups, _check_pins, _check_repour, _expected_counts, _summary, _system_fonts, _unconnected, choose_reference, find_motions, find_pads, located, moved_pads, project_files, verify, _place
 from portproof.writer import convert
 
 
@@ -337,6 +337,27 @@ def test_shorts_through_poured_copper_are_named():
     check = _check_drc([board], spacing)
     assert check.status == "pass" and check.details["violations"] == {"器件间距": 1, "孔间距": 1, "线宽": 1} and "所以会多报" in check.summary
     assert "没有报别的违规" in _check_drc([board], []).summary
+
+
+def test_what_the_client_calls_unconnected_is_explained():
+    """“未连接 447 条”看着像断线，其实多半是没有接到焊盘的铜。板子和原设计一样时才解释。"""
+    board = eprj3.new_document("PCB", "p", "c", 0)
+    board.add("PAD_NET", json.dumps(["PAD_NET", "ie1", "1", "ie5"]), {"padNet": "GND"})
+    board.add("LAYER_FILL", json.dumps(["LAYER_FILL", 15]), {"fill": [{"id": "piece", "netName": "VCC"}, {"id": "ground", "netName": "GND"}]})
+    board.add("LINE", "ie9", {"netName": "SDA"})
+    piece, ground, line, pad = (["No Connection", *what, "", "", None] for what in (("piece", "Plane Zone"), ("ground", "Plane Zone"), ("ie9", "Track"), ("ie1ie5", "SMD Pad")))
+    told = lambda found, opened: _check_drc([board], found, opened=opened).summary.removeprefix("客户端 DRC 没有报不同网络的铜相碰。").removesuffix("。没有报别的违规")
+    assert told([piece, piece], []) == "报的 2 条未连接不是断线：每个网络的焊盘都连着，它们是没有接到焊盘的铜皮，原设计就有"
+    assert told([line, piece], ["GND"]) == "报的 2 条未连接是没有接到焊盘的铜皮、走线，原设计就有"
+    assert told([pad], ["GND"]) == "报的 1 条未连接在 GND 上，原设计里就没有全部连通"
+    assert told([pad, piece, ground], ["GND"]) == "报的 3 条未连接，2 条在 GND 上，原设计里就没有全部连通；1 条是没有接到焊盘的铜皮，原设计就有"
+    assert told([pad, ground], []) == "报的 2 条未连接不是断线：每个网络的焊盘都连着，它们在 GND 上，那里有客户端没有认出来的接法"
+    assert told([pad, ground, line], []) == "报的 3 条未连接不是断线：每个网络的焊盘都连着。2 条在 GND 上，那里有客户端没有认出来的接法；1 条是没有接到焊盘的走线，原设计就有"
+    assert "4 条未连接在 A、B、C 等 4 个网络上，" in _unconnected([(n, "Via") for n in "DCBA"], list("ABCD"))
+    for found, opened in (([piece], None), ([["No Connection", "stranger", "SMD Pad", "", "", None]], [])):  # 和原设计不一样的，或者不认识的焊盘，不下结论
+        assert "另报了 未连接 1 条，原设计里可能就有，没有逐条核对" in _check_drc([board], found, opened=opened).summary
+    check = _check_drc([board], [piece, ["Track Error", "z", "Track", "", "", None]], opened=[])
+    assert check.details["violations"] == {"未连接": 1, "线宽": 1} and "原设计就有。按工程里的规则，另报了 线宽 1 条，" in check.summary
 
 
 def test_what_the_client_leaves_out_is_not_missed():

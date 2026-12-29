@@ -97,7 +97,7 @@ def test_a_hidden_client_of_another_tool_is_left_running(tmp_path):
 
 @pytest.mark.parametrize("shared", [False, True], ids=["", "另一个助手也在用"])
 def test_a_client_given_to_the_user_is_theirs(tmp_path, shared):
-    program = Program(tmp_path)
+    program = Program(tmp_path, reply=True)
     with eda.Client(program.path) as client:
         other = eda.Client(program.path).__enter__() if shared else None
         client.show(tmp_path / "工程.eprj3")
@@ -115,12 +115,17 @@ def test_asking_for_open_projects_starts_nothing(tmp_path):
     assert eda.open_projects(tmp_path / "没有安装") == []
 
 
-def test_a_project_shown_to_the_user_stays_open(tmp_path):
-    program = Program(tmp_path)
+@pytest.mark.parametrize("crashes", [0, 1], ids=["翻到了板子", "没有翻到"])
+def test_a_project_shown_to_the_user_stays_open(tmp_path, crashes):
+    """工程刚打开时中间是空的，替用户翻到板子那一页。没有做成也不算错，窗口照样留给他。"""
+    program = Program(tmp_path, reply=True, crashes=crashes)
     index = tmp_path / "工程.eprj3"
     with eda.Client(program.path) as client:
         client.show(index)
-    assert program.state["running"] and [(s["path"], s["headless"]) for s in program.state["sessions"]] == [(str(index.resolve()), False)]
+    shown, = program.state["sessions"]
+    assert program.state["running"] and (shown["path"], shown["headless"]) == (str(index.resolve()), False)
+    asked = [c["args"][c["args"].index("--session") + 1] for c in program.calls if c["command"] == "invoke"]
+    assert asked == [shown["sessionId"]] * (1 if crashes else 2)  # 执行一次，再取一次结果
 
 
 def test_protocol_input_is_not_passed_on_and_the_users_client_is_found(tmp_path, monkeypatch):

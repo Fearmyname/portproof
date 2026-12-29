@@ -253,6 +253,27 @@ def test_without_fab_files_the_pcbdoc_is_the_reference(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
+@pytest.mark.parametrize("gone, absent, named, rows", [
+    ((".GBS", ".GBP", ".GTP", ".GBO"), ["底层阻焊", "顶层锡膏"], "底层阻焊、顶层锡膏",
+     {"openings": "1 层与原厂文件、2 层与 PcbDoc 的读取结果相减（原厂文件里没有底层阻焊、顶层锡膏），没有超出", "silk": "1 层与原厂文件相减，"}),
+    ((".TXT", ".GKO", ".GM"), ["钻孔"], "钻孔、板框", {"drills": "个孔与 PcbDoc 逐个对上", "openings": "4 层与原厂文件相减，"})], ids=["缺层", "缺钻孔和板框"])
+def test_what_the_fab_files_lack_is_not_called_compared(tmp_path, monkeypatch, gone, absent, named, rows):
+    """Altium 365 导出的 Gerber 没有背面阻焊和锡膏（C4，2026-12-29）：证书照样说“4 层与原厂文件相减”，背面的开窗存疑，结论却是通过。空着的层不用提。"""
+    fab = tmp_path / "原厂"
+    shutil.copytree(fab_of("C1"), fab, ignore=shutil.ignore_patterns(*(f"*{g}*" for g in gone)))
+    result, data, _ = run("C1", tmp_path, monkeypatch, fab=fab)
+    assert (data["verdict"], data["reference"]["kind"], data["reference"]["absent"]) == ("PASS", "fab", absent)
+    assert f"都与原厂制造文件一致；原厂文件里没有{named}，是与 PcbDoc 的读取结果比的。" in data["conclusion"] and f"没有{named}，改用" in data["reference"]["note"]
+    summary = {c["key"]: c["summary"] for c in data["checks"]}
+    assert all(text in summary[key] for key, text in rows.items()), summary
+    valid(data, certificate.schema())
+    result.certificate.notes = [{"note": "某种按推测处理的东西", "count": 3, "effect": "assumed"}]
+    doubtful = result.certificate.to_dict()
+    assert doubtful["verdict"] == "REVIEW" and doubtful["conclusion"].endswith("是与 PcbDoc 的读取结果比的。但有 3 个对象没有迁移或按推测处理，这几项又没有原厂文件可以作证，需要人工确认。")
+    assert certificate.advice(doubtful)[1] == f"手上有带{absent[0] if len(absent) == 1 else named}的原厂文件时，拿来再核对一次，就能得出明确的结论。"
+
+
+@pytest.mark.skipif("C1" not in CASES, reason="C1 未下载")
 def test_saving_in_the_client_is_not_an_error_but_a_change_is(tmp_path, monkeypatch):
     """客户端存盘时自己追加的记录通不过它自己的校验器；用户改动过工程时，不能把差异说成是转换的问题。"""
     result, data, client = run("C1", tmp_path, monkeypatch)

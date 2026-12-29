@@ -140,6 +140,13 @@
             "null"
           ]
         },
+        "absent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "有原厂文件，但里面没有的层（空着的不算）和钻孔，改与 PcbDoc 的读取结果比；0.3.2 起有"
+        },
         "precheck": {
           "type": [
             "array",

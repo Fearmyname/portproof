@@ -131,22 +131,23 @@ def advice(data: dict) -> list[str]:
 
 
 def _advice(data: dict) -> list[str]:
-    verdict, recheck = data["verdict"], "手上有这块板的 Gerber 和钻孔文件时，拿来再核对一次"
+    lacking = "、".join(data["reference"].get("absent") or [])  # 0.3.1 及以前的证书没有这一项
+    verdict, recheck = data["verdict"], f"手上有带{lacking}的原厂文件时，拿来再核对一次" if lacking else "手上有这块板的 Gerber 和钻孔文件时，拿来再核对一次"
     if verdict == "PASS":
         pending = any(n["effect"] == PENDING for n in data["exceptions"])
         lines = ["可以在嘉立创EDA 里接着用这份工程。" + "要接着改板，先看一遍“继续改板之前要知道”的那几条。" * pending]
         if data["reference"]["kind"] != "fab":
             lines.append(f"没有能对照的原厂制造文件，结论的依据是 PcbDoc 的读取结果，读错了是看不出来的。{recheck}，更稳妥。")
         return lines
+    doubtful = any(n["effect"] in (LOST, ASSUMED) for n in data["exceptions"])
+    unsure = doubtful and bool(data["reference"]["kind"] != "fab" or lacking)
+    confirm = "请逐个确认没有迁移或按推测处理的对象，确认之前不要拿去制板。列出了名称和坐标的，在嘉立创EDA 里找到它，与 Altium 里的原设计对照。"
     if verdict == "REVIEW" and gaps_of(data)[0]:
         return ["请对照原设计，看一遍原厂文件与从 PcbDoc 读出来的不同的那几处。工程里写的是读出来的样子：要是导出 Gerber 以后确实改过板子，就可以接着用。"
-                "没有改过，说明手上的 PcbDoc 不是出 Gerber 的那一版，或者是本工具没有读对，确认之前不要拿去制板。"]
-    doubtful = any(n["effect"] in (LOST, ASSUMED) for n in data["exceptions"])
-    confirm = "请逐个确认没有迁移或按推测处理的对象，确认之前不要拿去制板。列出了名称和坐标的，在嘉立创EDA 里找到它，与 Altium 里的原设计对照。"
+                "没有改过，说明手上的 PcbDoc 不是出 Gerber 的那一版，或者是本工具没有读对，确认之前不要拿去制板。"] + [confirm] * unsure
     if verdict == "REVIEW" and unmatched(data):
         return ["先确认手上的 Gerber 和 PcbDoc 是不是同一个版本，确认之前不要拿去制板。", "是别的版本：找到同一版本的 Gerber 和钻孔文件，再核对一次。",
                 f"是同一个版本：说明本工具没有读对，不要用这份工程，请到 {ISSUES} 反馈。"] + [confirm] * doubtful
-    unsure = data["reference"]["kind"] != "fab" and doubtful
     if verdict == "REVIEW" and (pins := different_pins(data)):
         return [f"请对照原设计，看一遍原理图上的接法和 PCB 不同的那 {len(pins)} 个引脚，“原理图与 PCB”那一项里列着。原设计的原理图和 PCB 本来就没有同步，就可以接着用；"
                 f"不是这样，说明本工具没有读对，请到 {ISSUES} 反馈。"] + [confirm, f"{recheck}，更稳妥。"] * unsure
@@ -342,6 +343,8 @@ def _layer_figure(cert: Certificate, result, board_edge) -> str:
         detail = f"文字的字体不同，笔画出入 {result.text_area:.2f} mm²，不算差异"
     else:
         detail = f"参照 {result.reference.area:.2f} mm²，客户端 {result.client.area:.2f} mm²，边缘出入共 {result.deviation:.3f} mm²"
+    if info.title in cert.absent:
+        detail += "。原厂文件里没有这一层，参照的是 PcbDoc 的读取结果"
     if _dotted(result.client):
         detail += "。网格状铺铜的小孔太密，图上没有画，比对时都算在内"
     return (f'<figure class="{"bad" if count else "good"}">{canvas.svg(body, info.title)}<figcaption><strong>{escape(info.title)}</strong>'

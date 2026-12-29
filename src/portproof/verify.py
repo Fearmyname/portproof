@@ -65,6 +65,7 @@ class Certificate:
     notes: list[dict] | None = None  # 转换说明；不是由本工具转换的工程没有
     exported: Path | None = None
     gaps: list[dict] = field(default_factory=list)  # 原厂文件与从 PcbDoc 读出来的不同的地方，工程跟的是 PcbDoc 的读取结果
+    absent: list[str] = field(default_factory=list)  # 有原厂文件，但里面没有的层（空着的不算）和钻孔，改与 PcbDoc 的读取结果比
     changed: bool | None = None  # 工程在转换以后有没有被改动过；不是本工具转换的，不知道
     trouble: str = ""  # 客户端为什么没法用
     schematic: SchematicReport | None = None  # None：没有找过原理图
@@ -78,10 +79,17 @@ class Certificate:
             return "INCOMPLETE"
         if self.schematic and self.schematic.doubts:
             return "REVIEW"
-        # 有原厂制造文件时，没迁移的东西如果影响制造，逐层比对就会露出来；没有时只能靠转换说明，要人看一眼
-        if self.gaps or self.unmatched or self.reference != "fab" and any(n["effect"] in (LOST, ASSUMED) for n in self.notes or []):
-            return "REVIEW"
-        return "PASS"
+        return "REVIEW" if self.gaps or self.unmatched or self.doubts else "PASS"
+
+    @property
+    def doubts(self) -> list[dict]:
+        """没有迁移或按推测处理的，又没有原厂文件可以作证，要人看一眼。原厂文件齐全时，影响制造的，逐层比对就会露出来。"""
+        return [n for n in self.notes or [] if n["effect"] in (LOST, ASSUMED)] if self.reference != "fab" or self.absent else []
+
+    @property
+    def borrowed(self) -> list[str]:
+        """原厂文件里没有、与 PcbDoc 的读取结果比的各项。"""
+        return self.absent + ["板框"] * (self.reference == "fab" and any(c.key == "outline" and c.status == "skip" for c in (self.precheck.checks if self.precheck else [])))
 
     @property
     def required(self) -> set[str]:
@@ -105,9 +113,12 @@ class Certificate:
 
     def _conclusion(self) -> str:
         against = "原厂制造文件" if self.reference == "fab" else "由 PcbDoc 推出的结果"
+        except_for = f"；原厂文件里没有{'、'.join(self.borrowed)}，是与 PcbDoc 的读取结果比的" if self.borrowed else ""
+        but = "。但" if self.borrowed else "，但"
+        doubtful = f"有 {sum(n['count'] for n in self.doubts)} 个对象没有迁移或按推测处理，" + ("这几项又没有原厂文件可以作证" if self.absent else "又没有原厂制造文件可以对照")
         if self.verdict == "PASS":
             drawn = "原理图的器件、参数和网表与 SchDoc 一致，和 PCB 对得上。" if self.schematic and self.schematic.design else ""
-            return f"转换后的工程与源文件等价：客户端导出的铜层、开窗、钻孔、板框和连通性都与{against}一致。{drawn}"
+            return f"转换后的工程与源文件等价：客户端导出的铜层、开窗、钻孔、板框和连通性都与{against}一致{except_for}。{drawn}"
         if self.verdict == "FAIL":
             failed = "有差异：" + "、".join(c.title for c in self.checks if c.status == "fail") + "没有通过，见下面的明细。"
             return failed + ("工程在转换以后被改动过，改动的地方也算在里面。" if self.changed else "") + self._blame()
@@ -116,17 +127,15 @@ class Certificate:
             (part, count), = Counter(g["part"] for g in self.gaps if g["part"]).most_common(1) or [("", 0)]
             around = f"，大多在 {part} 附近" if count * 2 >= len(self.gaps) else ""
             return (f"有 {len(self.gaps)} 处，原厂制造文件与从 PcbDoc 读出来的不同{around}。可能是导出制造文件以后又改过板子，也可能是本工具没有读对；"
-                    "工程跟的是 PcbDoc 的读取结果，请对照原设计确认这几处。其余各项都与原厂制造文件一致。")
+                    f"工程跟的是 PcbDoc 的读取结果，请对照原设计确认这几处。其余各项都与原厂制造文件一致{except_for}。" + (f"另外，{doubtful}，也要确认。" if self.doubts else ""))
         if self.verdict == "REVIEW" and self.unmatched:
             return (f"客户端导出的与从 PcbDoc 读出来的一致，但原厂制造文件与读出来的对不上（{'、'.join(c.title for c in self.unmatched)}），没有别的东西可以作证。"
                     "可能那是别的版本的文件，也可能是本工具没有读对，要先弄清是哪一种。")
         if self.verdict == "REVIEW":
-            count = sum(n["count"] for n in self.notes or [] if n["effect"] in (LOST, ASSUMED)) if self.reference != "fab" else 0
-            if doubts := self.schematic.doubts if self.schematic else []:
-                also = f"另外，有 {count} 个对象没有迁移或按推测处理，又没有原厂制造文件可以对照，也要确认。" if count else ""
-                return (f"PCB 的各项比对都与{against}一致，但从原理图上读出来的接法，有 {len(doubts)} 个引脚与 PcbDoc 里的不同。"
-                        f"可能是原设计的原理图和 PCB 没有同步，也可能是本工具没有读对，请对照原设计确认。{also}")
-            return f"各项比对都与{against}一致，但有 {count} 个对象没有迁移或按推测处理，又没有原厂制造文件可以对照，需要人工确认。"
+            if pins := self.schematic.doubts if self.schematic else []:
+                return (f"PCB 的各项比对都与{against}一致{except_for}{but}从原理图上读出来的接法，有 {len(pins)} 个引脚与 PcbDoc 里的不同。"
+                        f"可能是原设计的原理图和 PCB 没有同步，也可能是本工具没有读对，请对照原设计确认。" + (f"另外，{doubtful}，也要确认。" if self.doubts else ""))
+            return f"各项比对都与{against}一致{except_for}{but}{doubtful}，需要人工确认。"
         undone = "、".join(c.title for c in self.checks if c.status == "skip" and c.key in self.required)
         return f"没有验完：{undone}没有做，不能下结论。" + (f"原因：{self.trouble}" if self.trouble else "")
 
@@ -157,7 +166,7 @@ class Certificate:
             "project": {"name": self.project.name, "digest": project_digest(self.project), "changed": self.changed},
             "board": {"copper_layers": len(self.board.layers), "components": len(self.board.components), "pads": len(self.board.copper_pads), "nets": len(self.board.nets),
                       "vias": len(self.board.vias), "width_mm": round(width, 3), "height_mm": round(height, 3)},
-            "reference": {"kind": self.reference, "note": self.reference_note, "files": self.fab.name if self.fab else None,
+            "reference": {"kind": self.reference, "note": self.reference_note, "files": self.fab.name if self.fab else None, "absent": self.absent,
                           "precheck": [_check_dict(c) for c in self.precheck.checks] if self.precheck else None,
                           "gaps": {"count": len(self.gaps), "places": self.gaps[:200]}},
             "schematic": self.schematic.to_dict() if self.schematic else None,
@@ -585,10 +594,13 @@ def _check_drills(reference: list, exported: list, against: str, precision: floa
     return Check("drills", "钻孔", "pass", f"{len(reference)} 个孔" + (f"（含 {special}）" if special else "") + f"与{against}逐个对上，{same}{twice}", details)
 
 
-def _summary(key: str, title: str, results: list[LayerResult], against: str) -> Check:
-    count = sum(len(r.differences) for r in results)
+def _summary(key: str, title: str, results: list[LayerResult], against: str, absent: list[str] = ()) -> Check:
+    count, gone = sum(len(r.differences) for r in results), [r.info.title for r in results if r.info.title in absent]
+    compared = "、".join(f"{n} 层与{what}" for n, what in ((len(results) - len(gone), against), (len(gone), " PcbDoc 的读取结果")) if n) + "相减" + (f"（原厂文件里没有{'、'.join(gone)}）" if gone else "")
     tolerance = f"{results[0].info.tolerance * 1000:.0f} µm" if results else ""
     details = {"layers": len(results), "differences": count, "deviation_mm2": round(sum(r.deviation for r in results), 3), "reference_mm2": round(sum(r.reference.area for r in results), 3)}
+    if not results:
+        return Check(key, title, "pass", "这几层没有图形，原厂文件里也没有", details)
     extra = []
     corners, texts = sum(r.corners for r in results), sum(r.text_area for r in results)
     if corners:
@@ -601,9 +613,9 @@ def _summary(key: str, title: str, results: list[LayerResult], against: str) -> 
         extra.append(f"压在焊盘、过孔和开窗上的丝印，客户端导出时会剪掉，共 {clipped:.2f} mm²")
     tail = "；" + "；".join(extra) if extra else ""
     if count:
-        return Check(key, title, "fail", f"{len(results)} 层与{against}相减，超出 {tolerance} 的有 {count} 处{tail}", details,
+        return Check(key, title, "fail", f"{compared}，超出 {tolerance} 的有 {count} 处{tail}", details,
                      [f"{r.info.title}：{len(r.differences)} 处，共 {sum(d.area for d in r.differences):.3f} mm²" for r in results if r.differences][:10])
-    return Check(key, title, "pass", f"{len(results)} 层与{against}相减，没有超出 {tolerance} 的差别{tail}", details)
+    return Check(key, title, "pass", f"{compared}，没有超出 {tolerance} 的差别{tail}", details)
 
 
 def _check_connectivity(board: Board, r: ConnectivityReport, against: str) -> Check:
@@ -764,7 +776,7 @@ def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: P
     fab = cert.precheck.artwork if against_fab else None
     theirs, slack = (fab.layers, fab.slack) if fab else ({}, 0.0)
     reference, client = {}, {}
-    borrowed = []  # 原厂文件里缺的层，改用 PcbDoc 的读取结果
+    empty = set()  # 哪里都没有图形、原厂文件里也没有的层，不能算“与原厂文件比过”
     for info in layer_list(board):
         copper = info.kind in ("copper", "plane")
         if info.altium in theirs:
@@ -772,8 +784,10 @@ def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: P
         else:
             reference[info.altium] = source.artwork(info.altium)
             if against_fab and not reference[info.altium].is_empty:
-                borrowed.append(info.title)
+                cert.absent.append(info.title)
         client[info.altium] = gerber_shape(*ours[info.altium], board, offset, copper) if info.altium in ours else Polygon()  # 没有图形的层，客户端不导出文件
+        if against_fab and info.altium not in theirs and reference[info.altium].is_empty and client[info.altium].is_empty:
+            empty.add(info.altium)
         clip = source.silk_clip(info.altium, client[{33: 37, 34: 38}[info.altium]]) if info.kind == "silk" else None
         result = compare_layer(info, reference[info.altium], client[info.altium], source.texts(info.altium), clip, slack if info.altium in theirs else 0.0,
                                source.square_corners(info.altium) if info.kind in ("solder", "paste") else None)
@@ -782,11 +796,8 @@ def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: P
             result.differences, result.drilled = kept, len(result.differences) - len(kept)
         explain(result, source, info.altium in theirs, motions)
         cert.layers.append(result)
-    if borrowed:
-        cert.reference_note += f"；原厂文件里没有{'、'.join(borrowed)}，这几层改用 PcbDoc 的读取结果"
-    copper_layers = [r for r in cert.layers if r.info.kind in ("copper", "plane")]
-    cert.checks.append(_summary("copper", "铜层", copper_layers, against))
-    cert.checks.append(_summary("openings", "阻焊和锡膏开窗", [r for r in cert.layers if r.info.kind in ("solder", "paste")], against))
+    compared = lambda key, title, *kinds: _summary(key, title, [r for r in cert.layers if r.info.kind in kinds and r.info.altium not in empty], against, cert.absent)
+    cert.checks += [compared("copper", "铜层", "copper", "plane"), compared("openings", "阻焊和锡膏开窗", "solder", "paste")]
     client_holes, repeated = unique_holes(holes_from_drills(board, client_sources, drill_offset or offset))
     holes, precision = unique_holes(holes_from_board(board))[0], 0.0
     from_fab, unseen = against_fab and bool(fab_sources.drills), 0
@@ -794,9 +805,13 @@ def _compare_files(cert: Certificate, source: Source, exported: Path, rebuilt: P
         unseen = cert.precheck.checks[0].details.get("not_compared", 0)
         precision = max(0.6 * mm(max(d.step, d.tool_step)) for d in fab_sources.drills)
         holes = settled_holes(unique_holes(holes_from_drills(board, fab_sources, cert.precheck.drill_offset or cert.precheck.gerber_offset))[0], holes, precision)
+    if against_fab and (unseen or not from_fab):
+        cert.absent.append("部分盲孔、埋孔" if from_fab else "钻孔")
+    if cert.borrowed:
+        cert.reference_note += f"；原厂文件里没有{'、'.join(cert.borrowed)}，改用 PcbDoc 的读取结果"
     cert.checks.append(_check_drills(holes, client_holes, against if from_fab else " PcbDoc ", precision, repeated, tuple(l.id for l in board.layers), unseen))
     cert.checks.append(_check_outline(cert, exported, offset))
-    cert.checks.append(_summary("silk", "丝印图形", [r for r in cert.layers if r.info.kind == "silk"], against))
+    cert.checks.append(compared("silk", "丝印图形", "silk"))
     ids = [l.id for l in board.layers]
     copper = {k: client[k] for k in ids}
     now = connect(board, copper, client_holes, places)

@@ -35,6 +35,8 @@ MAX_CROPS = 24  # HTML 里最多画这么多处差异的局部图，全部差异
 MAX_HOLES = 20_000  # 一层上的小孔多到这个数，图上就不画看不见的
 ISSUES = "https://github.com/Fearmyname/portproof/issues"
 DOWNLOAD = "https://lceda.cn/page/download"
+RELEASES = "https://github.com/Fearmyname/portproof/releases/latest"
+TESTED = (4, 1, 148)  # 完整核对过的最新一版客户端。出了更新的，先拿 C1–C4 跑一遍，再改这里
 
 
 def schema() -> dict:
@@ -127,7 +129,15 @@ def causes_of(data: dict) -> dict[str, str]:
 
 def advice(data: dict) -> list[str]:
     """接下来该做什么。命令行里给人看，AI 助手也照这个转告用户。"""
-    return _advice(data) + (_about_parts(data) if data["verdict"] != "INCOMPLETE" else [])
+    return _advice(data) + _about_client(data) + (_about_parts(data) if data["verdict"] != "INCOMPLETE" else [])
+
+
+def _about_client(data: dict) -> list[str]:
+    """客户端比我们测过的新，又没有核对成功的，原因可能只是新版客户端变了：4.1.148 查格式变严时，板子没有错的也都没通过。"""
+    found = re.match(r"(\d+)\.(\d+)\.(\d+)", data["client"]["version"] or "")
+    if data["verdict"] not in ("FAIL", "INCOMPLETE") or not found or tuple(map(int, found.groups())) <= TESTED:
+        return []
+    return [f"你的嘉立创EDA 是 {found[0]}，比这一版迁证测过的 {'.'.join(map(str, TESTED))} 新，问题可能出在这里。先到 {RELEASES} 看看有没有新版迁证，更新以后再核对一次。"]
 
 
 def _advice(data: dict) -> list[str]:

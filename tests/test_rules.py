@@ -355,7 +355,7 @@ def test_rules_reach_the_project_file():
     rules = {tuple(json.loads(r.id)[1:]): r.body for r in pcb.find("RULE")}
     assert rules["SAFE", "Clearance"]["ruleState"] == "DEFAULT" and rules["SAFE", "HV"]["ruleState"] == "NORMAL" and len([k for k, b in rules.items() if k[0] == "SAFE" and b["ruleState"] == "DEFAULT"]) == 1
     chosen = {json.dumps(json.loads(r.id)[1]): r.body for r in pcb.find("RULE_SELECTOR")}
-    assert chosen['["NET", "HV"]'] == {"ruleOrder": 4, "ruleKeyValue": {"SAFE": "HV"}, "copperValue": None, "innerPlaneValue": {"PLANE": "Plane"}}
+    assert chosen['["NET", "HV"]'] == {"ruleOrder": 4, "ruleKeyValue": {"SAFE": "HV"}, "copperValue": {}, "innerPlaneValue": {"PLANE": "Plane"}}
     nets = {json.loads(r.id)[1]: r.body for r in pcb.find("NET")}
     assert nets["GND"]["netType"] == "Power" and nets["D_P"]["differentialName"] == "D" and nets["D_P"]["isPositiveNet"] and nets["A"]["netType"] is None
 
@@ -375,6 +375,7 @@ def test_rules_inside_a_room_become_a_constraint_region():
     assert region.body["layerId"] == 12 and region.body["name"] == "BGA" and region.body["prohibitType"] == [] and region.body["locked"] is False  # 少了 locked，客户端就不认这个区域
     chosen = {r.id: r.body for r in records(docs, "PCB", "RULE_SELECTOR")}[json.dumps(["RULE_SELECTOR", ["REGION", region.id]], separators=(",", ":"))]
     assert chosen["ruleKeyValue"] == {"SAFE": "Close", "TRACK": "Thin"} and chosen["ruleOrder"] == 2  # 比成对网络的 3、单个网络的 4 优先
+    assert chosen["copperValue"] == chosen["innerPlaneValue"] == {}  # 写成 null，客户端 4.1.148 的 format validate 会报错
 
 
 def test_a_room_leaves_out_the_pours_its_rule_leaves_out():

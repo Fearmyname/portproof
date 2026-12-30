@@ -24,7 +24,7 @@ body:
     id: system
     attributes:
       label: 电脑和客户端
-      placeholder: Windows 11，嘉立创EDA 专业版 4.1.128，半离线模式
+      placeholder: Windows 11，嘉立创EDA 专业版 4.1.148，半离线模式
     validations:
       required: true
   - type: input

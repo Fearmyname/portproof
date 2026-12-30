@@ -376,6 +376,13 @@ def test_truetype_text_gets_a_sensible_stroke():
     assert [r.body["strokeWidth"] for r in records(docs, "PCB", "STRING")] == [pytest.approx(5.739, abs=1e-3)]  # 字号的 1/10
 
 
+def test_text_without_height_keeps_the_smallest_size_the_format_allows():
+    """X80 的机械层上有两条字高是 0 的文字，在 Altium 里看不见。字号写 0，客户端 4.1.148 的 format validate 会报错。"""
+    flat = replace(text(1, "CONNECTOR B", 50, 950), height=0, stroke_width=0)
+    _, _, docs = converted(make_board(texts=[flat]))
+    assert [(r.body["text"], r.body["fontSize"], r.body["strokeWidth"]) for r in records(docs, "PCB", "STRING")] == [("CONNECTOR B", 1, 0)]
+
+
 def test_plane_copper_and_split_lines():
     """内电层：铜皮写进 LAYER_FILL，角度放大 10 倍；分割线、边框线写成 POLY；孔在内电层上没有焊环。"""
     def zone(index, net, x0, x1):

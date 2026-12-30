@@ -1249,6 +1249,7 @@ class Converter:
             self.note(PENDING, "反白的标签写成了普通文字", at=[("texts", t.index)])
         size, stroke, *offsets = eprj3.text_size(t)
         origin, along, rise = eprj3.text_anchor(t, size, stroke, *offsets)
+        size = max(size, 1)  # 字高是 0 的文字在 Altium 里看不见（X80 有两条）。格式要求至少是 1，客户端 4.1.148 起会查；1 mil 高照样看不见
         a = math.radians(t.rotation)
         # Altium 的镜像文字先左右翻转再旋转：从锚点出发的书写方向反过来，朝上的方向不变
         run, up = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
@@ -1610,8 +1611,8 @@ def _design_rules(pcb: Document, rules: RuleSet, conv: Converter, ids: IdMaker) 
     pcb.records = [r for r in pcb.records if r.type != "RULE" or json.loads(r.id)[1] not in kinds]
     for kind, name, default, content in rules.rules:
         pcb.add("RULE", dumps("RULE", kind, name), {"ruleState": "DEFAULT" if default else "NORMAL", "ruleContext": content})
-    for target, chosen in rules.selectors.items():
-        copper, inner = ({kind: found[target]} if target in found else None for kind, found in (("COPPER", rules.copper), ("PLANE", rules.inner)))
+    for target, chosen in rules.selectors.items():  # 没有另外指定的写空对象。写成 null，4.1.128 不管，4.1.148 的 format validate 会报错
+        copper, inner = ({kind: found[target]} if target in found else {} for kind, found in (("COPPER", rules.copper), ("PLANE", rules.inner)))
         pcb.add("RULE_SELECTOR", dumps("RULE_SELECTOR", target), {"ruleOrder": rules.order[target], "ruleKeyValue": chosen, "copperValue": copper, "innerPlaneValue": inner})
     frame = Frame(conv.layers)
     for area in rules.areas:
@@ -1619,7 +1620,7 @@ def _design_rules(pcb: Document, rules: RuleSet, conv: Converter, ids: IdMaker) 
         region = ids.hex16("area", area.name, layer)
         pcb.add("REGION", region, {"groupId": 0, "layerId": layer, "width": FILL_STROKE, "prohibitType": [], "path": [_ring_tokens([(*frame.xy(x, y), 0.0, 0.0, 0.0) for x, y in area.corners])],
                                    "regionType": "CONSTRAINT", "name": area.name, "locked": False})
-        pcb.add("RULE_SELECTOR", dumps("RULE_SELECTOR", ("REGION", region)), {"ruleOrder": 2, "ruleKeyValue": area.rules, "copperValue": None, "innerPlaneValue": None})
+        pcb.add("RULE_SELECTOR", dumps("RULE_SELECTOR", ("REGION", region)), {"ruleOrder": 2, "ruleKeyValue": area.rules, "copperValue": {}, "innerPlaneValue": {}})
 
 
 def _via_rule(pcb: Document, conv: Converter) -> None:

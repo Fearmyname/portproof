@@ -620,6 +620,18 @@ def test_summary_says_what_to_do_and_keeps_board_text_out():
     assert "要接着改板，先看一遍“继续改板之前要知道”的那几条" in text and "要接着改板" not in certificate.to_text(data("PASS"))  # 网页上那几条在最后，要在最上面提一句
 
 
+def test_a_client_newer_than_the_tested_one_is_named_when_the_check_fails():
+    """2026-12-28 出的 4.1.148 查格式变严，板子没有错的也都没通过。以后再出新版，先让用户看看有没有新版迁证。"""
+    def told(verdict, version):
+        data = {"verdict": verdict, "project": {"name": "demo"}, "reference": {"kind": "fab", "note": "…"}, "client": {"version": version}, "checks": [], "differences": [], "exceptions": []}
+        return [line for line in certificate.advice(data) if certificate.RELEASES in line]
+    tested = ".".join(map(str, certificate.TESTED))
+    for verdict in ("FAIL", "INCOMPLETE"):
+        assert ["你的嘉立创EDA 是 99.0.1，" in line and tested in line for line in told(verdict, "99.0.1.7025a4ca")] == [True]
+        assert not told(verdict, f"{tested}.7025a4ca") and not told(verdict, "4.1.128.eafc08c8") and not told(verdict, None) and not told(verdict, "")
+    assert not told("PASS", "99.0.1") and not told("REVIEW", "99.0.1")
+
+
 @pytest.mark.skipif(not {"C1", "C2"} <= set(CASES), reason="C1、C2 未下载")
 def test_fab_files_nearby_are_used_only_when_they_match(tmp_path):
     board = tmp_path / "工程" / "板.PcbDoc"
